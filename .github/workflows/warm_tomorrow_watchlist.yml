@@ -110,6 +110,7 @@ jobs:
           # rate" (the price relay uses the same key) and each refusal only costs time.
           # Daily bars come from the price store / Yahoo / NSE bhavcopy.
           ANGEL_DISABLED: "1"
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}  # empty = Upstox off
         run: python scripts/warm_tomorrow_watchlist.py
 
       # Backfill only (as_of_dates set): no live scan, no snapshot overwrite, no sends.
@@ -122,6 +123,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           ANGEL_DISABLED: "1"
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}  # empty = Upstox off
           AS_OF_DATES: ${{ inputs.as_of_dates }}
         run: python scripts/warm_tomorrow_watchlist.py
 
@@ -180,6 +182,7 @@ jobs:
           ALERT_GMAIL_TO:           ${{ secrets.ALERT_GMAIL_TO }}
           DATABASE_URL:             ${{ secrets.DATABASE_URL }}
           ANGEL_API_KEY:      ${{ secrets.ANGEL_API_KEY }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}  # empty = Upstox off
           ANGEL_HIST_API_KEY: ${{ secrets.ANGEL_HIST_API_KEY }}
           ANGEL_CLIENT_ID:    ${{ secrets.ANGEL_CLIENT_ID }}
           ANGEL_PASSWORD:     ${{ secrets.ANGEL_PASSWORD }}
@@ -201,6 +204,7 @@ jobs:
           ALERT_GMAIL_TO:           ${{ secrets.ALERT_GMAIL_TO }}
           DATABASE_URL:             ${{ secrets.DATABASE_URL }}
           ANGEL_API_KEY:      ${{ secrets.ANGEL_API_KEY }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}  # empty = Upstox off
           ANGEL_HIST_API_KEY: ${{ secrets.ANGEL_HIST_API_KEY }}
           ANGEL_CLIENT_ID:    ${{ secrets.ANGEL_CLIENT_ID }}
           ANGEL_PASSWORD:     ${{ secrets.ANGEL_PASSWORD }}
