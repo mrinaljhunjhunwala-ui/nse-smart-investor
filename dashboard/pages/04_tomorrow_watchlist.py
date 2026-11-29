@@ -908,7 +908,9 @@ def _render_bucket(items: list, kind: str, key_prefix: str) -> None:
                 f"{_f.get('eligible', 0)} scored → {_f.get('buy_action', 0)} with a bullish "
                 f"composite label → {_f.get('score_ge_52', 0)} with score ≥ 52 → "
                 f"{_f.get('momentum_ge_8', 0)} with momentum ≥ 8 → "
-                f"{_f.get('volume_ge_5', 0)} with volume ≥ 5."
+                f"{_f.get('volume_ge_5', 0)} with volume ≥ 5"
+                + (f" → {_f['price_breakout']} closed above their 20-day high."
+                   if "price_breakout" in _f else ".")
             )
         return
     # Items arrive ranked by _tomorrow_watchlist (desc score for breakout /

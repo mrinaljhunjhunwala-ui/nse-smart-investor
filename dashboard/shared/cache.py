@@ -1410,6 +1410,7 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
                     "sl": s.stop_loss, "tp": s.target, "rr": s.risk_reward,
                     "technical": s.technical_score, "momentum": s.momentum_score,
                     "volume": s.volume_score,
+                    "prior_high_20": getattr(s, "prior_high_20", None),
                     # FIX HZ1-WL: score_stock() already computes a horizon label
                     # ("Swing (3-10 trading days)" / "Positional (2-6 weeks)")
                     # and a valid_until date for every stock it scores, but this
@@ -1451,7 +1452,7 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
     # so an empty Breakout tab says WHICH gate emptied it (market tone vs. a
     # threshold that no longer fits the delivery-aware volume split).
     _funnel = {"eligible": 0, "buy_action": 0, "score_ge_52": 0,
-               "momentum_ge_8": 0, "volume_ge_5": 0}
+               "momentum_ge_8": 0, "volume_ge_5": 0, "price_breakout": 0}
 
     _excluded: dict = {}      # ticker -> why it's kept off the buckets (edge flags)
     for s in results:
@@ -1469,6 +1470,11 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
         mom  = s.get("momentum",  0)   # out of 25
         vol  = s.get("volume",    0)   # out of 15
 
+        # A "breakout" must be one: close above the highest close of the prior
+        # 20 sessions (which also means it closed up on the day).
+        _ph = s.get("prior_high_20")
+        _broke_out = bool(_ph) and float(s.get("price") or 0) > float(_ph)
+
         _funnel["eligible"] += 1
         if act in ("STRONG BUY", "BUY"):
             _funnel["buy_action"] += 1
@@ -1478,6 +1484,8 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
                     _funnel["momentum_ge_8"] += 1
                     if vol >= 5:
                         _funnel["volume_ge_5"] += 1
+                        if _broke_out:
+                            _funnel["price_breakout"] += 1
 
         ent = s.get("entry", 0)
         kl  = f"₹{ent:,.0f}" if ent else "—"
@@ -1495,7 +1503,7 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
         # confirmed. Only genuinely BUY/STRONG BUY actions belong in the
         # Breakout Watch tab; WATCHLIST-only names still qualify for the
         # bullish-reversal bucket where the "watch" framing is honest.
-        _is_breakout  = act in ("STRONG BUY", "BUY") and sc >= 52 and mom >= 8 and vol >= 5
+        _is_breakout  = act in ("STRONG BUY", "BUY") and sc >= 52 and mom >= 8 and vol >= 5 and _broke_out
         _is_breakdown = (act in ("EXIT", "CAUTION") or sc < 40) and tech < 22 and vol >= 4
         _is_bull_rev  = 35 <= sc <= 58 and mom >= 8 and tech < 25
         _is_bear_rev  = 45 <= sc <= 68 and mom < 5 and tech >= 22
@@ -1571,7 +1579,7 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
     if _counts["breakout_candidates"] == 0:
         _log.warning(
             "cache._tomorrow_watchlist breakout funnel: eligible=%d → BUY/STRONG BUY=%d "
-            "→ score>=52=%d → momentum>=8=%d → volume>=5=%d",
+            "→ score>=52=%d → momentum>=8=%d → volume>=5=%d → above 20-day high=%d",
             *_funnel.values(),
         )
 
