@@ -2,6 +2,19 @@
 
 This section is the running memory between sessions; older sections below are history.
 
+## 30 Nov: "Breakout setup" must be a real breakout (`fix/watchlist-real-breakout`, #428)
+- **Why:** the breakout bucket only checked scores, so names that fell on the day were sent as
+  "BUY above ₹X" (19-27 Nov messages: 9 of 20 BUY lines were not real breakouts, e.g. PNB and
+  LODHA on 27 Nov).
+- **Change:** a breakout also needs the close above the highest close of the prior 20 sessions
+  (`score_stock` → `prior_high_20`). Composite score unchanged. Funnel gets a `price_breakout` step.
+- **Test impact (owner OK'd merging mid-test, 30 Nov):** `WATCHLIST_RULE` pools the breakout
+  bucket, so its population changes from the first scan after this merge. Rule definition is
+  unchanged. When reading the ~24 Dec verdict, also split picks before/after this date.
+- **Evidence so far is thin:** next-day results were similar for real and non-real breakouts; the
+  3-day gap comes from one stock (GREAVESCOT +21%). Re-check with the 9-18 Nov picks after the
+  Neon merge and at 24 Dec.
+
 ## 30 Nov: Tomorrow's Watchlist paper record filled at the next open (`feat/watchlist-paper-at-open`)
 - **Why:** the ledger logs picks at the close; a real order placed after the close fills at the
   next session's open (NSE pre-open auction, 09:15). This separate record shows the gap.
