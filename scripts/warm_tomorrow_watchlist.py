@@ -171,6 +171,7 @@ def main() -> int:
             result.get("n_scored"), result.get("n_universe"),
             ", ".join(_health.get("unavailable_sample") or []) or "n/a",
             _health.get("unavailable_reasons") or "n/a")
+        _paper_at_open(None)
         return 0
 
     snapshot = {
@@ -186,7 +187,35 @@ def main() -> int:
         _log.error("warm_tomorrow_watchlist: kv_set FAILED — snapshot not persisted this run "
                    "(app will fall back to a live scan)")
     _persist_breadth()
+    _paper_at_open(result)
     return 0
+
+
+def _paper_at_open(result: "dict | None") -> None:
+    """Paper record of the picks bought at the next open (trading/watchlist_at_open.py):
+    fill orders whose open has happened, close stop / target hits, then queue this scan's
+    bullish picks for the next open. Best-effort; sends nothing."""
+    try:
+        from analysis.verdict_ledger import session_date
+        from dashboard.shared.trade_utils import reconcile_paper_exits
+        from data.fetcher import fetch_single
+        from trading import watchlist_at_open as wao
+
+        _bars: dict = {}
+
+        def history(tk):
+            if tk not in _bars:
+                _bars[tk] = fetch_single(tk, period="1y", interval="1d")
+            return _bars[tk]
+
+        counts = wao.process_orders(history_fn=history)
+        closed = reconcile_paper_exits(account=wao.ACCOUNT, history_fn=history)
+        queued = wao.queue_orders(result, session_date()) if result else 0
+        _log.info("paper at next open: filled %d (%d exited at the open), lapsed %d, still "
+                  "waiting %d, closed later %d, queued %d new", counts["filled"], counts["gapped"],
+                  counts["lapsed"], counts["pending"], len(closed), queued)
+    except Exception as e:
+        _log.warning("paper at next open skipped: %s", e)
 
 
 def _persist_breadth() -> None:

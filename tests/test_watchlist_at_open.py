@@ -1,0 +1,132 @@
+"""Paper record of Tomorrow's Watchlist picks filled at the next session's open."""
+from __future__ import annotations
+
+import datetime as dt
+
+import pandas as pd
+import pytest
+
+from trading import watchlist_at_open as wao
+from trading.paper_exits import REASON_STOP, find_exit
+
+
+def _bars(rows):
+    """rows: list of (date, open, high, low, close)."""
+    return pd.DataFrame(
+        {"Open": [r[1] for r in rows], "High": [r[2] for r in rows],
+         "Low": [r[3] for r in rows], "Close": [r[4] for r in rows]},
+        index=pd.to_datetime([r[0] for r in rows]),
+    )
+
+
+ORDER = {"logged_date": "2026-11-27", "ticker": "AAA.NS", "ref_close": 100.0, "sl": 95.0, "tp": 110.0}
+MON = dt.date(2026, 11, 30)
+
+
+# ── pure fill rule ──────────────────────────────────────────────────────────
+
+def test_fills_at_next_sessions_open_skipping_the_weekend():
+    bars = _bars([("2026-11-27", 99, 101, 98, 100), ("2026-11-30", 102, 104, 101, 103)])
+    r = wao.fill_order(ORDER, bars, today=MON)
+    assert r == {"status": "filled", "fill_date": MON, "fill_price": 102.0, "exit_reason": None}
+
+
+def test_skips_an_nse_holiday():
+    # Tue 24 Nov 2026 was a holiday: Monday's picks fill on Wednesday's open
+    o = dict(ORDER, logged_date="2026-11-23")
+    r = wao.fill_order(o, _bars([("2026-11-25", 101, 103, 100, 102)]), today=dt.date(2026, 11, 25))
+    assert r["fill_date"] == dt.date(2026, 11, 25) and r["fill_price"] == 101.0
+
+
+def test_gap_through_stop_fills_then_exits_at_the_open():
+    r = wao.fill_order(ORDER, _bars([("2026-11-30", 92, 96, 90, 94)]), today=MON)
+    assert r["fill_price"] == 92.0 and r["exit_reason"] == wao.REASON_GAP_STOP
+
+
+def test_gap_past_target_fills_then_exits_at_the_open():
+    r = wao.fill_order(ORDER, _bars([("2026-11-30", 112, 113, 108, 109)]), today=MON)
+    assert r["fill_price"] == 112.0 and r["exit_reason"] == wao.REASON_GAP_TARGET
+
+
+def test_waits_for_the_open_then_lapses_when_the_stock_did_not_trade():
+    assert wao.fill_order(ORDER, _bars([("2026-11-27", 99, 101, 98, 100)]), today=MON) == {"status": "pending"}
+    assert wao.fill_order(ORDER, None, today=MON) == {"status": "pending"}
+    skipped_day = _bars([("2026-12-01", 101, 102, 100, 101)])
+    assert wao.fill_order(ORDER, skipped_day, today=dt.date(2026, 12, 1))["status"] == "lapsed"
+    assert wao.fill_order(ORDER, None, today=dt.date(2026, 12, 15))["status"] == "lapsed"
+
+
+def test_exit_replay_counts_the_fill_day_for_an_open_fill_only():
+    bars = _bars([("2026-11-30", 100, 101, 94, 96)])     # fill day dips through the 95 stop
+    hit = find_exit(bars, "2026-11-30T09:15:00", sl=95, tp=110)
+    assert hit == {"exit_price": 95.0, "exit_date": MON, "reason": REASON_STOP}
+    assert find_exit(bars, "2026-11-30T10:15:00", sl=95, tp=110) is None   # mid-day entry: unchanged
+    assert find_exit(bars, "2026-11-30", sl=95, tp=110) is None            # date-only stamp: unchanged
+
+
+# ── store round trip ────────────────────────────────────────────────────────
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    import trade_store
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "wao.db"))
+    trade_store.ensure_schema()
+    return trade_store
+
+
+RESULT = {
+    "breakout_candidates": [{"ticker": "AAA.NS", "entry": 100, "sl": 95, "tp": 110, "score": 75}],
+    "reversal_watch": [
+        {"ticker": "GAP.NS", "entry": 200, "sl": 190, "tp": 220, "signal_type": "🔄 Bullish divergence"},
+        {"ticker": "BEAR.NS", "entry": 50, "sl": 45, "tp": 60, "signal_type": "🔄 Bearish divergence"},
+    ],
+    "breakdown_watch": [{"ticker": "DOWN.NS", "entry": 80, "sl": 75, "tp": 90}],
+}
+
+
+def test_queue_fill_and_close_round_trip(store, monkeypatch):
+    from dashboard.shared import trade_utils as tu
+
+    assert wao.queue_orders(RESULT, dt.date(2026, 11, 27)) == 2        # bullish only
+    assert wao.queue_orders(RESULT, dt.date(2026, 11, 27)) == 0        # pre-open re-run: no dupes
+    frames = {
+        "AAA.NS": _bars([("2026-11-30", 101, 103, 94, 96)]),          # opens 101, dips to the stop
+        "GAP.NS": _bars([("2026-11-30", 185, 188, 180, 186)]),        # opens below its 190 stop
+    }
+    counts = wao.process_orders(today=MON, history_fn=frames.get)
+    assert counts["filled"] == 2 and counts["gapped"] == 1
+    assert store.kv_get(wao.ORDERS_KEY, [], user_id=wao.KV_USER) == []
+
+    df = store.load_by_account(wao.ACCOUNT).set_index("ticker")
+    assert df.loc["AAA.NS", "price"] == 101.0 and df.loc["AAA.NS", "timestamp"] == "2026-11-30T09:15:00"
+    assert df.loc["AAA.NS", "status"] == "OPEN"
+    gap = df.loc["GAP.NS"]
+    assert gap["status"] == "CLOSED" and gap["exit_price"] == 185.0 and gap["pnl"] == 0
+
+    # Kept out of the all-accounts open list (Telegram paper alerts, movers radar, relay)
+    assert store.fetch_open().empty and len(store.fetch_open(wao.ACCOUNT)) == 1
+
+    monkeypatch.setattr(tu, "paper_account_type", lambda name: "CNC")
+    closed = tu.reconcile_paper_exits(account=wao.ACCOUNT, history_fn=frames.get)
+    assert [c["ticker"] for c in closed] == ["AAA"]                    # stop hit on the fill day
+    assert store.load_by_account(wao.ACCOUNT).set_index("ticker").loc["AAA.NS", "exit_price"] == 95.0
+
+    # Gap vs the close the ledger logged
+    ledger = pd.DataFrame({"logged_date": ["2026-11-27", "2026-11-27"], "ticker": ["AAA.NS", "GAP.NS"],
+                           "entry_price": [100.0, 200.0]})
+    tab = wao.gap_table(store.load_by_account(wao.ACCOUNT), ledger).set_index("ticker")
+    assert tab.loc["AAA.NS", "gap_pct"] == pytest.approx(1.0)          # paid 1% above the close
+    assert tab.loc["GAP.NS", "ret_open"] == pytest.approx(0.0)
+    assert tab.loc["GAP.NS", "ret_close"] == pytest.approx(-7.5)       # what the close-based view hides
+    st = wao.gap_stats(tab.reset_index())
+    assert st["n_filled"] == 2 and st["gapped_out"] == 1 and st["worse"] == 1
+
+
+def test_a_rerun_after_a_crash_does_not_fill_twice(store, monkeypatch):
+    wao.queue_orders(RESULT, dt.date(2026, 11, 27))
+    frames = {"AAA.NS": _bars([("2026-11-30", 101, 103, 100, 102)]), "GAP.NS": None}
+    monkeypatch.setattr(store, "kv_set", lambda *a, **k: False)        # order list save fails
+    wao.process_orders(today=MON, history_fn=frames.get)
+    wao.process_orders(today=MON, history_fn=frames.get)
+    assert (store.load_by_account(wao.ACCOUNT)["ticker"] == "AAA.NS").sum() == 1

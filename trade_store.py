@@ -41,6 +41,11 @@ import pandas as pd
 _log = logging.getLogger("trade_store")
 _SQLITE_PATH = "trades.db"
 
+# Paper account filled by trading/watchlist_at_open.py (Tomorrow's Watchlist picks bought at the
+# next open). Left out of the all-accounts fetch_open() so its ~15-30 trades a day don't reach
+# Telegram paper alerts, the movers radar, the price relay or the "your open paper trades" lines.
+WATCHLIST_OPEN_ACCOUNT = "Watchlist at next open"
+
 # ── Schema-ready flags — track which DB path the schema was created for ───────
 # Storing the path (not just a bool) means tests that swap _SQLITE_PATH to a
 # temp file correctly trigger a re-run of the DDL for that new path.
@@ -392,6 +397,7 @@ def open_trade(
     account:  str = "My Account",
     strategy: str = "Manual",       # was hardcoded — now a param
     action:   str = "BUY",          # was hardcoded — now accepts SELL/SHORT too
+    timestamp: Optional[str] = None,  # when it filled (IST ISO); defaults to now
 ) -> int:
     """
     Record a new paper trade. Returns the new trade ID.
@@ -409,7 +415,7 @@ def open_trade(
         raise ValueError(f"Stop loss ({sl}) must be above entry price ({price}) for a {action.upper()} trade")
 
     ensure_schema()
-    now  = _now_ist_iso()
+    now  = timestamp or _now_ist_iso()
     cols = "account,ticker,strategy,action,price,quantity,sl,tp,capital,reason,timestamp"
     vals = (account, ticker, strategy, action.upper(), price, qty, sl, tp, price * qty, reason, now)
 
@@ -504,10 +510,10 @@ def fetch_open(account: str = None) -> pd.DataFrame:
                     _q("SELECT * FROM trades WHERE status='OPEN' AND account=? ORDER BY timestamp DESC"),
                     conn, params=(account,),
                 )
-            # No-account path: now uses _q() consistently
+            # No-account path: every account except the watchlist-at-open record
             return read_sql_df(
-                _q("SELECT * FROM trades WHERE status='OPEN' ORDER BY timestamp DESC"),
-                conn,
+                _q("SELECT * FROM trades WHERE status='OPEN' AND account<>? ORDER BY timestamp DESC"),
+                conn, params=(WATCHLIST_OPEN_ACCOUNT,),
             )
     except Exception as e:
         _log.warning("fetch_open(account=%r) failed: %s", account, e)

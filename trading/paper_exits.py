@@ -14,7 +14,9 @@ daily OHLC bars. Pure: no Streamlit, no network, no DB.
 Fill rules (BUY; SELL / SHORT mirrored)
 ───────────────────────────────────────
 Bars strictly AFTER the entry date are replayed in order (the entry-day bar mixes
-prices from before and after the entry time, so its high / low can't be trusted):
+prices from before and after the entry time, so its high / low can't be trusted). A trade
+entered at or before the 09:15 open (an order filled at the open) saw the whole session,
+so its entry-day bar is replayed too:
   • open at or below SL            → exit at the open  (gapped through the stop)
   • open at or above TP            → exit at the open  (gapped through the target)
   • low ≤ SL and high ≥ TP same day → exit at SL        (order unknown — assume the worse)
@@ -56,7 +58,17 @@ def _num(x) -> Optional[float]:
     return v if v > 0 and v == v else None
 
 
+NSE_OPEN = _dt.time(9, 15)
 NSE_CLOSE = _dt.time(15, 30)
+
+
+def _saw_whole_session(entry_time) -> bool:
+    """Entered at or before the open. Midnight means a date-only stamp (time unknown): no."""
+    try:
+        t = pd.Timestamp(entry_time).time()
+    except Exception:
+        return False
+    return _dt.time(0, 0) < t <= NSE_OPEN
 
 
 def mis_session(dates, entry_time) -> Optional[_dt.date]:
@@ -130,7 +142,8 @@ def find_exit(
     if sl_v is None and tp_v is None:
         return None
 
-    for d, row in df[df.index > entry_date].iterrows():
+    after = (df.index >= entry_date) if _saw_whole_session(entry_time) else (df.index > entry_date)
+    for d, row in df[after].iterrows():
         o, h, lo = _num(row["Open"]), _num(row["High"]), _num(row["Low"])
         if o is None or h is None or lo is None:
             continue
