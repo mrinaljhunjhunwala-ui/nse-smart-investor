@@ -58,7 +58,7 @@ from dashboard.shared.cache import (
     get_tw_ledger, get_regime_snapshot, _picks_live_prices,
 )
 from analysis.tw_scorecard import settle_stats, split_by_market
-from dashboard.shared.trade_utils import _display_label, _paper_trade_popover
+from dashboard.shared.trade_utils import _display_label, _paper_trade_popover, load_trades_by_account
 from dashboard.shared.flags_ui import render_flag_badge_html  # QF2: shortlist-only flag badge
 from dashboard.shared.session_label import session_possessive  # noqa: E402
 from dashboard.shared.ui_components import (
@@ -652,6 +652,70 @@ def _render_past_results() -> None:
         )
 
 
+def _render_at_open() -> None:
+    """Paper record of the bullish picks bought at the next morning's open
+    (trading/watchlist_at_open.py), against the close the watchlist logged."""
+    import datetime
+    import pandas as pd
+    import trade_store as _ts
+    from trading import watchlist_at_open as _wao
+    from analysis.verdict_ledger import horizon_target_date
+
+    _trades = load_trades_by_account(_wao.ACCOUNT)
+    _tab = _wao.gap_table(_trades, _ledger if isinstance(_ledger, pd.DataFrame) else None)
+    _st = _wao.gap_stats(_tab)
+    _pending = _ts.kv_get(_wao.ORDERS_KEY, [], user_id=_wao.KV_USER) or []
+
+    def _p(v) -> str:
+        return f"{v:+.2f}%" if v is not None and v == v else "–"
+
+    _m1, _m2, _m3, _m4 = st.columns(4)
+    _m1.metric("Bought at the open", f"{_st['n_filled']:,}")
+    _m2.metric("Avg gap vs logged close", _p(_st["mean_gap"]),
+               help="Open price ÷ the close the watchlist logged, minus 1. Plus means the open "
+                    "cost more than the logged close, so a close-based record flatters the result.")
+    _m3.metric("Opened above the close", f"{_st['worse']} of {_st['n_gap_ref']}" if _st["n_gap_ref"] else "–")
+    _m4.metric("Closed trades: from open / from close",
+               f"{_p(_st['mean_ret_open'])} / {_p(_st['mean_ret_close'])}" if _st["n_closed"] else "–",
+               help="Average result of the closed trades measured from the price actually paid at "
+                    "the open, and the same exits measured from the logged close.")
+    if _st["gapped_out"]:
+        st.caption(f"{_st['gapped_out']} opened past their stop or target and were sold at the "
+                   "same open: a real order could not have avoided that gap.")
+
+    if _pending:
+        st.markdown(section_header("Waiting for the open", f"{len(_pending)} orders"),
+                    unsafe_allow_html=True)
+        st.markdown(signal_table(
+            [("Ticker", "l"), ("Logged", "l"), ("Logged close", "r"), ("Stop", "r"),
+             ("Target", "r"), ("Fills at the open on", "l")],
+            [[f"<b>{_sym(o.get('ticker'))}</b>", html.escape(str(o.get("logged_date"))),
+              _px(o.get("ref_close")), _px(o.get("sl")), _px(o.get("tp")),
+              html.escape(str(horizon_target_date(datetime.date.fromisoformat(o["logged_date"]), 1)))]
+             for o in _pending[-60:]]), unsafe_allow_html=True)
+
+    if _tab.empty:
+        st.caption("No fills yet. Picks logged after the close fill at the next session's open; "
+                   "the record updates with each watchlist run.")
+        return
+    st.markdown(section_header("Fills", f"account: {_wao.ACCOUNT} (Paper Trades page)"),
+                unsafe_allow_html=True)
+    _out = []
+    for r in _tab.head(200).to_dict("records"):
+        _res = ("open" if r["status"] == "OPEN"
+                else html.escape(str(r.get("exit_reason") or "closed"))[:60])
+        _out.append([
+            f"<b>{_sym(r['ticker'])}</b>", html.escape(str(r["logged_date"])),
+            _px(r["ref_close"]), _px(r["fill"]), _p(r["gap_pct"]),
+            _px(r["exit_price"]) if r["exit_price"] else "–", _res,
+            _p(r["ret_open"]), _p(r["ret_close"]),
+        ])
+    st.markdown(signal_table(
+        [("Ticker", "l"), ("Logged", "l"), ("Logged close", "r"), ("Open fill", "r"),
+         ("Gap", "r"), ("Exit", "r"), ("Status", "l"), ("From open", "r"), ("From close", "r")],
+        _out), unsafe_allow_html=True)
+
+
 try:
     _render_follow_through()
 except Exception as _yp_err:
@@ -895,11 +959,12 @@ st.markdown(
                    "ranked by composite within each bucket · rank chip = top 3"),
     unsafe_allow_html=True,
 )
-_t1, _t2, _t3, _t4 = st.tabs([
+_t1, _t2, _t3, _t4, _t5 = st.tabs([
     f"🚀 Breakout Watch ({len(_brk_items)})",
     f"🔻 Breakdown Watch ({len(_bdn_items)})",
     f"🔄 Reversal Watch ({len(_rev_items)})",
     f"📊 Past results ({len(_sessions)})",
+    "🌅 Bought at the open",
 ])
 with _t1:
     st.caption(
@@ -930,6 +995,19 @@ with _t4:
         st.caption("Past results unavailable right now.")
         import logging
         logging.getLogger("dashboard.tomorrow_watchlist").debug("past results failed: %s", _pr_err)
+with _t5:
+    st.caption(
+        "A paper record of the bullish picks as a real order would fill: placed after the "
+        "close, bought at the next session's 09:15 opening price (the pre-open auction), with "
+        "the pick's own stop and target. Past results above use the logged close instead. "
+        "Breakdown and bearish picks are left out: a delivery trade can't be held short overnight."
+    )
+    try:
+        _render_at_open()
+    except Exception as _ao_err:
+        st.caption("The open-price record is unavailable right now.")
+        import logging
+        logging.getLogger("dashboard.tomorrow_watchlist").debug("at-open record failed: %s", _ao_err)
 
 # Momentum leaders: separate from the composite buckets above. Prefer the
 # list this scan carried; fall back to the persisted Top Picks scan's list.

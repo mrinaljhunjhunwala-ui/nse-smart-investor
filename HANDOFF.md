@@ -2,6 +2,20 @@
 
 This section is the running memory between sessions; older sections below are history.
 
+## 30 Nov: Tomorrow's Watchlist paper record filled at the next open (`feat/watchlist-paper-at-open`)
+- **Why:** the ledger logs picks at the close; a real order placed after the close fills at the
+  next session's open (NSE pre-open auction, 09:15). This separate record shows the gap.
+- **How:** `trading/watchlist_at_open.py`, run by `scripts/warm_tomorrow_watchlist.py` on every
+  live run (post-close and pre-open). Bullish picks (breakout, bullish reversal) become pending
+  orders (kv `tw_open_orders`, user `_system`) with the pick's stop/target; the next NSE session's
+  daily-bar Open fills them as BUYs in paper account **"Watchlist at next open"**, stamped 09:15.
+  Opening past the stop or target → fill and exit at that open. No trade that day → lapsed.
+  Later exits: `reconcile_paper_exits` (find_exit now replays the entry-day bar for entries at or
+  before 09:15). Bearish picks skipped (no overnight shorts in delivery; Paper Trades is long-only).
+- **Isolation:** `trade_store.fetch_open()` with no account excludes this account, so it never
+  reaches Telegram paper alerts, the movers radar, the price relay or the open-trades lines.
+  Ledger, `WATCHLIST_RULE`, `DECISION_RULE` untouched. View: Tomorrow's Watchlist → "Bought at the open".
+
 ## 27 Nov: Tomorrow's Watchlist backfill for the 25-26 Nov gap (`feat/watchlist-backfill`)
 - **Gap:** no Tomorrow's Watchlist on Wed 25 and Thu 26 Nov (Tue 24 was a holiday): the
   warm-up timed out on per-stock DB round trips after the move to the Oracle VM (fixed in
