@@ -41,11 +41,6 @@ import pandas as pd
 _log = logging.getLogger("trade_store")
 _SQLITE_PATH = "trades.db"
 
-# Paper account filled by trading/watchlist_at_open.py (Tomorrow's Watchlist picks bought at the
-# next open). Left out of the all-accounts fetch_open() so its ~15-30 trades a day don't reach
-# Telegram paper alerts, the movers radar, the price relay or the "your open paper trades" lines.
-WATCHLIST_OPEN_ACCOUNT = "Watchlist at next open"
-
 # ── Schema-ready flags — track which DB path the schema was created for ───────
 # Storing the path (not just a bool) means tests that swap _SQLITE_PATH to a
 # temp file correctly trigger a re-run of the DDL for that new path.
@@ -510,10 +505,10 @@ def fetch_open(account: str = None) -> pd.DataFrame:
                     _q("SELECT * FROM trades WHERE status='OPEN' AND account=? ORDER BY timestamp DESC"),
                     conn, params=(account,),
                 )
-            # No-account path: every account except the watchlist-at-open record
+            # No-account path: now uses _q() consistently
             return read_sql_df(
-                _q("SELECT * FROM trades WHERE status='OPEN' AND account<>? ORDER BY timestamp DESC"),
-                conn, params=(WATCHLIST_OPEN_ACCOUNT,),
+                _q("SELECT * FROM trades WHERE status='OPEN' ORDER BY timestamp DESC"),
+                conn,
             )
     except Exception as e:
         _log.warning("fetch_open(account=%r) failed: %s", account, e)

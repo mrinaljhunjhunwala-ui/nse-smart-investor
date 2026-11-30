@@ -15,19 +15,19 @@ This section is the running memory between sessions; older sections below are hi
   3-day gap comes from one stock (GREAVESCOT +21%). Re-check with the 9-18 Nov picks after the
   Neon merge and at 24 Dec.
 
-## 30 Nov: Tomorrow's Watchlist paper record filled at the next open (`feat/watchlist-paper-at-open`)
-- **Why:** the ledger logs picks at the close; a real order placed after the close fills at the
-  next session's open (NSE pre-open auction, 09:15). This separate record shows the gap.
-- **How:** `trading/watchlist_at_open.py`, run by `scripts/warm_tomorrow_watchlist.py` on every
-  live run (post-close and pre-open). Bullish picks (breakout, bullish reversal) become pending
-  orders (kv `tw_open_orders`, user `_system`) with the pick's stop/target; the next NSE session's
-  daily-bar Open fills them as BUYs in paper account **"Watchlist at next open"**, stamped 09:15.
-  Opening past the stop or target → fill and exit at that open. No trade that day → lapsed.
-  Later exits: `reconcile_paper_exits` (find_exit now replays the entry-day bar for entries at or
-  before 09:15). Bearish picks skipped (no overnight shorts in delivery; Paper Trades is long-only).
-- **Isolation:** `trade_store.fetch_open()` with no account excludes this account, so it never
-  reaches Telegram paper alerts, the movers radar, the price relay or the open-trades lines.
-  Ledger, `WATCHLIST_RULE`, `DECISION_RULE` untouched. View: Tomorrow's Watchlist → "Bought at the open".
+## 30 Nov: watchlist paper orders fill at the next open (#429, then `fix/watchlist-open-own-orders`)
+- **Owner rule:** only the picks the owner orders are paper-traded; every pick stays graded at the
+  logged close in the ledger / Verdict Calibration (pre-registered rules untouched). #429 had
+  auto-traded every bullish pick into account "Watchlist at next open"; that is removed (its
+  leftover orders are dropped, never filled). Any trades it made sit in that account.
+- **How:** 📌 Paper Trade on Tomorrow's Watchlist (`_paper_trade_popover(next_open=True)`), while
+  the market is closed, queues an order (kv `tw_open_orders`, user `_system`: account, qty, the
+  pick's stop/target) via `trading/watchlist_at_open.queue_order`. `process_orders` (watchlist
+  warm-up runs + Paper Trades page load) fills it at the next NSE session's daily-bar Open,
+  stamped 09:15, strategy "Tomorrow's Watchlist at next open"; opening past the stop/target →
+  fill and exit at that open; no trade that day → lapsed. During market hours, and on every
+  other page, the button fills at the live price as before. `find_exit` replays the entry-day
+  bar for entries at or before 09:15. View: Tomorrow's Watchlist → "My orders at the open".
 
 ## 27 Nov: Tomorrow's Watchlist backfill for the 25-26 Nov gap (`feat/watchlist-backfill`)
 - **Gap:** no Tomorrow's Watchlist on Wed 25 and Thu 26 Nov (Tue 24 was a holiday): the

@@ -827,9 +827,13 @@ def _suggest_position(
 @st.fragment
 def _paper_trade_popover(
     ticker: str, entry: float, sl: float, tp: float,
-    reason: str, key: str, label: str = "📌 Paper Trade",
+    reason: str, key: str, label: str = "📌 Paper Trade", next_open: bool = False,
 ) -> None:
     """Open-a-paper-trade popover that enters at the live market price by default.
+
+    next_open (Tomorrow's Watchlist): while the market is closed the trade can't fill at the
+    last close, so it is placed as an order that fills at the next session's 09:15 open
+    (trading/watchlist_at_open.py). During market hours it fills at the live price as usual.
 
     FIX (lag + missing confirmation): this used to be a plain function, so
     EVERY interaction inside it — typing a qty, switching account, even just
@@ -893,6 +897,10 @@ def _paper_trade_popover(
             else "📦 Delivery (CNC) — held until you close manually"
         )
         st.caption(f"Account type: **{_acct_type_label}** · Change in Paper Trades → Accounts.")
+
+        if next_open and not _is_market_open():
+            _order_for_open(ticker, _analysis_entry, sl, tp, reason, key, _selected_acct, _msg_key)
+            return
 
         # FIX TU6: use retried live quote
         _live          = _live_quote_price(ticker)
@@ -981,6 +989,37 @@ def _paper_trade_popover(
             # position needs a fresh quote), so clear just that.
             _fetch_single_live_price.clear()
             st.rerun()
+
+
+def _order_for_open(ticker, ref, sl, tp, reason, key, account, msg_key) -> None:
+    """Popover body when the market is closed: queue an order for the next open."""
+    from analysis.verdict_ledger import horizon_target_date, session_date
+    from trading import watchlist_at_open as _wao
+
+    _tlbl = ticker.replace(".NS", "")
+    _fd = horizon_target_date(session_date(), 1)
+    _ok = bool(ref and sl and tp and float(sl) < float(ref) < float(tp))
+    st.caption(
+        f"🌅 The market is closed, so this is an order for the **{_fd:%a %d %b} open**: it fills "
+        f"at the 09:15 opening price (pre-open auction), not at the last close ₹{float(ref or 0):,.2f}. "
+        f"Stop ₹{float(sl or 0):,.2f} and target ₹{float(tp or 0):,.2f} stay as picked; if it "
+        "opens past either, it is bought and sold at that open."
+    )
+    sugg = _suggest_position(float(ref or 0), float(sl or 0))
+    qty = st.number_input("Quantity (shares)", min_value=1, max_value=1_000_000,
+                          value=max(1, int(sugg["qty"])), step=1, key=f"{key}_qty_open")
+    if not _ok:
+        st.error("This pick has no usable stop and target, so it can't be ordered for the open.")
+    if st.button("✅ Place order for the open", key=f"{key}_confirm_open", type="primary",
+                 width="stretch", disabled=not _ok):
+        try:
+            _wao.queue_order(ticker, ref, sl, tp, int(qty), account, reason=reason)
+        except ValueError as e:
+            st.error(f"Order not placed: {e}")
+            return
+        st.session_state[msg_key] = (f"Order placed: {int(qty)} × {_tlbl} at the {_fd:%d %b} open "
+                                     f"in '{account}'. It shows in Paper Trades once filled.")
+        st.rerun()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
