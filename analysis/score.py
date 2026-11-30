@@ -358,6 +358,7 @@ class CompositeScore:
     valid_until:        str          = ""      # FIX HZ1: ISO date — pick considered stale after this
     rsi:                float        = 50.0    # FIX WL1: raw RSI(14), already computed — just unsurfaced
     return_1d:          float        = 0.0     # FIX WL1: 1-day % change, already available from df
+    prior_high_20:      Optional[float] = None # highest close of the 20 sessions before today; None if < 21 bars
     rs_score:           Optional[float] = None # FIX RS1: RS_Score vs Nifty (0-100 percentile), None when benchmark unavailable
     positioning_score:  Optional[float] = None # FIX POS1: Positioning pillar (0-10, F&O + flag ON); None otherwise
     is_fno:             bool            = False # FIX POS1: True when the ticker is F&O-eligible per data.fno_universe
@@ -383,6 +384,7 @@ class CompositeScore:
             "momentum_fallback": self.momentum_fallback,
             "horizon": self.horizon, "valid_until": self.valid_until,
             "rsi": self.rsi, "return_1d": self.return_1d,
+            "prior_high_20": self.prior_high_20,
             "rs_score": self.rs_score,
             "positioning": self.positioning_score,
             "is_fno": self.is_fno,
@@ -1918,6 +1920,8 @@ def score_dataframe(
         float(_closes_1d.pct_change().iloc[-1]) * 100
         if len(_closes_1d) == 2 else 0.0
     )
+    _prev20 = df["Close"].iloc[-21:-1]
+    prior_high_20_val = float(_prev20.max()) if len(_prev20) == 20 else None
 
     headline, narrative = _build_narrative(
         ticker=ticker, df=df, score=total, grade=grade, action=action,
@@ -1964,6 +1968,7 @@ def score_dataframe(
         valid_until       = valid_until,
         rsi               = rsi_val,
         return_1d         = return_1d_val,
+        prior_high_20     = prior_high_20_val,
         rs_score          = _rs_val,
         positioning_score = positioning_pts if _positioning_on else None,
         is_fno            = _fno_flag,

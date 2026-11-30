@@ -84,7 +84,7 @@ _EXCL = {"LOCKED.NS": "locked at upper circuit", "NEWCO.NS": "new listing (under
 
 def _fake_score(tk, **_kw):
     return SimpleNamespace(
-        ticker=tk, price=100.0, score=60, grade="B", action="BUY", headline="h", entry=100.0,
+        ticker=tk, price=100.0, prior_high_20=99.0, score=60, grade="B", action="BUY", headline="h", entry=100.0,
         stop_loss=95.0, target=110.0, risk_reward=2.0, technical_score=30,
         momentum_score=10, volume_score=6, sentiment_score=5, horizon="", valid_until="",
         signals=[], key_levels={},

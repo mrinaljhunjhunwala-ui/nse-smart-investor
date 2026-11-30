@@ -115,7 +115,7 @@ def test_tomorrow_watchlist_threads_horizon_through(monkeypatch):
     monkeypatch.setattr(universe_mod, "get_universe", lambda key: ["FAKE1.NS"])
 
     fake_score = CompositeScore(
-        ticker="FAKE1.NS", price=100.0, score=70.0, grade="B", action="BUY",
+        ticker="FAKE1.NS", price=100.0, prior_high_20=99.0, score=70.0, grade="B", action="BUY",
         technical_score=30.0, momentum_score=15.0, volume_score=10.0,
         sentiment_score=5.0, entry=100.0, stop_loss=95.0, target=115.0,
         risk_reward=3.0, headline="Strong setup", narrative="", sector="it",

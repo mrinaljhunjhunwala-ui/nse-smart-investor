@@ -153,7 +153,7 @@ def scan(clean_caches, monkeypatch):
         df = fetcher.fetch_single(tk, period="2y")
         seen.append((tk, df.index.max(), vix_info))
         px = float(df["Close"].iloc[-1])
-        return SimpleNamespace(price=px, score=60, grade="B", action="BUY", headline="h", entry=px,
+        return SimpleNamespace(price=px, prior_high_20=px * 0.99, score=60, grade="B", action="BUY", headline="h", entry=px,
                                stop_loss=px * 0.95, target=px * 1.1, risk_reward=2.0,
                                technical_score=30, momentum_score=10, volume_score=6,
                                horizon="", valid_until="")
