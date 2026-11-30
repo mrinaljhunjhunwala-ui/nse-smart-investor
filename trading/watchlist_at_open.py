@@ -1,23 +1,19 @@
-"""trading/watchlist_at_open.py — paper-trade Tomorrow's Watchlist picks the way a real order fills.
+"""trading/watchlist_at_open.py — paper orders from Tomorrow's Watchlist fill at the next open.
 
-The watchlist logs each pick at the close (verdict_ledger, entry = that close). A real order
-placed after the close only fills at the next session's open (on NSE the 09:15 price set by the
-pre-open call auction, which is the daily bar's Open). This keeps a separate paper record that
-does exactly that, so the gap between the logged close and the price you could actually get is
-visible. The ledger, WATCHLIST_RULE and DECISION_RULE are untouched.
+The watchlist is built after the close. A real order placed then only fills at the next
+session's open (on NSE the 09:15 price set by the pre-open call auction, which is the daily
+bar's Open). So when the owner places a paper trade from the watchlist while the market is
+closed, it becomes a pending order here instead of filling at the last close:
+  1. queue_order: the order (account, qty, the pick's stop and target) waits in kv ORDERS_KEY.
+  2. process_orders (watchlist warm-up runs and the Paper Trades page): once the next NSE
+     session (weekends / holidays skipped) has a daily bar, it fills at that Open as a BUY,
+     stamped 09:15. Opening at or below the stop, or at or above the target, it fills and exits
+     at that same open. A stock that didn't trade that day lapses (a day order would have too).
+  3. trade_utils.reconcile_paper_exits closes later stop / target hits from daily bars.
 
-Flow (driven by scripts/warm_tomorrow_watchlist.py on every live run):
-  1. queue_orders: each bullish pick (breakout, bullish reversal) becomes a pending order in kv
-     key ORDERS_KEY with the pick's own stop and target. Bearish picks are skipped: a delivery
-     (CNC) trade can't be held short overnight in India, and the Paper Trades page is long-only.
-  2. process_orders: an order whose next NSE session (weekends / holidays skipped) has a daily
-     bar fills at that bar's Open as a BUY in trade_store.WATCHLIST_OPEN_ACCOUNT, stamped 09:15.
-     Opening at or below the stop, or at or above the target, it fills and exits at the open
-     straight away. A stock that didn't trade that day lapses (a day order would have too).
-  3. trade_utils.reconcile_paper_exits then closes later stop / target hits from daily bars.
-
-Stops and targets stay at the levels the pick was logged with (as a bracket order would);
-they are not re-anchored to the open. No Telegram: nothing here sends anything.
+Only orders the owner places are traded; every pick is already graded in the verdict ledger
+(Verdict Calibration), which stays on the logged close. Stops and targets stay at the levels
+the pick was logged with (as a bracket order would). Nothing here sends a message.
 """
 from __future__ import annotations
 
@@ -32,11 +28,9 @@ from analysis.verdict_ledger import horizon_target_date
 
 _log = logging.getLogger(__name__)
 
-ACCOUNT = _store.WATCHLIST_OPEN_ACCOUNT
 STRATEGY = "Tomorrow's Watchlist at next open"
 ORDERS_KEY = "tw_open_orders"
 KV_USER = "_system"
-NOTIONAL = 10_000.0            # ₹ per paper trade; results are read in %
 FILL_TIME = "09:15:00"
 LAPSE_AFTER_DAYS = 7           # no bar for the fill day this long after it → lapse
 
@@ -52,39 +46,41 @@ def _num(x) -> Optional[float]:
     return v if v > 0 and v == v else None
 
 
-def bullish_picks(result: dict) -> list:
-    """(pick, bucket) for the up-calls in a watchlist scan result (same split as the ledger tags)."""
-    out = [(p, "breakout") for p in (result.get("breakout_candidates") or [])]
-    out += [(p, "reversal_bull") for p in (result.get("reversal_watch") or [])
-            if "Bearish" not in str(p.get("signal_type"))]
-    return out
+def queue_order(ticker: str, ref_close: float, sl: float, tp: float, qty: int, account: str,
+                reason: str = "", logged_date: Optional[_dt.date] = None) -> _dt.date:
+    """Queue one owner order for the next open. Returns the session it fills on.
+
+    logged_date: the session whose close the pick was priced off (default: the latest one,
+    verdict_ledger.session_date). Placing the same stock again for the same account and
+    session replaces the earlier order. Raises ValueError on unusable levels or a failed save."""
+    from analysis.verdict_ledger import session_date
+    ref, sl_v, tp_v = _num(ref_close), _num(sl), _num(tp)
+    if not (ref and sl_v and tp_v and sl_v < ref < tp_v) or int(qty) < 1:
+        raise ValueError(f"need stop < close < target and qty >= 1 (got {sl}/{ref_close}/{tp}, {qty})")
+    ld = (logged_date or session_date()).isoformat()
+    orders = [o for o in (_store.kv_get(ORDERS_KEY, [], user_id=KV_USER) or [])
+              if (o.get("logged_date"), o.get("ticker"), o.get("account")) != (ld, ticker, account)]
+    orders.append({"logged_date": ld, "ticker": ticker, "account": account, "qty": int(qty),
+                   "ref_close": round(ref, 2), "sl": round(sl_v, 2), "tp": round(tp_v, 2),
+                   "reason": reason})
+    if not _store.kv_set(ORDERS_KEY, orders, user_id=KV_USER):
+        raise ValueError("order not saved (database unavailable)")
+    return fill_day_of(ld)
 
 
-def queue_orders(result: dict, logged_date: _dt.date) -> int:
-    """Add each bullish pick as a pending order for the next open. Returns how many were added.
+def fill_day_of(logged_date) -> _dt.date:
+    """The session an order logged on `logged_date` fills on (the next NSE session)."""
+    return horizon_target_date(_dt.date.fromisoformat(str(logged_date)), 1)
 
-    Once per (logged_date, ticker): the pre-open refresh re-logs the same session's picks.
-    A pick without a clean stop < close < target is skipped (no bracket to place)."""
-    orders = _store.kv_get(ORDERS_KEY, [], user_id=KV_USER) or []
-    have = {(o.get("logged_date"), o.get("ticker")) for o in orders}
-    added = 0
-    for p, bucket in bullish_picks(result or {}):
-        tk = str(p.get("ticker") or "")
-        ref, sl, tp = _num(p.get("entry")), _num(p.get("sl")), _num(p.get("tp"))
-        if not tk or (logged_date.isoformat(), tk) in have:
-            continue
-        if not (ref and sl and tp and sl < ref < tp):
-            _log.info("watchlist_at_open: %s skipped, no usable stop/target (%s/%s/%s)", tk, sl, ref, tp)
-            continue
-        orders.append({"logged_date": logged_date.isoformat(), "ticker": tk, "bucket": bucket,
-                       "ref_close": round(ref, 2), "sl": round(sl, 2), "tp": round(tp, 2),
-                       "score": p.get("score")})
-        have.add((logged_date.isoformat(), tk))
-        added += 1
-    if added and not _store.kv_set(ORDERS_KEY, orders, user_id=KV_USER):
-        _log.error("watchlist_at_open: could not save %d new orders", added)
-        return 0
-    return added
+
+def pending_orders(account: Optional[str] = None) -> list:
+    """Owner orders still waiting for their open (all accounts, or one). Never raises."""
+    try:
+        orders = _store.kv_get(ORDERS_KEY, [], user_id=KV_USER) or []
+    except Exception as e:
+        _log.debug("watchlist_at_open: pending orders unreadable: %s", e)
+        return []
+    return [o for o in orders if o.get("account") and (account is None or o["account"] == account)]
 
 
 def _bar_dates(bars: Optional[pd.DataFrame]) -> pd.Series:
@@ -99,7 +95,7 @@ def fill_order(order: dict, bars: Optional[pd.DataFrame], today: _dt.date) -> di
     Returns {"status": "pending"} | {"status": "lapsed", "why"} |
     {"status": "filled", "fill_date", "fill_price", "exit_reason" (None unless it gapped past
     the stop or target, in which case it exits at the same open)}."""
-    fill_day = horizon_target_date(_dt.date.fromisoformat(order["logged_date"]), 1)
+    fill_day = fill_day_of(order["logged_date"])
     dates = _bar_dates(bars)
     on_day = dates[dates == fill_day]
     if len(on_day):
@@ -118,17 +114,17 @@ def fill_order(order: dict, bars: Optional[pd.DataFrame], today: _dt.date) -> di
 
 
 def _reason(order: dict) -> str:
-    return (f"Tomorrow's Watchlist {order['logged_date']} ({order.get('bucket', 'pick')}): "
-            f"logged at the close ₹{order['ref_close']:,.2f}; plan stop ₹{order['sl']:,.2f}, "
-            f"target ₹{order['tp']:,.2f}")
+    return (f"{order.get('reason') or 'Tomorrow Watch'} · bought at the open after the "
+            f"{order['logged_date']} close (logged close ₹{order['ref_close']:,.2f}; plan stop "
+            f"₹{order['sl']:,.2f}, target ₹{order['tp']:,.2f})")
 
 
 def process_orders(today: Optional[_dt.date] = None,
                    history_fn: Optional[Callable] = None) -> dict:
     """Fill or lapse every pending order whose fill day has a bar. Never raises.
 
-    Idempotent: a trade already recorded for (ticker, fill day) is not opened again, so a run
-    that dies between writing the trade and saving the order list just tidies up next time."""
+    Idempotent: a trade already recorded for (account, ticker, fill day) is not opened again,
+    so a run that dies between writing the trade and saving the order list tidies up next time."""
     counts = {"filled": 0, "gapped": 0, "lapsed": 0, "pending": 0}
     if history_fn is None:
         def history_fn(tk):
@@ -137,18 +133,24 @@ def process_orders(today: Optional[_dt.date] = None,
     today = today or _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=5, minutes=30))).date()
     try:
         orders = _store.kv_get(ORDERS_KEY, [], user_id=KV_USER) or []
-        done = _store.load_by_account(ACCOUNT)
     except Exception as e:
         _log.warning("watchlist_at_open: orders unreadable: %s", e)
         return counts
     if not orders:
         return counts
-    seen = set()
-    if done is not None and not done.empty:
-        seen = {(str(t), str(ts)[:10]) for t, ts in zip(done["ticker"], done["timestamp"])}
+    seen: dict = {}
+
+    def _seen(acct: str) -> set:
+        if acct not in seen:
+            done = _store.load_by_account(acct)
+            seen[acct] = (set() if done is None or done.empty else
+                          {(str(t), str(ts)[:10]) for t, ts in zip(done["ticker"], done["timestamp"])})
+        return seen[acct]
 
     keep = []
     for o in orders:
+        if not o.get("account"):
+            continue        # queued automatically by the first version (every pick): dropped
         try:
             r = fill_order(o, history_fn(o["ticker"]), today)
         except Exception as e:
@@ -163,22 +165,23 @@ def process_orders(today: Optional[_dt.date] = None,
             _log.info("watchlist_at_open: %s (%s) lapsed: %s", o["ticker"], o["logged_date"], r["why"])
             counts["lapsed"] += 1
             continue
-        fill, ts = r["fill_price"], f"{r['fill_date'].isoformat()}T{FILL_TIME}"
-        if (o["ticker"], r["fill_date"].isoformat()) in seen:
-            continue
+        acct, fill = o["account"], r["fill_price"]
+        ts = f"{r['fill_date'].isoformat()}T{FILL_TIME}"
         try:
-            qty = max(1, int(NOTIONAL // fill))
+            if (o["ticker"], r["fill_date"].isoformat()) in _seen(acct):
+                continue
             if r["exit_reason"]:
-                # open_trade rejects a stop above the entry, so record the plan in the reason
-                tid = _store.open_trade(o["ticker"], fill, qty, None, None, reason=_reason(o),
-                                        account=ACCOUNT, strategy=STRATEGY, timestamp=ts)
+                # open_trade rejects a stop above the entry, so the plan is kept in the reason
+                tid = _store.open_trade(o["ticker"], fill, int(o["qty"]), None, None,
+                                        reason=_reason(o), account=acct, strategy=STRATEGY,
+                                        timestamp=ts)
                 _store.close_trade(tid, fill, r["exit_reason"], exit_time=ts)
                 counts["gapped"] += 1
             else:
-                _store.open_trade(o["ticker"], fill, qty, o["sl"], o["tp"], reason=_reason(o),
-                                  account=ACCOUNT, strategy=STRATEGY, timestamp=ts)
+                _store.open_trade(o["ticker"], fill, int(o["qty"]), o["sl"], o["tp"],
+                                  reason=_reason(o), account=acct, strategy=STRATEGY, timestamp=ts)
             counts["filled"] += 1
-            seen.add((o["ticker"], r["fill_date"].isoformat()))
+            _seen(acct).add((o["ticker"], r["fill_date"].isoformat()))
         except Exception as e:
             _log.warning("watchlist_at_open: %s fill failed, kept pending: %s", o["ticker"], e)
             keep.append(o)
@@ -193,16 +196,18 @@ def logged_date_of(fill_date: _dt.date) -> _dt.date:
 
 
 def gap_table(trades: Optional[pd.DataFrame], ledger: Optional[pd.DataFrame]) -> pd.DataFrame:
-    """One row per filled trade: the close the watchlist logged (ledger entry) vs the open fill.
+    """One row per open-filled trade (strategy STRATEGY): the close the watchlist logged
+    (ledger entry) vs the open fill.
 
     gap_pct   = fill / close − 1, in %: positive means the open cost more than the logged close.
     ret_open  = realised result from the fill (closed trades), %.
     ret_close = the same exit measured from the logged close, %, i.e. what a close-based
                 record would have shown for this trade."""
-    cols = ["ticker", "logged_date", "fill_date", "ref_close", "fill", "gap_pct", "status",
-            "exit_price", "exit_reason", "ret_open", "ret_close"]
-    if trades is None or trades.empty:
+    cols = ["ticker", "account", "logged_date", "fill_date", "ref_close", "fill", "gap_pct",
+            "status", "exit_price", "exit_reason", "ret_open", "ret_close"]
+    if trades is None or trades.empty or "strategy" not in trades.columns:
         return pd.DataFrame(columns=cols)
+    trades = trades[trades["strategy"] == STRATEGY]
     ref = {}
     if ledger is not None and not ledger.empty and {"logged_date", "ticker", "entry_price"} <= set(ledger.columns):
         ref = {(str(d)[:10], str(t)): _num(p)
@@ -217,17 +222,20 @@ def gap_table(trades: Optional[pd.DataFrame], ledger: Optional[pd.DataFrame]) ->
         fill, rc = _num(t.get("price")), ref.get((ld.isoformat(), str(t.get("ticker"))))
         ex = _num(t.get("exit_price")) if str(t.get("status")) == "CLOSED" else None
         rows.append({
-            "ticker": t.get("ticker"), "logged_date": ld, "fill_date": fd, "ref_close": rc,
-            "fill": fill, "gap_pct": (fill / rc - 1) * 100 if fill and rc else None,
+            "ticker": t.get("ticker"), "account": t.get("account"), "logged_date": ld,
+            "fill_date": fd, "ref_close": rc, "fill": fill,
+            "gap_pct": (fill / rc - 1) * 100 if fill and rc else None,
             "status": t.get("status"), "exit_price": ex, "exit_reason": t.get("exit_reason"),
             "ret_open": (ex / fill - 1) * 100 if ex and fill else None,
             "ret_close": (ex / rc - 1) * 100 if ex and rc else None,
         })
+    if not rows:
+        return pd.DataFrame(columns=cols)
     return pd.DataFrame(rows, columns=cols).sort_values(["fill_date", "ticker"], ascending=[False, True])
 
 
 def gap_stats(table: pd.DataFrame) -> dict:
-    """Headline numbers for gap_table: how much the logged close flatters the record."""
+    """Headline numbers for gap_table: how much the logged close flatters the result."""
     g = pd.to_numeric(table.get("gap_pct"), errors="coerce").dropna() if len(table) else pd.Series(dtype=float)
     closed = table[table["ret_open"].notna() & table["ret_close"].notna()] if len(table) else table
     return {

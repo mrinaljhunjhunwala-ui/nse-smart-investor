@@ -75,47 +75,51 @@ def store(tmp_path, monkeypatch):
     return trade_store
 
 
-RESULT = {
-    "breakout_candidates": [{"ticker": "AAA.NS", "entry": 100, "sl": 95, "tp": 110, "score": 75}],
-    "reversal_watch": [
-        {"ticker": "GAP.NS", "entry": 200, "sl": 190, "tp": 220, "signal_type": "🔄 Bullish divergence"},
-        {"ticker": "BEAR.NS", "entry": 50, "sl": 45, "tp": 60, "signal_type": "🔄 Bearish divergence"},
-    ],
-    "breakdown_watch": [{"ticker": "DOWN.NS", "entry": 80, "sl": 75, "tp": 90}],
-}
+ACCT = "My Account"
 
 
 def test_queue_fill_and_close_round_trip(store, monkeypatch):
     from dashboard.shared import trade_utils as tu
 
-    assert wao.queue_orders(RESULT, dt.date(2026, 11, 27)) == 2        # bullish only
-    assert wao.queue_orders(RESULT, dt.date(2026, 11, 27)) == 0        # pre-open re-run: no dupes
+    fri = dt.date(2026, 11, 27)
+    assert wao.queue_order("AAA.NS", 100, 95, 110, 10, ACCT, "Tomorrow Watch", logged_date=fri) == MON
+    wao.queue_order("GAP.NS", 200, 190, 220, 5, ACCT, logged_date=fri)
+    wao.queue_order("GAP.NS", 200, 190, 220, 7, ACCT, logged_date=fri)        # re-placed: replaces
+    with pytest.raises(ValueError):
+        wao.queue_order("BAD.NS", 100, 105, 110, 1, ACCT, logged_date=fri)    # stop above the close
+    # An order auto-queued by the first version (no account) is dropped, never filled
+    store.kv_set(wao.ORDERS_KEY, store.kv_get(wao.ORDERS_KEY, [], user_id=wao.KV_USER)
+                 + [{"logged_date": "2026-11-27", "ticker": "AUTO.NS", "ref_close": 50, "sl": 45, "tp": 60}],
+                 user_id=wao.KV_USER)
+    assert [o["ticker"] for o in wao.pending_orders(ACCT)] == ["AAA.NS", "GAP.NS"]
+
     frames = {
         "AAA.NS": _bars([("2026-11-30", 101, 103, 94, 96)]),          # opens 101, dips to the stop
         "GAP.NS": _bars([("2026-11-30", 185, 188, 180, 186)]),        # opens below its 190 stop
+        "AUTO.NS": _bars([("2026-11-30", 51, 52, 50, 51)]),
     }
     counts = wao.process_orders(today=MON, history_fn=frames.get)
     assert counts["filled"] == 2 and counts["gapped"] == 1
     assert store.kv_get(wao.ORDERS_KEY, [], user_id=wao.KV_USER) == []
 
-    df = store.load_by_account(wao.ACCOUNT).set_index("ticker")
+    df = store.load_by_account(ACCT).set_index("ticker")
+    assert "AUTO.NS" not in df.index
     assert df.loc["AAA.NS", "price"] == 101.0 and df.loc["AAA.NS", "timestamp"] == "2026-11-30T09:15:00"
-    assert df.loc["AAA.NS", "status"] == "OPEN"
+    assert df.loc["AAA.NS", "quantity"] == 10 and df.loc["AAA.NS", "status"] == "OPEN"
     gap = df.loc["GAP.NS"]
-    assert gap["status"] == "CLOSED" and gap["exit_price"] == 185.0 and gap["pnl"] == 0
-
-    # Kept out of the all-accounts open list (Telegram paper alerts, movers radar, relay)
-    assert store.fetch_open().empty and len(store.fetch_open(wao.ACCOUNT)) == 1
+    assert gap["quantity"] == 7 and gap["status"] == "CLOSED" and gap["exit_price"] == 185.0 and gap["pnl"] == 0
 
     monkeypatch.setattr(tu, "paper_account_type", lambda name: "CNC")
-    closed = tu.reconcile_paper_exits(account=wao.ACCOUNT, history_fn=frames.get)
+    closed = tu.reconcile_paper_exits(account=ACCT, history_fn=frames.get)
     assert [c["ticker"] for c in closed] == ["AAA"]                    # stop hit on the fill day
-    assert store.load_by_account(wao.ACCOUNT).set_index("ticker").loc["AAA.NS", "exit_price"] == 95.0
+    assert store.load_by_account(ACCT).set_index("ticker").loc["AAA.NS", "exit_price"] == 95.0
 
-    # Gap vs the close the ledger logged
+    # Gap vs the close the ledger logged; a manual trade in the same account is not counted
+    store.open_trade("MAN.NS", 100.0, 1, 95.0, 110.0, account=ACCT)
     ledger = pd.DataFrame({"logged_date": ["2026-11-27", "2026-11-27"], "ticker": ["AAA.NS", "GAP.NS"],
                            "entry_price": [100.0, 200.0]})
-    tab = wao.gap_table(store.load_by_account(wao.ACCOUNT), ledger).set_index("ticker")
+    tab = wao.gap_table(store.load_by_account(ACCT), ledger).set_index("ticker")
+    assert list(tab.index) == ["AAA.NS", "GAP.NS"]
     assert tab.loc["AAA.NS", "gap_pct"] == pytest.approx(1.0)          # paid 1% above the close
     assert tab.loc["GAP.NS", "ret_open"] == pytest.approx(0.0)
     assert tab.loc["GAP.NS", "ret_close"] == pytest.approx(-7.5)       # what the close-based view hides
@@ -124,9 +128,32 @@ def test_queue_fill_and_close_round_trip(store, monkeypatch):
 
 
 def test_a_rerun_after_a_crash_does_not_fill_twice(store, monkeypatch):
-    wao.queue_orders(RESULT, dt.date(2026, 11, 27))
-    frames = {"AAA.NS": _bars([("2026-11-30", 101, 103, 100, 102)]), "GAP.NS": None}
+    wao.queue_order("AAA.NS", 100, 95, 110, 10, ACCT, logged_date=dt.date(2026, 11, 27))
+    frames = {"AAA.NS": _bars([("2026-11-30", 101, 103, 100, 102)])}
     monkeypatch.setattr(store, "kv_set", lambda *a, **k: False)        # order list save fails
     wao.process_orders(today=MON, history_fn=frames.get)
     wao.process_orders(today=MON, history_fn=frames.get)
-    assert (store.load_by_account(wao.ACCOUNT)["ticker"] == "AAA.NS").sum() == 1
+    assert (store.load_by_account(ACCT)["ticker"] == "AAA.NS").sum() == 1
+
+
+def _popover_app(next_open):
+    from dashboard.shared import trade_utils as tu
+    tu._paper_trade_popover("AAA.NS", 100.0, 95.0, 110.0, reason="Tomorrow Watch", key="t",
+                            next_open=next_open)
+
+
+def test_watchlist_button_places_an_order_for_the_open_when_closed(store, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    from dashboard.shared import trade_utils as tu
+    monkeypatch.setattr(tu, "_is_market_open", lambda: False)
+    monkeypatch.setattr(tu, "_live_quote_price", lambda tk: 105.0)
+    monkeypatch.setattr(tu, "paper_list_accounts", lambda: ["My Account"])
+    monkeypatch.setattr(tu, "paper_account_type", lambda name: "CNC")
+    at = AppTest.from_function(_popover_app, kwargs={"next_open": True}).run()
+    assert not at.exception
+    at.button(key="t_confirm_open").click().run()
+    assert [o["ticker"] for o in wao.pending_orders("My Account")] == ["AAA.NS"]
+    assert store.load_by_account("My Account").empty                   # nothing filled at the close
+    # Other pages (no next_open) still fill straight away at the live price
+    at2 = AppTest.from_function(_popover_app, kwargs={"next_open": False}).run()
+    assert not at2.exception and at2.button(key="t_confirm") is not None

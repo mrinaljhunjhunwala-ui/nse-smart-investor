@@ -666,6 +666,9 @@ _pt_acct_now = st.session_state.get("pt_account", "My Account")
 _rc_key = f"pt_reconciled_at:{_pt_acct_now}"
 if time.time() - float(st.session_state.get(_rc_key, 0) or 0) > 600:
     st.session_state[_rc_key] = time.time()
+    from trading.watchlist_at_open import process_orders as _fill_open_orders
+    if _fill_open_orders()["filled"]:      # watchlist orders whose open has now happened
+        load_trades_by_account.clear()
     _caught = reconcile_paper_exits(account=_pt_acct_now)
     if _caught:
         _paper_trade_suggestions.clear()
@@ -679,6 +682,13 @@ if time.time() - float(st.session_state.get(_rc_key, 0) or 0) > 600:
         )
 
 trades = load_trades_by_account(_pt_acct_now)
+
+from trading.watchlist_at_open import fill_day_of as _fill_day_of, pending_orders as _pending_orders  # noqa: E402
+_waiting = _pending_orders(_pt_acct_now)
+if _waiting:
+    st.caption("🌅 Waiting for the open: " + " · ".join(
+        f"{html.escape(str(o['ticker']).replace('.NS', ''))} ×{o['qty']} on {_fill_day_of(o['logged_date']):%d %b}"
+        for o in _waiting) + ". Watchlist orders fill at that day's 09:15 opening price.")
 
 if trades.empty:
     # F5 empty-state kit -- see dashboard/shared/ui_components.py.
