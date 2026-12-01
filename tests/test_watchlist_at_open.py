@@ -157,3 +157,14 @@ def test_watchlist_button_places_an_order_for_the_open_when_closed(store, monkey
     # Other pages (no next_open) still fill straight away at the live price
     at2 = AppTest.from_function(_popover_app, kwargs={"next_open": False}).run()
     assert not at2.exception and at2.button(key="t_confirm") is not None
+
+
+def test_opened_label_says_when_and_how():
+    from dashboard.shared.trade_utils import opened_label
+    tue = dt.date(2026, 12, 1)
+    assert opened_label("2026-12-01T09:15:00", wao.STRATEGY, today=tue) == (
+        "Opened Tue 01 Dec 2026, 09:15 (today) · "
+        "bought at the 09:15 open (watchlist order placed after the close)")
+    assert opened_label("2026-11-18T01:51:31.2", "Manual", today=tue) == (
+        "Opened Wed 18 Nov 2026, 01:51 (13 days ago) · opened by you")
+    assert opened_label(None, today=tue) == ""

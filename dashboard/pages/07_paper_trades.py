@@ -62,6 +62,7 @@ from dashboard.shared.trade_utils import (
     _auto_close_breached,
     _net_closed_pnl,
     day_pnl,
+    opened_label,
     _ensure_paper_db,
     _is_squareoff_time,
     _portfolio_live_prices,
@@ -864,6 +865,7 @@ else:
             _fill_width = abs(_cur_pct - _ep_pct)
 
             # FIX P10: ellipsis on truncated reason
+            _opened = html.escape(opened_label(_row.get("timestamp"), str(_row.get("strategy") or "")))
             _reason_txt = str(_row.get("reason") or "")
             _reason_disp = (_reason_txt[:80] + "…") if len(_reason_txt) > 80 else _reason_txt
 
@@ -899,6 +901,7 @@ else:
                 f'<div style="position:absolute;left:{_dot_pct:.0f}%;top:-4px;transform:translateX(-50%);'
                 f'width:16px;height:16px;background:{_bar_c};border-radius:50%;border:2px solid var(--ink)"></div>'
                 f'</div></div>'
+                + f'<div style="font-size:11px;color:var(--dim);margin-top:4px">🕒 {_opened}</div>'
                 + (f'<div style="font-size:11px;color:var(--dim);margin-top:4px">📝 {_reason_disp}</div>'
                    if _reason_disp else "")
                 + "</div>",
@@ -1004,8 +1007,8 @@ else:
             _c_tp   = f"₹{float(_cr.get('tp', 0)):,.2f}" if _cr.get("tp")         else "—"
             _c_xp   = f"₹{float(_cr.get('exit_price', 0)):,.2f}" if _cr.get("exit_price") else "—"
             _c_xr   = str(_cr.get("exit_reason", "") or "")
-            _c_dt   = str(_cr.get("timestamp", "") or "")[:10]
-            _c_xt   = str(_cr.get("exit_time", "") or "")[:10] or "—"
+            _c_dt   = str(_cr.get("timestamp", "") or "")[:16].replace("T", " ")
+            _c_xt   = str(_cr.get("exit_time", "") or "")[:16].replace("T", " ") or "—"
             if _c_xt in ("None", "nan", "NaT"):
                 _c_xt = "—"
             _ct_html += (
