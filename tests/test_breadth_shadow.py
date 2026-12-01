@@ -94,3 +94,29 @@ def test_ledger_logs_null_when_breadth_unavailable(monkeypatch):
     assert vl.log_verdict(ticker="TCS.NS", final_verdict=fv, entry_price=3000.0, source="shadow_auto")
     row = vl.load_ledger(ticker="TCS.NS").iloc[0]
     assert pd.isna(row["breadth_label"]) and pd.isna(row["breadth_pct_above_50dma"])
+
+
+def test_ledger_round_trips_sub_scores_and_regime(monkeypatch):
+    _reset_shadow(monkeypatch, None)
+    import analysis.score as score
+    monkeypatch.setattr(score, "_live_regime_label", lambda: "trend_up")
+    fv = combine(composite_score=62.0, composite_action="Bullish")
+    pick = {"technical": 30.5, "momentum": 18.0, "volume": 9.0, "sentiment": 4.5, "score": 62.0}
+    assert vl.log_verdict(ticker="WIPRO.NS", final_verdict=fv, entry_price=500.0,
+                          composite_score=62.0, sub_scores=pick, source="shadow_auto")
+    row = vl.load_ledger(ticker="WIPRO.NS").iloc[0]
+    assert (row["technical_score"], row["momentum_score"], row["volume_score"],
+            row["sentiment_score"]) == (30.5, 18.0, 9.0, 4.5)
+    assert row["market_regime"] == "trend_up"
+    assert row["verdict"] == fv.verdict and row["composite_score"] == 62.0
+
+
+def test_ledger_sub_scores_null_when_writer_lacks_them(monkeypatch):
+    _reset_shadow(monkeypatch, None)
+    import analysis.score as score
+    monkeypatch.setattr(score, "_live_regime_label", lambda: None)
+    fv = combine(composite_score=62.0, composite_action="Bullish")
+    assert vl.log_verdict(ticker="HCLTECH.NS", final_verdict=fv, source="momentum_leaders")
+    row = vl.load_ledger(ticker="HCLTECH.NS").iloc[0]
+    assert all(pd.isna(row[c]) for c in ("technical_score", "momentum_score", "volume_score",
+                                         "sentiment_score", "market_regime"))

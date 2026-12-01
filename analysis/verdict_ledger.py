@@ -248,7 +248,12 @@ def ensure_schema() -> None:
         # Tomorrow's Watchlist backfill (scripts/warm_tomorrow_watchlist.py
         # --as-of). backfilled=1 keeps them out of WATCHLIST_RULE.
         _shadow_cols = (("breadth_label", "TEXT"), ("breadth_pct_above_50dma", real),
-                        ("backfilled", "INTEGER DEFAULT 0"), ("backfill_note", "TEXT"))
+                        ("backfilled", "INTEGER DEFAULT 0"), ("backfill_note", "TEXT"),
+                        # 2026-12-02: composite parts + market regime at log time, so each
+                        # component can be graded on its own. NULL when the writer lacks them.
+                        ("technical_score", real), ("momentum_score", real),
+                        ("volume_score", real), ("sentiment_score", real),
+                        ("market_regime", "TEXT"))
         if is_pg:
             for c, t in _shadow_cols:
                 cur.execute(f"ALTER TABLE verdict_log ADD COLUMN IF NOT EXISTS {c} {t}")
@@ -294,6 +299,30 @@ def _breadth_shadow() -> Tuple[Optional[str], Optional[float]]:
     return val
 
 
+_SUB_SCORE_KEYS = ("technical", "momentum", "volume", "sentiment")
+
+
+def _num(d: Optional[Dict[str, Any]], k: str) -> Optional[float]:
+    try:
+        v = (d or {}).get(k)
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _regime_at_log(as_of: Optional[_dt.date]) -> Optional[str]:
+    """The score's own regime label (e.g. trend_up), read from its 30-min cache. A
+    backfill gets one only when it runs inside a point-in-time window; never raises."""
+    try:
+        from analysis import score as _score
+        if as_of is not None and _score._as_of() != as_of:
+            return None
+        lbl = _score._live_regime_label()
+        return str(lbl) if lbl else None
+    except Exception:
+        return None
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Write path — log_verdict()
 # ─────────────────────────────────────────────────────────────────────────────
@@ -309,6 +338,7 @@ def log_verdict(*,
                 horizon:         Optional[str]  = None,
                 as_of:           Optional[_dt.date] = None,
                 backfill_note:   Optional[str]  = None,
+                sub_scores:      Optional[Dict[str, Any]] = None,  # keys technical/momentum/volume/sentiment
                 ) -> Optional[int]:
     """
     Persist ONE verdict row. Idempotent per (logged_date, ticker, horizon, source):
@@ -362,6 +392,8 @@ def log_verdict(*,
             logged_at = now.replace(tzinfo=None).isoformat(timespec="seconds")   # IST, naive like old rows
             logged_date = session_date(now).isoformat()
             shadow = _breadth_shadow()     # SHADOW: recorded only, never read by scoring
+        parts = tuple(_num(sub_scores, k) for k in _SUB_SCORE_KEYS)
+        regime = _regime_at_log(as_of)
         row = (
             logged_at,
             logged_date,
@@ -385,12 +417,15 @@ def log_verdict(*,
             *shadow,
             1 if as_of is not None else 0,
             ((backfill_note or "")[:500] or None) if as_of is not None else None,
+            *parts,
+            regime,
         )
         cols = ("logged_at,logged_date,ticker,entry_price,verdict,conviction,"
                 "confidence,horizon,composite_score,composite_action,tqs,"
                 "valuation_posture,thesis_verdict,thesis_score,quality_score,"
                 "quality_flags,limiting_gate,primary_reason,source,"
-                "breadth_label,breadth_pct_above_50dma,backfilled,backfill_note")
+                "breadth_label,breadth_pct_above_50dma,backfilled,backfill_note,"
+                "technical_score,momentum_score,volume_score,sentiment_score,market_regime")
         placeholders = ",".join(["?"] * len(row))
 
         with _store._get_conn() as conn:

@@ -1442,7 +1442,9 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
                 "signal_type": signal_type, "key_level": key_level,
                 "action": s["action"], "entry": s["entry"], "sl": s["sl"], "tp": s["tp"],
                 "rr": s.get("rr"),
-                "horizon": s.get("horizon", ""), "valid_until": s.get("valid_until", "")}
+                "horizon": s.get("horizon", ""), "valid_until": s.get("valid_until", ""),
+                # composite parts, stored on the ledger row (not shown)
+                **{k: s.get(k) for k in ("technical", "momentum", "volume", "sentiment")}}
 
     # FIX C1: track how many stocks would have matched more than one bucket,
     # so threshold overlap drift is visible in logs.
@@ -1643,6 +1645,7 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
                     entry_price=(float(_pick["entry"]) if _pick.get("entry") else None),
                     composite_score=(float(_pick["score"]) if _pick.get("score") is not None else None),
                     signal_tags=[_bucket_tag],
+                    sub_scores=_pick,
                     source="tomorrow_watchlist",
                     **({"as_of": as_of, "backfill_note": _bf_note} if as_of is not None else {}),
                 )

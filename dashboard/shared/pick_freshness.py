@@ -149,6 +149,7 @@ def compose_finalverdict_for_card(pick: Dict[str, Any],
                 _vl_log(ticker=_t, final_verdict=fv,
                         entry_price=(float(_px) if _px else None),
                         composite_score=(float(_score) if _score is not None else None),
+                        sub_scores=pick,
                         source=log_source,
                         horizon=_horizon_for_pick(pick))
         except Exception:
