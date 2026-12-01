@@ -774,6 +774,7 @@ def backfill_returns(*, max_rows: int = 200,
         nifty_last = _last_bar_date(nifty_df)
         misses: List[int] = []
         resets: List[int] = []
+        pending: List[tuple] = []   # (log_id, updates), written in one transaction below
 
         # Compute + upsert one row at a time.
         for _, r in rows.iterrows():
@@ -839,13 +840,14 @@ def backfill_returns(*, max_rows: int = 200,
                     if _ticker_dead(tdf, nifty_last):
                         misses.append(log_id)
                     continue
-                _upsert_returns(log_id, updates)
-                stats["updated"] += 1
+                pending.append((log_id, updates))
                 if pd.notna(r.get("backfill_misses")) and int(r["backfill_misses"]) > 0:
                     resets.append(log_id)
             except Exception as e:
                 _log.debug("backfill row failed id=%s: %s", r.get("id"), e)
                 continue
+        _upsert_returns(pending)
+        stats["updated"] = len(pending)
         _record_misses(misses)
         _record_misses(resets, reset=True)
     except Exception as e:
@@ -990,29 +992,41 @@ def _record_misses(log_ids: List[int], reset: bool = False) -> None:
         _log.debug("_record_misses failed for %d rows: %s", len(log_ids), e)
 
 
-def _upsert_returns(log_id: int, updates: Dict[str, Optional[float]]) -> None:
-    """Insert-or-update verdict_forward_returns for one log row."""
+def _upsert_returns(items: List[tuple]) -> None:
+    """Insert-or-update verdict_forward_returns for (log_id, updates) pairs on
+    one connection with one commit. A connection + lookup + commit per row cost
+    ~4 Postgres round trips a row and pushed a 690-row catch-up past the
+    workflow's 15-minute step timeout (run 46741861971)."""
+    if not items:
+        return
     with _store._get_conn() as conn:
         cur = conn.cursor()
+        ids = [i for i, _ in items]
         cur.execute(_store._q(
-            "SELECT verdict_log_id FROM verdict_forward_returns WHERE verdict_log_id=?"),
-            (log_id,))
-        exists = cur.fetchone() is not None
+            "SELECT verdict_log_id FROM verdict_forward_returns "
+            f"WHERE verdict_log_id IN ({','.join(['?'] * len(ids))})"), tuple(ids))
+        existing = {int(row[0]) for row in cur.fetchall()}
         now = _dt.datetime.now().isoformat(timespec="seconds")
-        if not exists:
-            cols = ["verdict_log_id", "checked_at"] + list(updates.keys())
-            vals = [log_id, now] + list(updates.values())
-            placeholders = ",".join(["?"] * len(cols))
-            cur.execute(_store._q(
-                f"INSERT INTO verdict_forward_returns ({','.join(cols)}) "
-                f"VALUES ({placeholders})"), tuple(vals))
-        else:
-            set_clause = ", ".join([f"{k}=?" for k in updates.keys()] + ["checked_at=?"])
-            vals = list(updates.values()) + [now, log_id]
-            cur.execute(_store._q(
-                f"UPDATE verdict_forward_returns SET {set_clause} "
-                f"WHERE verdict_log_id=?"), tuple(vals))
+        for log_id, updates in items:
+            _write_returns_row(cur, log_id, updates, now, log_id in existing)
         conn.commit()
+
+
+def _write_returns_row(cur, log_id: int, updates: Dict[str, Optional[float]],
+                       now: str, exists: bool) -> None:
+    if not exists:
+        cols = ["verdict_log_id", "checked_at"] + list(updates.keys())
+        vals = [log_id, now] + list(updates.values())
+        placeholders = ",".join(["?"] * len(cols))
+        cur.execute(_store._q(
+            f"INSERT INTO verdict_forward_returns ({','.join(cols)}) "
+            f"VALUES ({placeholders})"), tuple(vals))
+    else:
+        set_clause = ", ".join([f"{k}=?" for k in updates.keys()] + ["checked_at=?"])
+        vals = list(updates.values()) + [now, log_id]
+        cur.execute(_store._q(
+            f"UPDATE verdict_forward_returns SET {set_clause} "
+            f"WHERE verdict_log_id=?"), tuple(vals))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
