@@ -1712,7 +1712,35 @@ def tw_session_snapshot(snaps, now: "datetime.datetime | None" = None) -> dict:
     good = [(f, s) for f, s in good if f is not None]
     live = [(f, s) for f, s in good if f <= today]
     pick = max(live or good, key=lambda x: x[0], default=(None, {}))
+    if pick[0] != today:  # no saved snapshot for this session yet: rebuild it from the ledger
+        return _tw_session_from_ledger(today) or pick[1]
     return pick[1]
+
+
+def _tw_session_from_ledger(today: "datetime.date") -> dict:
+    """The list made for session `today`, rebuilt from the verdict ledger's
+    tomorrow_watchlist rows (the pick set only, ranked by score). {} if none."""
+    try:
+        from analysis.verdict_ledger import horizon_target_date, load_ledger, tw_buckets
+        df = load_ledger(source="tomorrow_watchlist", limit=1000)
+        if df is None or df.empty or "logged_date" not in df:
+            return {}
+        df = df[df["logged_date"].astype(str).map(
+            lambda d: horizon_target_date(datetime.date.fromisoformat(d[:10]), 1) == today)]
+        if df.empty:
+            return {}
+        df = df.sort_values("composite_score", ascending=False).drop_duplicates("ticker")
+        bk = tw_buckets(df["id"].tolist())
+        data = {"breakout_candidates": [], "reversal_watch": [], "breakdown_watch": []}
+        for r in df.to_dict("records"):
+            b = bk.get(int(r["id"]), "breakout")
+            key = ("breakdown_watch" if b == "breakdown" else
+                   "reversal_watch" if b.startswith("reversal") else "breakout_candidates")
+            data[key].append({"ticker": r["ticker"], "score": r.get("composite_score")})
+        return {"data": data, "generated_at": str(df["logged_at"].max())}
+    except Exception as e:
+        _log.debug("tw ledger rebuild failed: %s", e)
+        return {}
 
 
 def get_tomorrow_watchlist(n: int = 15) -> dict:
