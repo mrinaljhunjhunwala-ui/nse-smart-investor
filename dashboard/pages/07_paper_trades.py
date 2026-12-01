@@ -967,67 +967,62 @@ else:
         _cl_disp = _cl_disp.assign(_sk=pd.to_datetime(_sort_key, errors="coerce", format="ISO8601")) \
                            .sort_values("_sk", ascending=False, na_position="last").drop(columns="_sk")
 
-        _CTH = ("background:var(--sunken);padding:7px 11px;font-size:11px;color:var(--ink-mid);"
-                "font-weight:600;border-bottom:2px solid var(--hairline);text-align:right;white-space:nowrap")
-        _CTL = _CTH.replace("text-align:right", "text-align:left")
-        _CTD = "padding:7px 11px;font-size:12px;border-bottom:1px solid var(--sunken);text-align:right"
-        _CTX = _CTD.replace("text-align:right", "text-align:left")
-        _ct_html = (
-            '<table style="width:100%;border-collapse:collapse;margin-bottom:6px">'
-            f'<thead><tr>'
-            f'<th style="{_CTL}">Stock</th>'
-            f'<th style="{_CTH}">Entry ₹</th>'
-            f'<th style="{_CTH}">Qty</th>'
-            f'<th style="{_CTH}">SL ₹</th>'
-            f'<th style="{_CTH}">TP ₹</th>'
-            f'<th style="{_CTH}">Exit ₹</th>'
-            f'<th style="{_CTL}">Exit Reason</th>'
-            f'<th style="{_CTH}">P&amp;L ₹ (gross)</th>'
-            f'<th style="{_CTH}" title="Estimated: STT, stamp duty, exchange/SEBI fees, GST, DP and brokerage">Charges ₹ (est.)</th>'
-            f'<th style="{_CTH}">Net ₹</th>'
-            f'<th style="{_CTH}">P&amp;L %</th>'
-            f'<th style="{_CTH}">Opened</th>'
-            f'<th style="{_CTH}">Closed</th>'
-            f'</tr></thead><tbody>'
-        )
-        for _, _cr in _cl_disp.iterrows():
-            _c_pnl  = float(_cr.get("pnl",     0) or 0)
-            _c_chg  = float(_cr.get("charges", 0) or 0)
-            _c_net  = _c_pnl - _c_chg
-            _c_pct  = float(_cr.get("pnl_pct", 0) or 0)
-            _c_col  = "var(--bull)" if _c_pnl >= 0 else "var(--bear)"
-            _n_col  = "var(--bull)" if _c_net >= 0 else "var(--bear)"
-            _c_bg   = "rgba(38,166,154,0.06)" if _c_net >= 0 else "rgba(239,83,80,0.06)"
-            _c_tick = str(_cr.get("ticker", "")).replace(".NS", "")
-            _c_ep   = f"₹{float(_cr.get('price', 0)):,.2f}"
-            _c_sl   = f"₹{float(_cr.get('sl', 0)):,.2f}" if _cr.get("sl")         else "—"
-            _c_tp   = f"₹{float(_cr.get('tp', 0)):,.2f}" if _cr.get("tp")         else "—"
-            _c_xp   = f"₹{float(_cr.get('exit_price', 0)):,.2f}" if _cr.get("exit_price") else "—"
-            _c_xr   = str(_cr.get("exit_reason", "") or "")
-            _c_dt   = str(_cr.get("timestamp", "") or "")[:16].replace("T", " ")
-            _c_xt   = str(_cr.get("exit_time", "") or "")[:16].replace("T", " ") or "—"
-            if _c_xt in ("None", "nan", "NaT"):
-                _c_xt = "—"
-            _ct_html += (
-                f'<tr style="background:{_c_bg}">'
-                f'<td style="{_CTX}"><b>{_c_tick}</b></td>'
-                f'<td style="{_CTD}">{_c_ep}</td>'
-                f'<td style="{_CTD}">{int(_cr.get("quantity", 0))}</td>'
-                f'<td style="{_CTD}">{_c_sl}</td>'
-                f'<td style="{_CTD}">{_c_tp}</td>'
-                f'<td style="{_CTD}"><b>{_c_xp}</b></td>'
-                f'<td style="{_CTX}">{_c_xr}</td>'
-                f'<td style="{_CTD};color:{_c_col}">₹{_c_pnl:+,.0f}</td>'
-                f'<td style="{_CTD};color:var(--dim)">₹{_c_chg:,.0f}</td>'
-                f'<td style="{_CTD};color:{_n_col};font-weight:700">₹{_c_net:+,.0f}</td>'
-                f'<td style="{_CTD};color:{_c_col}">{_c_pct:+.1f}%</td>'
-                f'<td style="{_CTD}">{_c_dt}</td>'
-                f'<td style="{_CTD}">{_c_xt}</td>'
-                f'</tr>'
+        # Excel-style grid (owner, Dec 2026): a filter dropdown per column above the table;
+        # click a column header to sort it, like Excel.
+        def _num_col(name):
+            return pd.to_numeric(_cl_disp.get(name), errors="coerce")
+
+        def _when(name):
+            return pd.to_datetime(_cl_disp.get(name), errors="coerce", format="ISO8601")
+
+        _grid = pd.DataFrame({
+            "Stock": _cl_disp["ticker"].astype(str).str.replace(".NS", "", regex=False),
+            "Entry ₹": _num_col("price"),
+            "Qty": _num_col("quantity"),
+            "SL ₹": _num_col("sl"),
+            "TP ₹": _num_col("tp"),
+            "Exit ₹": _num_col("exit_price"),
+            "Exit reason": _cl_disp["exit_reason"].fillna("").astype(str),
+            "P&L ₹ (gross)": _num_col("pnl"),
+            "Charges ₹ (est.)": _num_col("charges"),
+            "Net ₹": _num_col("pnl") - _num_col("charges").fillna(0),
+            "P&L %": _num_col("pnl_pct"),
+            "Opened": _when("timestamp"),
+            "Closed": _when("exit_time"),
+        })
+        _grid["Result"] = _grid["Net ₹"].map(lambda v: "Profit" if v > 0 else "Loss" if v < 0 else "Flat")
+        _grid["Opened month"] = _grid["Opened"].dt.strftime("%b %Y")
+        _grid["Closed month"] = _grid["Closed"].dt.strftime("%b %Y")
+
+        with st.expander(f"📋 Closed Trade History ({len(_grid)} trades, newest first)", expanded=False):
+            _filter_cols = ["Stock", "Result", "Exit reason", "Opened month", "Closed month"]
+            _fc = st.columns(len(_filter_cols))
+            _shown = _grid
+            for _col, _box in zip(_filter_cols, _fc):
+                _opts = sorted(x for x in _grid[_col].dropna().unique() if x)
+                _pick = _box.multiselect(_col, _opts, key=f"pt_hist_f_{_col}", placeholder="All")
+                if _pick:
+                    _shown = _shown[_shown[_col].isin(_pick)]
+            _net_sum = float(_shown["Net ₹"].sum())
+            st.caption(f"Showing {len(_shown)} of {len(_grid)} trades · net ₹{_net_sum:+,.0f}. "
+                       "Click a column header to sort; pick values above to filter.")
+            st.dataframe(
+                _shown.drop(columns=["Opened month", "Closed month"]),
+                hide_index=True, width="stretch",
+                column_config={
+                    **{c: st.column_config.NumberColumn(c, format="₹%.2f")
+                       for c in ("Entry ₹", "SL ₹", "TP ₹", "Exit ₹")},
+                    **{c: st.column_config.NumberColumn(c, format="₹%+.0f")
+                       for c in ("P&L ₹ (gross)", "Net ₹")},
+                    "Charges ₹ (est.)": st.column_config.NumberColumn(
+                        "Charges ₹ (est.)", format="₹%.0f",
+                        help="Estimated: STT, stamp duty, exchange/SEBI fees, GST, DP and brokerage"),
+                    "Qty": st.column_config.NumberColumn("Qty", format="%d"),
+                    "P&L %": st.column_config.NumberColumn("P&L %", format="%+.1f%%"),
+                    "Opened": st.column_config.DatetimeColumn("Opened", format="DD MMM YYYY, HH:mm"),
+                    "Closed": st.column_config.DatetimeColumn("Closed", format="DD MMM YYYY, HH:mm"),
+                },
             )
-        _ct_html += "</tbody></table>"
-        with st.expander(f"📋 Closed Trade History ({len(_cl_disp)} trades, newest first)", expanded=False):
-            st.markdown(_ct_html, unsafe_allow_html=True)
 
         # Charts
         _pnl_plot = all_closed.copy()
