@@ -6,9 +6,16 @@ bar's Open). So when the owner places a paper trade from the watchlist while the
 closed, it becomes a pending order here instead of filling at the last close:
   1. queue_order: the order (account, qty, the pick's stop and target) waits in kv ORDERS_KEY.
   2. process_orders (watchlist warm-up runs and the Paper Trades page): once the next NSE
-     session (weekends / holidays skipped) has a daily bar, it fills at that Open as a BUY,
-     stamped 09:15. Opening at or below the stop, or at or above the target, it fills and exits
-     at that same open. A stock that didn't trade that day lapses (a day order would have too).
+     session (weekends / holidays skipped) has a daily bar, the order works as a DAY LIMIT order
+     at its `limit` price (default: the logged close + 0.5%, the best rule in the Dec 2026 entry
+     study, 635 picks / 20 sessions):
+       - Open at or below the limit: bought at the Open, stamped 09:15. Opening at or below the
+         stop, or at or above the target, it fills and exits at that same open.
+       - Open above the limit but the day's Low reaches it: bought at the limit, stamped
+         FILL_TIME_INTRADAY (the exact time is unknown from a daily bar).
+       - Never reaches the limit, or didn't trade: not filled; kept in LAPSED_KEY so the owner
+         sees it.
+     An order without a limit (placed before limits existed) buys at the Open.
   3. trade_utils.reconcile_paper_exits closes later stop / target hits from daily bars.
 
 Only orders the owner places are traded; every pick is already graded in the verdict ledger
@@ -32,6 +39,10 @@ STRATEGY = "Tomorrow's Watchlist at next open"
 ORDERS_KEY = "tw_open_orders"
 KV_USER = "_system"
 FILL_TIME = "09:15:00"
+FILL_TIME_INTRADAY = "12:00:00"  # shortcut: a daily bar can't say when the limit was touched
+LIMIT_BUFFER = 0.005             # default limit = logged close + 0.5%
+LAPSED_KEY = "tw_open_orders_lapsed"
+LAPSED_KEEP = 50
 LAPSE_AFTER_DAYS = 7           # no bar for the fill day this long after it → lapse
 
 REASON_GAP_STOP = "Opened at or below the stop: bought at the open, sold straight away"
@@ -46,23 +57,32 @@ def _num(x) -> Optional[float]:
     return v if v > 0 and v == v else None
 
 
+def default_limit(ref_close: float) -> float:
+    return round(float(ref_close) * (1 + LIMIT_BUFFER), 2)
+
+
 def queue_order(ticker: str, ref_close: float, sl: float, tp: float, qty: int, account: str,
-                reason: str = "", logged_date: Optional[_dt.date] = None) -> _dt.date:
+                reason: str = "", logged_date: Optional[_dt.date] = None,
+                limit: Optional[float] = None) -> _dt.date:
     """Queue one owner order for the next open. Returns the session it fills on.
 
     logged_date: the session whose close the pick was priced off (default: the latest one,
     verdict_ledger.session_date). Placing the same stock again for the same account and
-    session replaces the earlier order. Raises ValueError on unusable levels or a failed save."""
+    session replaces the earlier order. limit: the most to pay (default close + 0.5%); it must
+    sit above the stop and below the target. Raises ValueError on unusable levels or a failed save."""
     from analysis.verdict_ledger import session_date
     ref, sl_v, tp_v = _num(ref_close), _num(sl), _num(tp)
     if not (ref and sl_v and tp_v and sl_v < ref < tp_v) or int(qty) < 1:
         raise ValueError(f"need stop < close < target and qty >= 1 (got {sl}/{ref_close}/{tp}, {qty})")
+    lim = _num(limit) if limit is not None else default_limit(ref)
+    if not (lim and sl_v < lim < tp_v):
+        raise ValueError(f"limit {limit} must be above the stop {sl_v} and below the target {tp_v}")
     ld = (logged_date or session_date()).isoformat()
     orders = [o for o in (_store.kv_get(ORDERS_KEY, [], user_id=KV_USER) or [])
               if (o.get("logged_date"), o.get("ticker"), o.get("account")) != (ld, ticker, account)]
     orders.append({"logged_date": ld, "ticker": ticker, "account": account, "qty": int(qty),
                    "ref_close": round(ref, 2), "sl": round(sl_v, 2), "tp": round(tp_v, 2),
-                   "reason": reason})
+                   "limit": round(lim, 2), "reason": reason})
     if not _store.kv_set(ORDERS_KEY, orders, user_id=KV_USER):
         raise ValueError("order not saved (database unavailable)")
     return fill_day_of(ld)
@@ -93,19 +113,28 @@ def fill_order(order: dict, bars: Optional[pd.DataFrame], today: _dt.date) -> di
     """Pure fill decision for one pending order.
 
     Returns {"status": "pending"} | {"status": "lapsed", "why"} |
-    {"status": "filled", "fill_date", "fill_price", "exit_reason" (None unless it gapped past
-    the stop or target, in which case it exits at the same open)}."""
+    {"status": "filled", "fill_date", "fill_price", "at_open" (False = filled at the limit
+    later in the day), "exit_reason" (None unless it opened past the stop or target, in which
+    case it exits at the same open)}."""
     fill_day = fill_day_of(order["logged_date"])
     dates = _bar_dates(bars)
     on_day = dates[dates == fill_day]
     if len(on_day):
-        o = _num(bars.iloc[int(on_day.index[0])]["Open"])
+        bar = bars.iloc[int(on_day.index[0])]
+        o, lo = _num(bar["Open"]), _num(bar.get("Low"))
         if o is None:
             return {"status": "lapsed", "why": f"no opening price on {fill_day}"}
-        o = round(o, 2)
+        o, lim = round(o, 2), _num(order.get("limit"))
+        if lim is not None and o > lim:
+            if lo is not None and lo <= lim:
+                return {"status": "filled", "fill_date": fill_day, "fill_price": round(lim, 2),
+                        "at_open": False, "exit_reason": None}
+            return {"status": "lapsed", "why": f"opened at ₹{o:,.2f} and never came down to the "
+                                               f"₹{lim:,.2f} limit on {fill_day}"}
         sl, tp = _num(order.get("sl")), _num(order.get("tp"))
         why = (REASON_GAP_STOP if sl and o <= sl else REASON_GAP_TARGET if tp and o >= tp else None)
-        return {"status": "filled", "fill_date": fill_day, "fill_price": o, "exit_reason": why}
+        return {"status": "filled", "fill_date": fill_day, "fill_price": o, "at_open": True,
+                "exit_reason": why}
     if (dates > fill_day).any():
         return {"status": "lapsed", "why": f"did not trade on {fill_day}"}
     if (today - fill_day).days > LAPSE_AFTER_DAYS:
@@ -114,8 +143,9 @@ def fill_order(order: dict, bars: Optional[pd.DataFrame], today: _dt.date) -> di
 
 
 def _reason(order: dict) -> str:
-    return (f"{order.get('reason') or 'Tomorrow Watch'} · bought at the open after the "
-            f"{order['logged_date']} close (logged close ₹{order['ref_close']:,.2f}; plan stop "
+    lim = f"; limit ₹{order['limit']:,.2f}" if order.get("limit") else ""
+    return (f"{order.get('reason') or 'Tomorrow Watch'} · ordered after the "
+            f"{order['logged_date']} close (logged close ₹{order['ref_close']:,.2f}{lim}; plan stop "
             f"₹{order['sl']:,.2f}, target ₹{order['tp']:,.2f})")
 
 
@@ -147,7 +177,7 @@ def process_orders(today: Optional[_dt.date] = None,
                           {(str(t), str(ts)[:10]) for t, ts in zip(done["ticker"], done["timestamp"])})
         return seen[acct]
 
-    keep = []
+    keep, lapsed = [], []
     for o in orders:
         if not o.get("account"):
             continue        # queued automatically by the first version (every pick): dropped
@@ -164,9 +194,10 @@ def process_orders(today: Optional[_dt.date] = None,
         if r["status"] == "lapsed":
             _log.info("watchlist_at_open: %s (%s) lapsed: %s", o["ticker"], o["logged_date"], r["why"])
             counts["lapsed"] += 1
+            lapsed.append(dict(o, why=r["why"]))
             continue
         acct, fill = o["account"], r["fill_price"]
-        ts = f"{r['fill_date'].isoformat()}T{FILL_TIME}"
+        ts = f"{r['fill_date'].isoformat()}T{FILL_TIME if r['at_open'] else FILL_TIME_INTRADAY}"
         try:
             if (o["ticker"], r["fill_date"].isoformat()) in _seen(acct):
                 continue
@@ -185,9 +216,24 @@ def process_orders(today: Optional[_dt.date] = None,
         except Exception as e:
             _log.warning("watchlist_at_open: %s fill failed, kept pending: %s", o["ticker"], e)
             keep.append(o)
+    if lapsed:
+        try:
+            old = _store.kv_get(LAPSED_KEY, [], user_id=KV_USER) or []
+            _store.kv_set(LAPSED_KEY, (old + lapsed)[-LAPSED_KEEP:], user_id=KV_USER)
+        except Exception as e:
+            _log.warning("watchlist_at_open: unfilled orders not recorded: %s", e)
     if len(keep) != len(orders) and not _store.kv_set(ORDERS_KEY, keep, user_id=KV_USER):
         _log.error("watchlist_at_open: order list not saved; next run skips the recorded fills")
     return counts
+
+
+def lapsed_orders() -> list:
+    """Recent orders that were not filled (limit never reached / didn't trade), newest last."""
+    try:
+        return _store.kv_get(LAPSED_KEY, [], user_id=KV_USER) or []
+    except Exception as e:
+        _log.debug("watchlist_at_open: unfilled orders unreadable: %s", e)
+        return []
 
 
 def logged_date_of(fill_date: _dt.date) -> _dt.date:

@@ -675,19 +675,31 @@ def _render_at_open() -> None:
                     unsafe_allow_html=True)
         st.markdown(signal_table(
             [("Ticker", "l"), ("Account", "l"), ("Qty", "r"), ("Logged close", "r"),
-             ("Stop", "r"), ("Target", "r"), ("Fills at the open on", "l")],
+             ("Limit", "r"), ("Stop", "r"), ("Target", "r"), ("Trades on", "l")],
             [[f"<b>{_sym(o.get('ticker'))}</b>", html.escape(str(o.get("account"))), str(o.get("qty")),
-              _px(o.get("ref_close")), _px(o.get("sl")), _px(o.get("tp")),
+              _px(o.get("ref_close")), _px(o.get("limit")) if o.get("limit") else "open price",
+              _px(o.get("sl")), _px(o.get("tp")),
               html.escape(str(_wao.fill_day_of(o["logged_date"])))]
              for o in _pending]), unsafe_allow_html=True)
 
+    _unfilled = _wao.lapsed_orders()[-20:][::-1]
+    if _unfilled:
+        st.markdown(section_header("Not bought", "the price never came down to the limit"),
+                    unsafe_allow_html=True)
+        st.markdown(signal_table(
+            [("Ticker", "l"), ("Account", "l"), ("Day", "l"), ("Limit", "r"), ("Why", "l")],
+            [[f"<b>{_sym(o.get('ticker'))}</b>", html.escape(str(o.get("account"))),
+              html.escape(str(_wao.fill_day_of(o["logged_date"]))), _px(o.get("limit")),
+              html.escape(str(o.get("why") or ""))]
+             for o in _unfilled]), unsafe_allow_html=True)
+
     if _tab.empty:
-        if not _pending:
+        if not _pending and not _unfilled:
             st.caption("No orders yet. Use 📌 Paper Trade on a pick while the market is closed: "
-                       "it fills at the next session's opening price.")
+                       "it places a limit order for the next session.")
         return
     _m1, _m2, _m3, _m4 = st.columns(4)
-    _m1.metric("Bought at the open", f"{_st['n_filled']:,}")
+    _m1.metric("Orders bought", f"{_st['n_filled']:,}")
     _m2.metric("Avg gap vs logged close", _p(_st["mean_gap"]),
                help="Open price ÷ the close the watchlist logged, minus 1. Plus means the open "
                     "cost more than the logged close, so a close-based result flatters you.")
@@ -1000,10 +1012,11 @@ with _t4:
         logging.getLogger("dashboard.tomorrow_watchlist").debug("past results failed: %s", _pr_err)
 with _t5:
     st.caption(
-        "Paper trades you place from this list while the market is closed fill the way a real "
-        "order would: at the next session's 09:15 opening price (the pre-open auction), with the "
-        "pick's own stop and target. Every pick is still graded at the logged close in Past "
-        "results and on Verdict Calibration."
+        "Paper trades you place from this list while the market is closed are limit orders for "
+        "the next session, filled the way a real order would be: at the 09:15 opening price if "
+        "that is at or below your limit, else at your limit if the price comes back to it that "
+        "day, else not at all. Every pick is still graded at the logged close in Past results "
+        "and on Verdict Calibration."
     )
     try:
         _render_at_open()
