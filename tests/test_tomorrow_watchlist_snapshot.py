@@ -198,3 +198,22 @@ def test_tw_session_snapshot_weekend_keeps_friday_list():
     assert tw_session_snapshot([cur, prev], sat)["data"]["id"] == "for_fri"
     # No :prev saved yet: show the one list rather than nothing.
     assert tw_session_snapshot([cur, None], sat)["data"]["id"] == "for_mon"
+
+
+def test_tw_session_snapshot_rebuilds_from_ledger_when_no_prev(monkeypatch):
+    """2 Dec 18:00: only the 3 Dec list is saved; the 2 Dec list comes from 1-Dec ledger rows."""
+    import pandas as pd
+    import analysis.verdict_ledger as vl
+    from dashboard.shared.cache import tw_session_snapshot
+    df = pd.DataFrame([
+        {"id": 1, "ticker": "AAA.NS", "logged_date": "2026-12-01", "composite_score": 70, "logged_at": "2026-12-01T16:30:00"},
+        {"id": 2, "ticker": "BBB.NS", "logged_date": "2026-12-01", "composite_score": 60, "logged_at": "2026-12-01T16:30:00"},
+        {"id": 3, "ticker": "OLD.NS", "logged_date": "2026-11-30", "composite_score": 90, "logged_at": "2026-11-30T16:30:00"},
+    ])
+    monkeypatch.setattr(vl, "load_ledger", lambda **kw: df)
+    monkeypatch.setattr(vl, "tw_buckets", lambda ids: {1: "breakout", 2: "breakdown"})
+    cur = {"data": {"id": "for_dec3"}, "generated_at": "2026-12-02T11:00:00+00:00"}
+    now = datetime.datetime(2026, 12, 2, 18, 0, tzinfo=_IST)
+    got = tw_session_snapshot([cur, None], now)["data"]
+    assert [p["ticker"] for p in got["breakout_candidates"]] == ["AAA.NS"]
+    assert [p["ticker"] for p in got["breakdown_watch"]] == ["BBB.NS"]
