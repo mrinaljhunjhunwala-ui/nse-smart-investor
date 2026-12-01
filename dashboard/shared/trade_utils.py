@@ -1047,6 +1047,23 @@ def _is_market_open() -> bool:
     return 555 <= mins <= 930                       # 9:15 – 15:30
 
 
+def opened_label(timestamp, strategy: str = "", today=None) -> str:
+    """When and how a paper trade was opened, e.g.
+    "Opened Tue 01 Dec 2026, 09:15 (today) · bought at the 09:15 open (watchlist order)"."""
+    from trading.watchlist_at_open import STRATEGY as _OPEN_FILL
+    try:
+        t = pd.Timestamp(timestamp)
+    except Exception:
+        return ""
+    if pd.isna(t):
+        return ""
+    days = ((today or _ist_now().date()) - t.date()).days
+    ago = "today" if days == 0 else "yesterday" if days == 1 else f"{days} days ago"
+    how = ("bought at the 09:15 open (watchlist order placed after the close)"
+           if strategy == _OPEN_FILL else "opened by you")
+    return f"Opened {t:%a %d %b %Y, %H:%M} ({ago}) · {how}"
+
+
 def day_pnl(entry: float, cur: float, prev: "float | None", qty: int, opened_on: str = "",
             today: "datetime.date | None" = None) -> float:
     """Today's P&L on an open position. A position opened today only earns the move since
