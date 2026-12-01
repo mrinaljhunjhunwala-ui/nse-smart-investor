@@ -951,11 +951,6 @@ else:
     # CLOSED TRADE HISTORY
     # ─────────────────────────────────────────────────────────────────────
     if not all_closed.empty:
-        st.markdown(
-            '<div class="t-h2" style="margin:14px 0 6px 0">'
-            '📋 Closed Trade History</div>',
-            unsafe_allow_html=True,
-        )
         _cl_disp = all_closed[
             [c for c in ["id", "ticker", "price", "quantity", "sl", "tp",
                           "exit_price", "exit_reason", "pnl", "charges", "pnl_pct",
@@ -966,8 +961,10 @@ else:
             _cl_disp["pnl"] = pd.to_numeric(_cl_disp["pnl"], errors="coerce")
         # Newest exit first: rows came back in entry order, so a trade opened
         # weeks ago and closed today sat at the bottom looking like it was missing.
+        # format="ISO8601": stamps with and without microseconds mix here; inferring one format
+        # turned the other kind into NaT and sank those trades to the bottom (Dec 2026).
         _sort_key = _cl_disp["exit_time"] if "exit_time" in _cl_disp.columns else _cl_disp["timestamp"]
-        _cl_disp = _cl_disp.assign(_sk=pd.to_datetime(_sort_key, errors="coerce")) \
+        _cl_disp = _cl_disp.assign(_sk=pd.to_datetime(_sort_key, errors="coerce", format="ISO8601")) \
                            .sort_values("_sk", ascending=False, na_position="last").drop(columns="_sk")
 
         _CTH = ("background:var(--sunken);padding:7px 11px;font-size:11px;color:var(--ink-mid);"
@@ -1029,7 +1026,8 @@ else:
                 f'</tr>'
             )
         _ct_html += "</tbody></table>"
-        st.markdown(_ct_html, unsafe_allow_html=True)
+        with st.expander(f"📋 Closed Trade History ({len(_cl_disp)} trades, newest first)", expanded=False):
+            st.markdown(_ct_html, unsafe_allow_html=True)
 
         # Charts
         _pnl_plot = all_closed.copy()
