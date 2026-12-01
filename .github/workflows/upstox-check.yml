@@ -1,0 +1,32 @@
+name: Upstox live check
+
+# Runs tools/upstox_check.py with the UPSTOX_ANALYTICS_TOKEN secret: 3 quotes
+# (RELIANCE, TCS, Nifty 50) + 5 days of RELIANCE candles. Prints RESULT: OK / FAILED,
+# never the token. Manual, plus once on PRs that touch the Upstox code.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - data/upstox_fetcher.py
+      - tools/upstox_check.py
+      - .github/workflows/upstox-check.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install --quiet -r requirements.txt
+      - name: Live check
+        env:
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          PYTHONUTF8: "1"
+        run: python tools/upstox_check.py
