@@ -1000,25 +1000,37 @@ def _order_for_open(ticker, ref, sl, tp, reason, key, account, msg_key) -> None:
     _fd = horizon_target_date(session_date(), 1)
     _ok = bool(ref and sl and tp and float(sl) < float(ref) < float(tp))
     st.caption(
-        f"🌅 The market is closed, so this is an order for the **{_fd:%a %d %b} open**: it fills "
-        f"at the 09:15 opening price (pre-open auction), not at the last close ₹{float(ref or 0):,.2f}. "
-        f"Stop ₹{float(sl or 0):,.2f} and target ₹{float(tp or 0):,.2f} stay as picked; if it "
-        "opens past either, it is bought and sold at that open."
+        f"🌅 The market is closed, so this is a **limit order for {_fd:%a %d %b}** "
+        f"(last close ₹{float(ref or 0):,.2f}). You never pay more than your limit: if the stock "
+        "opens at or below it, it buys at the 09:15 opening price; if it opens higher, it buys at "
+        "your limit only if the price comes back down to it that day; otherwise nothing is bought. "
+        f"Stop ₹{float(sl or 0):,.2f} and target ₹{float(tp or 0):,.2f} stay as picked."
     )
-    sugg = _suggest_position(float(ref or 0), float(sl or 0))
+    limit = st.number_input(
+        "Limit price (₹): the most you'll pay", min_value=0.01,
+        value=_wao.default_limit(ref) if _ok else 0.01, step=0.05, format="%.2f",
+        key=f"{key}_limit_open",
+        help="Suggested: last close + 0.5%. In the Dec 2026 study (635 picks, 20 days) this filled "
+             "95% of orders and did at least as well as buying at the open.")
+    sugg = _suggest_position(float(limit or 0), float(sl or 0))
     qty = st.number_input("Quantity (shares)", min_value=1, max_value=1_000_000,
                           value=max(1, int(sugg["qty"])), step=1, key=f"{key}_qty_open")
     if not _ok:
         st.error("This pick has no usable stop and target, so it can't be ordered for the open.")
-    if st.button("✅ Place order for the open", key=f"{key}_confirm_open", type="primary",
-                 width="stretch", disabled=not _ok):
+    elif not float(sl) < limit < float(tp):
+        st.error(f"The limit must be above the stop ₹{float(sl):,.2f} and below the target "
+                 f"₹{float(tp):,.2f}.")
+    if st.button("✅ Place limit order", key=f"{key}_confirm_open", type="primary",
+                 width="stretch", disabled=not _ok or not float(sl) < limit < float(tp)):
         try:
-            _wao.queue_order(ticker, ref, sl, tp, int(qty), account, reason=reason)
+            _wao.queue_order(ticker, ref, sl, tp, int(qty), account, reason=reason,
+                             limit=float(limit))
         except ValueError as e:
             st.error(f"Order not placed: {e}")
             return
-        st.session_state[msg_key] = (f"Order placed: {int(qty)} × {_tlbl} at the {_fd:%d %b} open "
-                                     f"in '{account}'. It shows in Paper Trades once filled.")
+        st.session_state[msg_key] = (f"Limit order placed: {int(qty)} × {_tlbl} up to ₹{limit:,.2f} "
+                                     f"on {_fd:%d %b} in '{account}'. It shows in Paper Trades "
+                                     "once filled.")
         st.rerun()
 
 
@@ -1059,8 +1071,13 @@ def opened_label(timestamp, strategy: str = "", today=None) -> str:
         return ""
     days = ((today or _ist_now().date()) - t.date()).days
     ago = "today" if days == 0 else "yesterday" if days == 1 else f"{days} days ago"
-    how = ("bought at the 09:15 open (watchlist order placed after the close)"
-           if strategy == _OPEN_FILL else "opened by you")
+    if strategy != _OPEN_FILL:
+        how = "opened by you"
+    elif t.strftime("%H:%M") == "09:15":
+        how = "bought at the 09:15 open (watchlist order placed after the close)"
+    else:   # a limit reached later in the day: a daily bar doesn't say when
+        return (f"Opened {t:%a %d %b %Y} during the session ({ago}) · bought at your limit "
+                "price after a higher open (watchlist order placed after the close)")
     return f"Opened {t:%a %d %b %Y, %H:%M} ({ago}) · {how}"
 
 

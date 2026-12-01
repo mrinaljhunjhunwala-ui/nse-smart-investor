@@ -28,7 +28,8 @@ MON = dt.date(2026, 11, 30)
 def test_fills_at_next_sessions_open_skipping_the_weekend():
     bars = _bars([("2026-11-27", 99, 101, 98, 100), ("2026-11-30", 102, 104, 101, 103)])
     r = wao.fill_order(ORDER, bars, today=MON)
-    assert r == {"status": "filled", "fill_date": MON, "fill_price": 102.0, "exit_reason": None}
+    assert r == {"status": "filled", "fill_date": MON, "fill_price": 102.0, "at_open": True,
+                 "exit_reason": None}
 
 
 def test_skips_an_nse_holiday():
@@ -94,7 +95,7 @@ def test_queue_fill_and_close_round_trip(store, monkeypatch):
     assert [o["ticker"] for o in wao.pending_orders(ACCT)] == ["AAA.NS", "GAP.NS"]
 
     frames = {
-        "AAA.NS": _bars([("2026-11-30", 101, 103, 94, 96)]),          # opens 101, dips to the stop
+        "AAA.NS": _bars([("2026-11-30", 100, 103, 94, 96)]),          # opens 100 (under the 100.50 limit), dips to the stop
         "GAP.NS": _bars([("2026-11-30", 185, 188, 180, 186)]),        # opens below its 190 stop
         "AUTO.NS": _bars([("2026-11-30", 51, 52, 50, 51)]),
     }
@@ -104,7 +105,7 @@ def test_queue_fill_and_close_round_trip(store, monkeypatch):
 
     df = store.load_by_account(ACCT).set_index("ticker")
     assert "AUTO.NS" not in df.index
-    assert df.loc["AAA.NS", "price"] == 101.0 and df.loc["AAA.NS", "timestamp"] == "2026-11-30T09:15:00"
+    assert df.loc["AAA.NS", "price"] == 100.0 and df.loc["AAA.NS", "timestamp"] == "2026-11-30T09:15:00"
     assert df.loc["AAA.NS", "quantity"] == 10 and df.loc["AAA.NS", "status"] == "OPEN"
     gap = df.loc["GAP.NS"]
     assert gap["quantity"] == 7 and gap["status"] == "CLOSED" and gap["exit_price"] == 185.0 and gap["pnl"] == 0
@@ -120,11 +121,11 @@ def test_queue_fill_and_close_round_trip(store, monkeypatch):
                            "entry_price": [100.0, 200.0]})
     tab = wao.gap_table(store.load_by_account(ACCT), ledger).set_index("ticker")
     assert list(tab.index) == ["AAA.NS", "GAP.NS"]
-    assert tab.loc["AAA.NS", "gap_pct"] == pytest.approx(1.0)          # paid 1% above the close
+    assert tab.loc["AAA.NS", "gap_pct"] == pytest.approx(0.0)          # opened at the logged close
     assert tab.loc["GAP.NS", "ret_open"] == pytest.approx(0.0)
     assert tab.loc["GAP.NS", "ret_close"] == pytest.approx(-7.5)       # what the close-based view hides
     st = wao.gap_stats(tab.reset_index())
-    assert st["n_filled"] == 2 and st["gapped_out"] == 1 and st["worse"] == 1
+    assert st["n_filled"] == 2 and st["gapped_out"] == 1 and st["worse"] == 0
 
 
 def test_a_rerun_after_a_crash_does_not_fill_twice(store, monkeypatch):
@@ -151,8 +152,10 @@ def test_watchlist_button_places_an_order_for_the_open_when_closed(store, monkey
     monkeypatch.setattr(tu, "paper_account_type", lambda name: "CNC")
     at = AppTest.from_function(_popover_app, kwargs={"next_open": True}).run()
     assert not at.exception
+    assert at.number_input(key="t_limit_open").value == 100.5     # close + 0.5%
+    at.number_input(key="t_limit_open").set_value(99.0).run()
     at.button(key="t_confirm_open").click().run()
-    assert [o["ticker"] for o in wao.pending_orders("My Account")] == ["AAA.NS"]
+    assert [(o["ticker"], o["limit"]) for o in wao.pending_orders("My Account")] == [("AAA.NS", 99.0)]
     assert store.load_by_account("My Account").empty                   # nothing filled at the close
     # Other pages (no next_open) still fill straight away at the live price
     at2 = AppTest.from_function(_popover_app, kwargs={"next_open": False}).run()
@@ -168,3 +171,53 @@ def test_opened_label_says_when_and_how():
     assert opened_label("2026-11-18T01:51:31.2", "Manual", today=tue) == (
         "Opened Wed 18 Nov 2026, 01:51 (13 days ago) · opened by you")
     assert opened_label(None, today=tue) == ""
+    assert opened_label("2026-12-01T12:00:00", wao.STRATEGY, today=tue).startswith(
+        "Opened Tue 01 Dec 2026 during the session (today) · bought at your limit price")
+
+
+# ── limit price (Dec 2026: default = logged close + 0.5%) ──────────────────
+
+PHX = {"logged_date": "2026-11-30", "ticker": "PHOENIXLTD.NS", "ref_close": 2331.60,
+       "sl": 2167.12, "tp": 2716.55, "limit": 2343.26}
+TUE = dt.date(2026, 12, 1)
+
+
+def test_gap_up_above_the_limit_fills_at_the_limit_when_price_comes_back():
+    # PHOENIXLTD 1 Dec 2026: opened +10% at 2564.70, fell to 2245
+    r = wao.fill_order(PHX, _bars([("2026-12-01", 2564.70, 2564.70, 2245.0, 2260.0)]), today=TUE)
+    assert r == {"status": "filled", "fill_date": TUE, "fill_price": 2343.26, "at_open": False,
+                 "exit_reason": None}
+
+
+def test_open_at_or_under_the_limit_buys_at_the_open():
+    r = wao.fill_order(PHX, _bars([("2026-12-01", 2340.0, 2400.0, 2300.0, 2390.0)]), today=TUE)
+    assert r["fill_price"] == 2340.0 and r["at_open"] is True
+
+
+def test_never_reaching_the_limit_is_not_filled():
+    r = wao.fill_order(PHX, _bars([("2026-12-01", 2564.70, 2600.0, 2400.0, 2450.0)]), today=TUE)
+    assert r["status"] == "lapsed" and "never came down" in r["why"]
+
+
+def test_default_and_custom_limits_and_their_checks(store):
+    assert wao.default_limit(2331.60) == 2343.26
+    wao.queue_order("PHOENIXLTD.NS", 2331.60, 2167.12, 2716.55, 30, ACCT, logged_date=MON)
+    assert wao.pending_orders(ACCT)[0]["limit"] == 2343.26
+    wao.queue_order("PHOENIXLTD.NS", 2331.60, 2167.12, 2716.55, 30, ACCT, logged_date=MON, limit=2300)
+    assert [o["limit"] for o in wao.pending_orders(ACCT)] == [2300.0]
+    for bad in (2100.0, 2800.0):                        # below the stop / above the target
+        with pytest.raises(ValueError):
+            wao.queue_order("PHOENIXLTD.NS", 2331.60, 2167.12, 2716.55, 30, ACCT, logged_date=MON, limit=bad)
+
+
+def test_limit_fill_and_unfilled_order_round_trip(store):
+    wao.queue_order("PHOENIXLTD.NS", 2331.60, 2167.12, 2716.55, 30, ACCT, logged_date=MON)
+    wao.queue_order("RUNAWAY.NS", 100, 95, 120, 10, ACCT, logged_date=MON)
+    frames = {"PHOENIXLTD.NS": _bars([("2026-12-01", 2564.70, 2564.70, 2245.0, 2260.0)]),
+              "RUNAWAY.NS": _bars([("2026-12-01", 104, 108, 103, 107)])}
+    c = wao.process_orders(today=TUE, history_fn=frames.get)
+    assert c["filled"] == 1 and c["lapsed"] == 1
+    row = store.load_by_account(ACCT).iloc[0]
+    assert row["price"] == 2343.26 and row["timestamp"] == "2026-12-01T12:00:00" and row["sl"] == 2167.12
+    assert [o["ticker"] for o in wao.lapsed_orders()] == ["RUNAWAY.NS"]
+    assert "never came down" in wao.lapsed_orders()[0]["why"]
