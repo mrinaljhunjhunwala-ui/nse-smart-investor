@@ -179,6 +179,10 @@ def main() -> int:
         "generated_at": store.snapshot_timestamp(),
         "scan_seconds": round(_elapsed, 1),
     }
+    # Keep the list being traded today: Today's "My lists" shows it until the next open.
+    _prev = store.kv_get(_KV_KEY, user_id=_KV_USER)
+    if isinstance(_prev, dict) and _prev.get("data"):
+        store.kv_set(_KV_KEY + ":prev", _prev, user_id=_KV_USER)
     ok = store.kv_set(_KV_KEY, snapshot, user_id=_KV_USER)
     if ok:
         _log.info("warm_tomorrow_watchlist: persisted snapshot to trade_store (backend=%s)",

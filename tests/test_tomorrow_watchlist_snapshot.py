@@ -170,3 +170,31 @@ def test_bad_timestamp_is_not_current():
     import dashboard.shared.cache as c
     assert not c._tw_snapshot_current("not a time")
     assert not c._tw_snapshot_current(None)
+
+
+# ── Today's "My lists" keeps the list being traded until the next open (owner, 2 Dec 2026) ──
+_IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+
+
+@pytest.mark.parametrize("now_ist, want", [
+    ("2026-12-01 18:00", "for_dec1"),   # Tue after close: the new list for 2 Dec waits
+    ("2026-12-02 01:30", "for_dec1"),   # overnight
+    ("2026-12-02 09:14", "for_dec1"),   # a minute before the open
+    ("2026-12-02 09:15", "for_dec2"),   # open: roll over
+])
+def test_tw_session_snapshot_rolls_over_at_open(now_ist, want):
+    from dashboard.shared.cache import tw_session_snapshot
+    prev = {"data": {"id": "for_dec1"}, "generated_at": "2026-11-30T11:00:00+00:00"}  # Mon 30 Nov 16:30 IST
+    cur = {"data": {"id": "for_dec2"}, "generated_at": "2026-12-01T11:00:00+00:00"}   # Tue 1 Dec 16:30 IST
+    now = datetime.datetime.fromisoformat(now_ist).replace(tzinfo=_IST)
+    assert tw_session_snapshot([cur, prev], now)["data"]["id"] == want
+
+
+def test_tw_session_snapshot_weekend_keeps_friday_list():
+    from dashboard.shared.cache import tw_session_snapshot
+    prev = {"data": {"id": "for_fri"}, "generated_at": "2026-12-03T11:00:00+00:00"}  # Thu evening
+    cur = {"data": {"id": "for_mon"}, "generated_at": "2026-12-04T11:00:00+00:00"}   # Fri evening
+    sat = datetime.datetime(2026, 12, 5, 12, 0, tzinfo=_IST)
+    assert tw_session_snapshot([cur, prev], sat)["data"]["id"] == "for_fri"
+    # No :prev saved yet: show the one list rather than nothing.
+    assert tw_session_snapshot([cur, None], sat)["data"]["id"] == "for_mon"
