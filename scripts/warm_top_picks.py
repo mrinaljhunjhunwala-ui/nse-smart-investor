@@ -190,7 +190,8 @@ def main() -> int:
     # Third write: momentum leaders (regime-independent ranking, same frames).
     # Best-effort: a failure here must never stop the shadow-ledger write below.
     try:
-        if isinstance(_momentum, dict):
+        from analysis import momentum_leaders as _ml
+        if isinstance(_momentum, dict) and not _ml.PAUSED:
             from dashboard.shared.cache import _MOMENTUM_KV_KEY
             ok3 = store.kv_set(_MOMENTUM_KV_KEY, {"data": _momentum, "generated_at": _gen_at},
                                user_id=_TOP_PICKS_KV_USER)

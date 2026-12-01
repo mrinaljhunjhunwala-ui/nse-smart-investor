@@ -6,6 +6,7 @@ import os
 import sys
 
 import numpy as np
+import pytest
 import pandas as pd
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -13,6 +14,12 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from analysis.momentum_leaders import momentum_metrics, rank_momentum_leaders  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _unpaused(monkeypatch):
+    import analysis.momentum_leaders as ml
+    monkeypatch.setattr(ml, "PAUSED", False)
 
 
 def _frame(drift: float, n: int = 260, price: float = 100.0, volume: float = 1e6,
@@ -174,3 +181,37 @@ def test_momentum_failure_never_blocks_shadow_log(monkeypatch):
     monkeypatch.setattr(wtp, "log_shadow_picks", lambda buys: shadow.append(buys) or 1)
     assert wtp.main() == 0
     assert shadow == [[{"ticker": "AAA.NS"}]]
+
+
+def test_paused_generates_logs_and_shows_nothing(monkeypatch):
+    import importlib
+    import analysis.momentum_leaders as ml
+    import dashboard.shared.cache as cache_mod
+    import dashboard.shared.momentum_leaders_ui as ui
+    import data.fetcher as fetcher
+    monkeypatch.setattr(ml, "PAUSED", True)
+    monkeypatch.setattr(fetcher, "peek_cached",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("ranked")))
+    out = cache_mod._momentum_leaders_from_scan(["A.NS"], {})
+    assert out["leaders"] == [] and out["paused"]
+    monkeypatch.setattr(cache_mod._store, "kv_get",
+                        lambda *a, **k: {"data": {"leaders": [{"ticker": "Z.NS"}]}})
+    assert cache_mod.get_momentum_leaders() is None
+    shown = []
+    monkeypatch.setattr(ui.st, "info", lambda m: shown.append(m))
+    ui.render_momentum_leaders({"leaders": [{"ticker": "Z.NS"}]})
+    assert shown and "Paused" in shown[0]
+    import dashboard.shared.market_hours as mh
+    import trade_store
+    wtp = importlib.import_module("scripts.warm_top_picks")
+    monkeypatch.setattr(mh, "is_trading_day", lambda *a, **k: True)
+    monkeypatch.setattr(cache_mod, "get_vix_info", lambda: {"regime": "normal"})
+    monkeypatch.setattr(cache_mod, "_sector_ranks_tuple", lambda: ())
+    monkeypatch.setattr(cache_mod, "_home_top_picks", lambda **k: {
+        "buys": [], "sells": [], "meta": {}, "all_scored": {},
+        "momentum_leaders": {"leaders": [{"ticker": "X.NS"}]}})
+    monkeypatch.setattr(trade_store, "kv_set", lambda *a, **k: True)
+    monkeypatch.setattr(wtp, "log_shadow_picks", lambda b: 0)
+    called = []
+    monkeypatch.setattr(wtp, "log_momentum_leaders", lambda r: called.append(r) or 1)
+    assert wtp.main() == 0 and not called

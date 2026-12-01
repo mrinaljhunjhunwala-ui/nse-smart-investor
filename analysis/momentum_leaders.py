@@ -107,6 +107,11 @@ def _default_exclusion(ticker: str, df: pd.DataFrame) -> Optional[str]:
     return list_exclusion(df)
 
 
+# Owner decision (2 Dec 2026): worst-performing pick source, paused. One switch:
+# False brings back generating, ledger logging and display. Code below is kept.
+PAUSED = True
+
+
 def rank_momentum_leaders(
     frames: Mapping[str, Optional[pd.DataFrame]],
     n: int = 15,
