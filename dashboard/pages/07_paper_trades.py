@@ -951,11 +951,6 @@ else:
     # CLOSED TRADE HISTORY
     # ─────────────────────────────────────────────────────────────────────
     if not all_closed.empty:
-        st.markdown(
-            '<div class="t-h2" style="margin:14px 0 6px 0">'
-            '📋 Closed Trade History</div>',
-            unsafe_allow_html=True,
-        )
         _cl_disp = all_closed[
             [c for c in ["id", "ticker", "price", "quantity", "sl", "tp",
                           "exit_price", "exit_reason", "pnl", "charges", "pnl_pct",
@@ -1031,7 +1026,8 @@ else:
                 f'</tr>'
             )
         _ct_html += "</tbody></table>"
-        st.markdown(_ct_html, unsafe_allow_html=True)
+        with st.expander(f"📋 Closed Trade History ({len(_cl_disp)} trades, newest first)", expanded=False):
+            st.markdown(_ct_html, unsafe_allow_html=True)
 
         # Charts
         _pnl_plot = all_closed.copy()
