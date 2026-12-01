@@ -996,6 +996,13 @@ def _order_for_open(ticker, ref, sl, tp, reason, key, account, msg_key) -> None:
     from analysis.verdict_ledger import horizon_target_date, session_date
     from trading import watchlist_at_open as _wao
 
+    # Cloud's in-place redeploy only reloads dashboard/ modules, so an older
+    # trading.watchlist_at_open (pre-#432, no default_limit) can stay in
+    # sys.modules; the AttributeError stopped the page inside the first tab.
+    if not hasattr(_wao, "default_limit"):
+        import importlib
+        _wao = importlib.reload(_wao)
+
     _tlbl = ticker.replace(".NS", "")
     _fd = horizon_target_date(session_date(), 1)
     _ok = bool(ref and sl and tp and float(sl) < float(ref) < float(tp))
