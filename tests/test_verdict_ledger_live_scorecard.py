@@ -31,7 +31,8 @@ def test_live_scorecard_signs_avoid_calls_and_labels_thin_evidence(monkeypatch):
     monkeypatch.setattr(VL, "load_ledger", lambda **k: pd.DataFrame(rows))
     r = VL.live_scorecard(horizon_days=5, source=None)
     s = r["summary"].set_index("side")
-    assert s.loc["all", "picks"] == 2 and r["pending"] == 1
+    assert s.loc["all", "picks"] == 1 and r["pending"] == 1     # WATCH is not a call
+    assert s.loc["watch (not a buy)", "picks"] == 1
     assert s.loc["bearish", "mean_edge_pct"] == pytest.approx(3.0)
     assert s.loc["all", "evidence"].startswith("too early")
 
@@ -50,3 +51,26 @@ def test_evidence_label_needs_eight_periods_and_t_two():
     assert VL._evidence_label({**base, "n_blocks": 8, "block_t": 2.5}) == "ahead of the Nifty so far"
     assert VL._evidence_label({**base, "n_blocks": 8, "block_t": -2.5}) == "behind the Nifty so far"
     assert VL._evidence_label({**base, "n_blocks": 8, "block_t": np.nan}).startswith("no clear")
+
+
+def test_live_scorecard_keeps_watch_out_of_bullish_and_scores_vs_all_stocks(monkeypatch):
+    rows = [_row("2026-09-21", "BUY", 4.0, 1.0, "A.NS"),
+            _row("2026-09-21", "WATCH", -5.0, 1.0, "B.NS")]
+    for r in rows:
+        r["ew_ret_5d"] = 2.0
+    monkeypatch.setattr(VL, "load_ledger", lambda **k: pd.DataFrame(rows))
+    s = VL.live_scorecard(horizon_days=5, source=None)["summary"].set_index("side")
+    assert s.loc["bullish", "picks"] == 1
+    assert s.loc["bullish", "mean_edge_pct"] == pytest.approx(3.0)
+    assert s.loc["bullish", "mean_edge_ew_pct"] == pytest.approx(2.0)
+    assert s.loc["watch (not a buy)", "mean_edge_ew_pct"] == pytest.approx(-7.0)
+
+
+def test_results_by_list_splits_watch_rows_into_their_own_list():
+    rows = pd.DataFrame([
+        {**_row(f"2026-09-{d}", v, 3.0, 1.0, f"{v[0]}{d}.NS"), "source": "shadow_auto", "ew_ret_5d": 2.0}
+        for d in (21, 22) for v in ("BUY", "WATCH")])
+    res = VL.results_by_list(rows, horizons=(5,)).set_index("list")
+    assert res.loc["Top Picks", "picks_5"] == 2
+    assert res.loc["Top Picks · Watch (not a buy)", "picks_5"] == 2
+    assert res.loc["Top Picks", "avg_vs_all_5"] == pytest.approx(1.0)

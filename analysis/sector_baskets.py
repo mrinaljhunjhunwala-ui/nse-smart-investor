@@ -83,3 +83,36 @@ def basket_return(daily: pd.DataFrame, sector: str,
     if window.empty or window.isna().any():
         return None
     return float(((1.0 + window).prod() - 1.0) * 100.0)
+
+
+MIN_EW_NAMES = 50
+
+
+def equal_weight_return(closes: pd.DataFrame, start: _dt.date, end: _dt.date, *,
+                        max_abs_ret: float = MAX_ABS_DAILY_RET,
+                        min_names: int = MIN_EW_NAMES) -> Optional[float]:
+    """Equal-weight average return (%) of every symbol in `closes` (pre-filtered
+    to the scan universe) from the close of `start` to the close of `end`: each
+    name's own return over the window, then the plain mean across names. A name
+    counts only with a close on every grid day of the window and no daily move
+    beyond `max_abs_ret` (probable split/bonus in the unadjusted bhavcopy).
+    None when `start`/`end` isn't in the close grid or fewer than `min_names`
+    names qualify."""
+    if closes is None or closes.empty or end <= start:
+        return None
+    df = closes[["symbol", "date", "close"]].copy()
+    df["close"] = pd.to_numeric(df["close"], errors="coerce")
+    df = df[df["close"] > 0]
+    if df.empty:
+        return None
+    df["date"] = pd.to_datetime(df["date"]).dt.date
+    wide = df.pivot_table(index="date", columns="symbol", values="close", aggfunc="last").sort_index()
+    if start not in wide.index or end not in wide.index:
+        return None
+    w = wide.loc[(wide.index >= start) & (wide.index <= end)]
+    daily = (w / w.shift(1) - 1.0).iloc[1:]
+    ok = daily.notna().all() & (daily.abs() <= max_abs_ret).all()
+    rets = (w.iloc[-1] / w.iloc[0] - 1.0)[ok].dropna()
+    if len(rets) < min_names:
+        return None
+    return float(rets.mean() * 100.0)

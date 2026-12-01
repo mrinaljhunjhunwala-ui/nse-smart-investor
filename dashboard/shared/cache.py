@@ -2320,6 +2320,8 @@ def ledger_backfill_throttled(*, max_rows: int = 200, force: bool = False) -> di
         stats = dict(_vl.backfill_returns(max_rows=max_rows) or {})
         if hasattr(_vl, "backfill_sector_returns"):
             _vl.backfill_sector_returns()      # stored bhavcopy closes only — no network
+        if hasattr(_vl, "backfill_universe_returns"):
+            _vl.backfill_universe_returns()    # same: stored closes only
     except Exception as _e:
         _log.warning("ledger backfill failed: %s: %s", type(_e).__name__, _e)
     if stats.get("updated"):
