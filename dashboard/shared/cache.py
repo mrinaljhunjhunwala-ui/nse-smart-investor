@@ -1692,6 +1692,29 @@ def _tw_snapshot_current(gen_at, now: "datetime.datetime | None" = None) -> bool
     return last_closed_session(ts) >= last_closed_session(now - _TW_CLOSE_GRACE)
 
 
+def tw_for_session(gen_at) -> "datetime.date | None":
+    """The NSE session a Tomorrow's Watchlist snapshot was made for: the session
+    after the one it priced."""
+    from utils.snapshot_time import parse_snapshot_timestamp
+    from analysis.verdict_ledger import horizon_target_date, last_closed_session
+    ts = parse_snapshot_timestamp(gen_at)
+    return horizon_target_date(last_closed_session(ts), 1) if ts else None
+
+
+def tw_session_snapshot(snaps, now: "datetime.datetime | None" = None) -> dict:
+    """Of the given Tomorrow's Watchlist snapshots, the one for the current session
+    (analysis.verdict_ledger.session_date): after the close the new list waits until
+    the next 09:15 IST open. Falls back to the newest snapshot."""
+    from analysis.verdict_ledger import session_date
+    today = session_date(now)
+    good = [(tw_for_session(s.get("generated_at")), s) for s in snaps
+            if isinstance(s, dict) and s.get("data")]
+    good = [(f, s) for f, s in good if f is not None]
+    live = [(f, s) for f, s in good if f <= today]
+    pick = max(live or good, key=lambda x: x[0], default=(None, {}))
+    return pick[1]
+
+
 def get_tomorrow_watchlist(n: int = 15) -> dict:
     """
     Fast-path wrapper around _tomorrow_watchlist(), mirroring get_top_picks()'s

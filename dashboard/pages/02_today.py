@@ -148,7 +148,8 @@ with tab_lists:
     from analysis.movers import list_moves, watchlist_ranks
     thr = st.slider("Show moves of at least (±%)", 0.5, 5.0, 1.5, 0.5, key="today_list_thr")
     sources = {}
-    tw = _kv("tomorrow_watchlist_snapshot")
+    from dashboard.shared.cache import tw_session_snapshot
+    tw = tw_session_snapshot([_kv("tomorrow_watchlist_snapshot"), _kv("tomorrow_watchlist_snapshot:prev")])
     ranks = watchlist_ranks(tw.get("data")) if isinstance(tw, dict) else {}
     if ranks:
         sources["Tomorrow's Watchlist"] = {s: f"#{r} {lbl}" for s, (lbl, r, _) in ranks.items()}
