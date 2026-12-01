@@ -1796,6 +1796,10 @@ def _momentum_leaders_from_scan(tickers, scored: "dict | None" = None, n: int = 
     score dict, used for the composite posture and sector beside each row.
     Never raises; an empty dict-of-lists when nothing is cached."""
     out = {"leaders": [], "n_ranked": 0, "n_filtered": {}}
+    from analysis import momentum_leaders as _ml
+    if _ml.PAUSED:
+        out["paused"] = True
+        return out
     try:
         from analysis.momentum_leaders import rank_momentum_leaders
         from data.fetcher import peek_cached
@@ -1825,6 +1829,9 @@ def get_momentum_leaders() -> "dict | None":
     scripts/warm_top_picks.py), else the list embedded in the Tomorrow's
     Watchlist snapshot. Never runs a scan or touches the network beyond the
     KV read; None when neither snapshot carries a list."""
+    from analysis import momentum_leaders as _ml
+    if _ml.PAUSED:
+        return None
     for key, user, path in ((_MOMENTUM_KV_KEY, _TOP_PICKS_KV_USER, None),
                             (_TW_KV_KEY, _TW_KV_USER, "momentum_leaders")):
         try:
