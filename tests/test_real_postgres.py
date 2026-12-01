@@ -81,7 +81,8 @@ def test_migrations_are_idempotent_and_add_columns(monkeypatch):
                     "WHERE table_name = 'verdict_forward_returns' "
                     "AND table_schema = current_schema()")
         fwd_cols = {r[0] for r in cur.fetchall()}
-    assert "backfill_misses" in log_cols
+    assert {"backfill_misses", "technical_score", "momentum_score", "volume_score",
+            "sentiment_score", "market_regime"} <= log_cols
     assert {f"sector_ret_{h}d" for h in vl.HORIZONS_DAYS} <= fwd_cols
 
 
