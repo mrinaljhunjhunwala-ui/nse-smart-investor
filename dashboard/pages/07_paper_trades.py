@@ -966,8 +966,10 @@ else:
             _cl_disp["pnl"] = pd.to_numeric(_cl_disp["pnl"], errors="coerce")
         # Newest exit first: rows came back in entry order, so a trade opened
         # weeks ago and closed today sat at the bottom looking like it was missing.
+        # format="ISO8601": stamps with and without microseconds mix here; inferring one format
+        # turned the other kind into NaT and sank those trades to the bottom (Dec 2026).
         _sort_key = _cl_disp["exit_time"] if "exit_time" in _cl_disp.columns else _cl_disp["timestamp"]
-        _cl_disp = _cl_disp.assign(_sk=pd.to_datetime(_sort_key, errors="coerce")) \
+        _cl_disp = _cl_disp.assign(_sk=pd.to_datetime(_sort_key, errors="coerce", format="ISO8601")) \
                            .sort_values("_sk", ascending=False, na_position="last").drop(columns="_sk")
 
         _CTH = ("background:var(--sunken);padding:7px 11px;font-size:11px;color:var(--ink-mid);"
