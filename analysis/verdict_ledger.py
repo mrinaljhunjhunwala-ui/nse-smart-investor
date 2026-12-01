@@ -267,6 +267,14 @@ def ensure_schema() -> None:
                     except Exception as e:   # another connection added it first
                         if "duplicate column" not in str(e).lower():
                             raise
+        # Second benchmark (2026-12-02): equal-weight average return of the
+        # scan universe from each logged_date's close, one row per date.
+        ew_cols = ", ".join(f"ew_ret_{h}d {real}" for h in HORIZONS_DAYS)
+        cur.execute(f"""
+            CREATE TABLE IF NOT EXISTS universe_ew_returns (
+                logged_date TEXT PRIMARY KEY, checked_at TEXT, {ew_cols}
+            )
+        """)
         conn.commit()
     _schema_ready_for = key
 
@@ -571,9 +579,11 @@ def _read_ledger(*, ticker: Optional[str], source: Optional[str], limit: int) ->
                r.price_60d,  r.ret_60d,  r.nifty_ret_60d,
                r.price_250d, r.ret_250d, r.nifty_ret_250d,
                r.sector_ret_1d, r.sector_ret_5d, r.sector_ret_20d,
-               r.sector_ret_60d, r.sector_ret_250d
+               r.sector_ret_60d, r.sector_ret_250d,
+               u.ew_ret_1d, u.ew_ret_5d, u.ew_ret_20d, u.ew_ret_60d, u.ew_ret_250d
         FROM verdict_log v
         LEFT JOIN verdict_forward_returns r ON r.verdict_log_id = v.id
+        LEFT JOIN universe_ew_returns u ON u.logged_date = v.logged_date
         {wsql}
         ORDER BY v.logged_at DESC
         LIMIT ?
@@ -999,6 +1009,83 @@ def backfill_sector_returns(*, max_rows: int = _BACKFILL_CANDIDATE_CAP) -> Dict[
     return stats
 
 
+UNIVERSE_LEVEL = "niftytotalmarket"   # the scan universe (dashboard/shared/cache.py)
+
+
+def backfill_universe_returns() -> Dict[str, int]:
+    """Fill universe_ew_returns: for each distinct logged_date in the ledger,
+    the equal-weight average return of the scan universe over each horizon,
+    from the entry session's close (analysis.sector_baskets.equal_weight_return).
+    Stored once per date, so it is never recomputed per row. No network: NSE
+    bhavcopy closes already in nse_delivery_daily. Windows the stored closes
+    don't cover yet stay NULL and are retried next call. Never raises."""
+    stats = {"candidates": 0, "updated": 0}
+    try:
+        from analysis.sector_baskets import equal_weight_return
+        from data.universe import get_universe
+
+        ensure_schema()
+        with _store._get_conn() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT MAX(date) FROM nse_delivery_daily")
+            got = cur.fetchone()
+        if not got or not got[0]:
+            return stats
+        last_close = _dt.date.fromisoformat(str(got[0])[:10])
+        cols = ", ".join(f"u.ew_ret_{h}d" for h in HORIZONS_DAYS)
+        with _store._get_conn() as conn:
+            rows = read_sql_df(_store._q(
+                f"SELECT d.logged_date, {cols} FROM "
+                f"(SELECT DISTINCT logged_date FROM verdict_log) d "
+                f"LEFT JOIN universe_ew_returns u ON u.logged_date = d.logged_date"), conn)
+        todo = []
+        for _, r in rows.iterrows():
+            try:
+                logged = _dt.date.fromisoformat(str(r["logged_date"])[:10])
+            except ValueError:
+                continue
+            hs = [h for h in HORIZONS_DAYS
+                  if pd.isna(r[f"ew_ret_{h}d"]) and horizon_target_date(logged, h) <= last_close]
+            if hs:
+                todo.append((str(r["logged_date"]), logged, r, hs))
+        stats["candidates"] = len(todo)
+        if not todo:
+            return stats
+        lo = min(_entry_session(d) for _, d, _, _ in todo)
+        hi = min(last_close, max(horizon_target_date(d, max(hs)) for _, d, _, hs in todo))
+        syms = sorted({t.replace(".NS", "") for t in get_universe(UNIVERSE_LEVEL)})
+        ph = ",".join(["?"] * len(syms))
+        with _store._get_conn() as conn:
+            closes = read_sql_df(_store._q(
+                f"SELECT symbol, date, close FROM nse_delivery_daily "
+                f"WHERE date >= ? AND date <= ? AND symbol IN ({ph})"),
+                conn, params=(lo.isoformat(), hi.isoformat(), *syms))
+        now = _dt.datetime.now().isoformat(timespec="seconds")
+        with _store._get_conn() as conn:
+            cur = conn.cursor()
+            for key, d, r, hs in todo:
+                vals = {f"ew_ret_{h}d": (None if pd.isna(r[f"ew_ret_{h}d"]) else float(r[f"ew_ret_{h}d"]))
+                        for h in HORIZONS_DAYS}
+                new = 0
+                for h in hs:
+                    v = equal_weight_return(closes, _entry_session(d), horizon_target_date(d, h))
+                    if v is not None:
+                        vals[f"ew_ret_{h}d"] = round(v, 4)
+                        new += 1
+                if not new:
+                    continue
+                cur.execute(_store._q("DELETE FROM universe_ew_returns WHERE logged_date = ?"), (key,))
+                names = ["logged_date", "checked_at", *vals]
+                cur.execute(_store._q(
+                    f"INSERT INTO universe_ew_returns ({','.join(names)}) "
+                    f"VALUES ({','.join(['?'] * len(names))})"), (key, now, *vals.values()))
+                stats["updated"] += 1
+            conn.commit()
+    except Exception as e:
+        _log.warning("backfill_universe_returns failed: %s: %s", type(e).__name__, e)
+    return stats
+
+
 def _set_forward_columns(log_id: int, updates: Dict[str, float]) -> None:
     set_clause = ", ".join(f"{k}=?" for k in updates)
     with _store._get_conn() as conn:
@@ -1159,9 +1246,12 @@ def live_scorecard(*, horizon_days: int = 5,
     """Out-of-sample record of logged calls at one horizon.
 
     Each settled row's `edge` = direction x (return - Nifty return), where
-    direction is +1 for WATCH / BUY / STRONG BUY and -1 for AVOID (HOLD and
-    unknown verdicts are left out). Returns
-      summary  — rows for all / bullish / bearish: picks, sessions, blocks,
+    direction is +1 for BUY / STRONG BUY and -1 for AVOID (HOLD and
+    unknown verdicts are left out); `edge_ew` is the same against the
+    equal-weight average of the scan universe (ew_ret_{h}d). WATCH rows are
+    not buys: they are kept out of all / bullish and scored as their own
+    "watch (not a buy)" group. Returns
+      summary  — rows for all / bullish / watch / bearish: picks, sessions, blocks,
                  mean edge, pick-level and block-level share ahead of the
                  Nifty, block Wilson lower bound, block t-stat, evidence label
       timeline — mean edge per log date
@@ -1184,25 +1274,34 @@ def live_scorecard(*, horizon_days: int = 5,
         df = df.sort_values("logged_at").drop_duplicates(["logged_date", "ticker"], keep="last")
     ret = pd.to_numeric(df[ret_c], errors="coerce")
     nif = pd.to_numeric(df.get(nif_c), errors="coerce")
+    ew = pd.to_numeric(df.get(f"ew_ret_{horizon_days}d"), errors="coerce")
     df["edge"] = df["direction"] * (ret - nif)
+    df["edge_ew"] = df["direction"] * (ret - ew)
     pending = int(ret.isna().sum())
     settled = df[df["edge"].notna()]
+    # WATCH is "keep an eye on", not a buy: scored as its own group only.
+    watch = settled["verdict"] == "WATCH"
+    calls = settled[~watch]
     rows = []
-    for side, g in (("all", settled), ("bullish", settled[settled["direction"] > 0]),
-                    ("bearish", settled[settled["direction"] < 0])):
+    for side, g in (("all", calls), ("bullish", calls[calls["direction"] > 0]),
+                    ("watch (not a buy)", settled[watch]),
+                    ("bearish", calls[calls["direction"] < 0])):
         s = _block_stats(g, "edge", horizon_days)
+        e_ew = g["edge_ew"].dropna()
         rows.append({
             "side": side, "picks": int(len(g)),
             "sessions": int(g["logged_date"].nunique()) if len(g) else 0,
             "independent_periods": s["n_blocks"],
             "mean_edge_pct": round(float(g["edge"].mean()), 2) if len(g) else np.nan,
             "picks_ahead_pct": round(float((g["edge"] > 0).mean()) * 100, 1) if len(g) else np.nan,
+            "mean_edge_ew_pct": round(float(e_ew.mean()), 2) if len(e_ew) else np.nan,
+            "picks_ahead_ew_pct": round(float((e_ew > 0).mean()) * 100, 1) if len(e_ew) else np.nan,
             "periods_ahead_pct": round(s["block_win"] * 100, 1) if s["n_blocks"] else np.nan,
             "periods_ahead_lower_pct": round(s["block_wilson_lower"] * 100, 1) if s["n_blocks"] else np.nan,
             "t_stat": round(s["block_t"], 2) if np.isfinite(s["block_t"]) else np.nan,
             "evidence": _evidence_label(s),
         })
-    timeline = (settled.groupby("logged_date")
+    timeline = (calls.groupby("logged_date")
                 .agg(picks=("edge", "size"), mean_edge_pct=("edge", "mean"))
                 .reset_index().sort_values("logged_date"))
     timeline["mean_edge_pct"] = timeline["mean_edge_pct"].round(2)
@@ -1847,6 +1946,9 @@ def _list_key(source: Any, bucket: Any) -> str:
     return str(source)
 
 
+WATCH_LIST_SUFFIX = ":watch"
+
+
 def _list_frame(rows: pd.DataFrame) -> pd.DataFrame:
     """Rows tagged with list_key / list / direction, deduped to one row per
     (list, session, ticker) — a name repeated in one list on one day is one pick."""
@@ -1859,6 +1961,11 @@ def _list_frame(rows: pd.DataFrame) -> pd.DataFrame:
     verdict = d["verdict"] if "verdict" in d.columns else pd.Series(None, index=d.index)
     d["direction"] = fixed.fillna(pd.to_numeric(verdict.map(_VERDICT_DIRECTION), errors="coerce"))
     d = d[d["direction"].notna()]
+    # WATCH is not a buy (owner, 2026-12-02): its rows form their own list
+    # next to the one they came from, so they never sit in a buy hit-rate.
+    w = verdict.reindex(d.index).astype(str).str.strip().str.upper() == "WATCH"
+    d.loc[w, "list_key"] = d.loc[w, "list_key"] + WATCH_LIST_SUFFIX
+    d.loc[w, "list"] = d.loc[w, "list"] + " · Watch (not a buy)"
     order = "logged_at" if "logged_at" in d.columns else "logged_date"
     return d.sort_values(order).drop_duplicates(["list_key", "logged_date", "ticker"], keep="first")
 
@@ -1877,6 +1984,8 @@ def results_by_list(rows: pd.DataFrame, horizons: Tuple[int, ...] = (5, 20), *,
       hit_lower_pct_{h}    Wilson 95% lower bound of that share, over days
       avg_vs_nifty_{h}     mean direction x (return - Nifty return), gross, in %
       avg_vs_nifty_net_{h} the same after one round trip of `cost_pct`
+      avg_vs_all_{h}       mean direction x (return - equal-weight universe
+                           return, ew_ret_{h}d), gross, in %
       status_{h}           'too early' (days < min_days; rates left blank),
                            'scored', or 'no data'
 
@@ -1897,7 +2006,7 @@ def results_by_list(rows: pd.DataFrame, horizons: Tuple[int, ...] = (5, 20), *,
     cols = ["list", "list_key", "hit_means", "picks_logged", "days_logged"]
     for h in horizons:
         cols += [f"picks_{h}", f"days_{h}", f"hit_pct_{h}", f"hit_lower_pct_{h}",
-                 f"avg_vs_nifty_{h}", f"avg_vs_nifty_net_{h}", f"status_{h}"]
+                 f"avg_vs_nifty_{h}", f"avg_vs_nifty_net_{h}", f"avg_vs_all_{h}", f"status_{h}"]
     attrs = {"entry_basis": "close", "entry_requested": entry, "cost_pct": cost_pct,
              "rebuilt_days": rebuilt_days(rows)}   # backfilled sessions included here
     empty = pd.DataFrame(columns=cols)
@@ -1909,7 +2018,8 @@ def results_by_list(rows: pd.DataFrame, horizons: Tuple[int, ...] = (5, 20), *,
         return empty
     order = {k: i for i, (k, _, _) in enumerate(_LISTS)}
     out = []
-    for key, g in sorted(d.groupby("list_key"), key=lambda kv: (order.get(kv[0], len(order) - 1.5), kv[0])):
+    for key, g in sorted(d.groupby("list_key"), key=lambda kv: (
+            order.get(kv[0].removesuffix(WATCH_LIST_SUFFIX), len(order) - 1.5), kv[0])):
         dirs = {int(x) for x in g["direction"].unique()}
         row: Dict[str, Any] = {"list": g["list"].iloc[0], "list_key": key,
                                "hit_means": _HIT_TEXT[dirs.pop()] if len(dirs) == 1 else _HIT_TEXT[None],
@@ -1917,7 +2027,8 @@ def results_by_list(rows: pd.DataFrame, horizons: Tuple[int, ...] = (5, 20), *,
         for h in horizons:
             ret = pd.to_numeric(g.get(f"ret_{h}d"), errors="coerce")
             nif = pd.to_numeric(g.get(f"nifty_ret_{h}d"), errors="coerce")
-            s = g.assign(edge=g["direction"] * (ret - nif))
+            ew = pd.to_numeric(g.get(f"ew_ret_{h}d"), errors="coerce")
+            s = g.assign(edge=g["direction"] * (ret - nif), edge_ew=g["direction"] * (ret - ew))
             s = s[s["edge"].notna()].assign(grp=key)
             s = s.assign(net=s["edge"] - cost_pct)
             n_days = int(s["logged_date"].nunique())
@@ -1925,6 +2036,8 @@ def results_by_list(rows: pd.DataFrame, horizons: Tuple[int, ...] = (5, 20), *,
                         f"hit_pct_{h}": np.nan, f"hit_lower_pct_{h}": np.nan,
                         f"avg_vs_nifty_{h}": round(float(s["edge"].mean()), 2) if len(s) else np.nan,
                         f"avg_vs_nifty_net_{h}": round(float(s["net"].mean()), 2) if len(s) else np.nan,
+                        f"avg_vs_all_{h}": round(float(s["edge_ew"].mean()), 2)
+                        if s["edge_ew"].notna().any() else np.nan,
                         f"status_{h}": "no data" if s.empty else
                         ("too early" if n_days < min_days else "scored")})
             if row[f"status_{h}"] == "scored":
