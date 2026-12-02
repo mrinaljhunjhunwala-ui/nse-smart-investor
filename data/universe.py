@@ -503,6 +503,21 @@ def _official(lst: List[str]) -> List[str]:
     return [t for t in lst if t in _OFFICIAL_SET] if _OFFICIAL_SET else list(lst)
 
 
+_BHAV_LIQUID: Dict[str, List[str]] = {}
+
+
+def _bhavcopy_liquid() -> List[str]:
+    """G2 (2 Dec 2026): liquid NSE names beyond the index lists, read once a day
+    from the stored bhavcopy (20-session median traded value >= Rs 5 cr, funds
+    excluded). [] when the store is empty or unreachable, so the fixed list stands."""
+    today = datetime.date.today().isoformat()
+    if today not in _BHAV_LIQUID:
+        from data.nse_delivery import load_liquid_symbols
+        _BHAV_LIQUID.clear()
+        _BHAV_LIQUID[today] = [f"{s}.NS" for s in load_liquid_symbols()]
+    return _BHAV_LIQUID[today]
+
+
 def get_universe(level: str = "nifty50") -> List[str]:
     """Universe tiers, backed by NSE's official constituent lists:
 
@@ -512,6 +527,7 @@ def get_universe(level: str = "nifty50") -> List[str]:
                      the constituent file carries no mcap rank to pick the real top 100)
     nifty500         official NIFTY 500 (= 100 + Midcap 150 + Smallcap 250)
     niftytotalmarket official NIFTY Total Market (500 + Microcap 250 + rest) + LIQUID_EXTRAS
+                     + liquid names from the stored bhavcopy (_bhavcopy_liquid)
     all              alias for niftytotalmarket
     """
     level = level.lower().strip()
@@ -527,12 +543,15 @@ def get_universe(level: str = "nifty50") -> List[str]:
         return _dedup(n100, NIFTY_MIDCAP150, NIFTY_SMALLCAP250)
     if level in ("niftytotalmarket", "all"):
         return _dedup(n100, NIFTY_MIDCAP150, NIFTY_SMALLCAP250, NIFTY_MICROCAP250,
-                      NIFTY_TOTALMARKET_REST, LIQUID_EXTRAS)
+                      NIFTY_TOTALMARKET_REST, LIQUID_EXTRAS, _bhavcopy_liquid())
     return _dedup(n100, _official(NIFTY_MIDCAP), _official(NIFTY_SMALLCAP))
 
 
 # Runs here because get_universe is defined just above.
-FORMER_CONSTITUENTS = _drop_current_constituents(FORMER_CONSTITUENTS, get_universe("all"))
+# Static lists: no database read at import.
+FORMER_CONSTITUENTS = _drop_current_constituents(
+    FORMER_CONSTITUENTS, _dedup(NIFTY50_OFFICIAL, NIFTY_NEXT50, NIFTY_MIDCAP150, NIFTY_SMALLCAP250,
+                                NIFTY_MICROCAP250, NIFTY_TOTALMARKET_REST, LIQUID_EXTRAS))
 
 
 def resolve_ticker(query: str) -> str:

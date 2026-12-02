@@ -45,6 +45,7 @@ import csv
 import datetime as _dt
 import io
 import logging
+import re
 from typing import Dict, List, Optional
 
 import pandas as pd
@@ -438,3 +439,52 @@ def _snapshot_from_hist(hist: Optional[pd.DataFrame]) -> Optional[Dict]:
         # zscore is None when std=0 (pathological, but avoid ZeroDivisionError)
         "zscore": round((today - mean) / std, 2) if std > 0 else None,
     }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Liquid-name universe (G2, 2 Dec 2026): about half the daily top movers sat
+# outside niftytotalmarket. data.universe widens the scan with the liquid names
+# this table already holds (the whole NSE bhavcopy, EQ + BE rows).
+# ─────────────────────────────────────────────────────────────────────────────
+
+# shortcut: ETFs/index funds are spotted by symbol pattern (the bhavcopy has no
+# instrument-type column), so an odd fund name can slip in or a stock named
+# like one (e.g. DECNGOLD) is dropped; upgrade to NSE's ETF list if that bites.
+_FUND_RE = re.compile(r"BEES|ETF|^GOLD|GOLD$|SILV|LIQUID|LIQID|NIFTY|SENSEX|BANKNIF|SML250|CASE$|ADD$|"
+                      r"^(ALPHA|SMALLCAP|MON100|MAFANG|ICICIB22|TATSILV)$")
+
+
+def liquid_symbols_from_rows(df: pd.DataFrame, min_crore: float = 5.0, days: int = 20) -> List[str]:
+    """Symbols whose median daily traded value (close x traded qty) over the last
+    ``days`` sessions in ``df`` is at least ``min_crore`` (Rs crore). A day a symbol
+    did not trade counts as zero, so a name with few sessions cannot pass. Funds
+    (ETFs, index/liquid/gold funds) are left out. Pure; ``df`` needs columns
+    symbol, date, close, traded_qty."""
+    if df is None or df.empty:
+        return []
+    dates = sorted(df["date"].unique())[-int(days):]
+    d = df[df["date"].isin(dates)]
+    tv = (d["close"].astype(float) * d["traded_qty"].astype(float)).groupby(
+        [d["symbol"], d["date"]]).sum().unstack(fill_value=0.0).reindex(columns=dates, fill_value=0.0)
+    med = tv.median(axis=1)
+    return sorted(s for s in med[med >= min_crore * 1e7].index if not _FUND_RE.search(str(s)))
+
+
+def load_liquid_symbols(min_crore: float = 5.0, days: int = 20) -> List[str]:
+    """liquid_symbols_from_rows over the stored bhavcopy. Never raises: [] when the
+    table is empty or the database cannot be read (callers keep their fixed list)."""
+    try:
+        ensure_schema()
+        with _store._get_conn() as conn:
+            cur = conn.cursor()
+            cur.execute(_store._q("SELECT DISTINCT date FROM nse_delivery_daily WHERE date <= ? "
+                                  "ORDER BY date DESC LIMIT 1 OFFSET ?"), (_max_date(), int(days) - 1))
+            row = cur.fetchone()
+            if row is None:                      # under `days` sessions stored: not enough to judge
+                return []
+            df = read_sql_df(_store._q("SELECT symbol, date, close, traded_qty FROM nse_delivery_daily "
+                                       "WHERE date >= ? AND date <= ?"), conn, params=(row[0], _max_date()))
+        return liquid_symbols_from_rows(df, min_crore, days)
+    except Exception as e:
+        _log.warning("load_liquid_symbols failed: %s", e)
+        return []
