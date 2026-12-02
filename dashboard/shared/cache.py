@@ -1442,7 +1442,9 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
                 "signal_type": signal_type, "key_level": key_level,
                 "action": s["action"], "entry": s["entry"], "sl": s["sl"], "tp": s["tp"],
                 "rr": s.get("rr"),
-                "horizon": s.get("horizon", ""), "valid_until": s.get("valid_until", "")}
+                "horizon": s.get("horizon", ""), "valid_until": s.get("valid_until", ""),
+                # composite parts, stored on the ledger row (not shown)
+                **{k: s.get(k) for k in ("technical", "momentum", "volume", "sentiment")}}
 
     # FIX C1: track how many stocks would have matched more than one bucket,
     # so threshold overlap drift is visible in logs.
@@ -1643,6 +1645,7 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
                     entry_price=(float(_pick["entry"]) if _pick.get("entry") else None),
                     composite_score=(float(_pick["score"]) if _pick.get("score") is not None else None),
                     signal_tags=[_bucket_tag],
+                    sub_scores=_pick,
                     source="tomorrow_watchlist",
                     **({"as_of": as_of, "backfill_note": _bf_note} if as_of is not None else {}),
                 )
@@ -1690,6 +1693,57 @@ def _tw_snapshot_current(gen_at, now: "datetime.datetime | None" = None) -> bool
     if 0 <= (now - ts).total_seconds() <= _TW_MAX_AGE_SECONDS:
         return True
     return last_closed_session(ts) >= last_closed_session(now - _TW_CLOSE_GRACE)
+
+
+def tw_for_session(gen_at) -> "datetime.date | None":
+    """The NSE session a Tomorrow's Watchlist snapshot was made for: the session
+    after the one it priced."""
+    from utils.snapshot_time import parse_snapshot_timestamp
+    from analysis.verdict_ledger import horizon_target_date, last_closed_session
+    ts = parse_snapshot_timestamp(gen_at)
+    return horizon_target_date(last_closed_session(ts), 1) if ts else None
+
+
+def tw_session_snapshot(snaps, now: "datetime.datetime | None" = None) -> dict:
+    """Of the given Tomorrow's Watchlist snapshots, the one for the current session
+    (analysis.verdict_ledger.session_date): after the close the new list waits until
+    the next 09:15 IST open. Falls back to the newest snapshot."""
+    from analysis.verdict_ledger import session_date
+    today = session_date(now)
+    good = [(tw_for_session(s.get("generated_at")), s) for s in snaps
+            if isinstance(s, dict) and s.get("data")]
+    good = [(f, s) for f, s in good if f is not None]
+    live = [(f, s) for f, s in good if f <= today]
+    pick = max(live or good, key=lambda x: x[0], default=(None, {}))
+    if pick[0] != today:  # no saved snapshot for this session yet: rebuild it from the ledger
+        return _tw_session_from_ledger(today) or pick[1]
+    return pick[1]
+
+
+def _tw_session_from_ledger(today: "datetime.date") -> dict:
+    """The list made for session `today`, rebuilt from the verdict ledger's
+    tomorrow_watchlist rows (the pick set only, ranked by score). {} if none."""
+    try:
+        from analysis.verdict_ledger import horizon_target_date, load_ledger, tw_buckets
+        df = load_ledger(source="tomorrow_watchlist", limit=1000)
+        if df is None or df.empty or "logged_date" not in df:
+            return {}
+        df = df[df["logged_date"].astype(str).map(
+            lambda d: horizon_target_date(datetime.date.fromisoformat(d[:10]), 1) == today)]
+        if df.empty:
+            return {}
+        df = df.sort_values("composite_score", ascending=False).drop_duplicates("ticker")
+        bk = tw_buckets(df["id"].tolist())
+        data = {"breakout_candidates": [], "reversal_watch": [], "breakdown_watch": []}
+        for r in df.to_dict("records"):
+            b = bk.get(int(r["id"]), "breakout")
+            key = ("breakdown_watch" if b == "breakdown" else
+                   "reversal_watch" if b.startswith("reversal") else "breakout_candidates")
+            data[key].append({"ticker": r["ticker"], "score": r.get("composite_score")})
+        return {"data": data, "generated_at": str(df["logged_at"].max())}
+    except Exception as e:
+        _log.debug("tw ledger rebuild failed: %s", e)
+        return {}
 
 
 def get_tomorrow_watchlist(n: int = 15) -> dict:
@@ -1745,6 +1799,10 @@ def _momentum_leaders_from_scan(tickers, scored: "dict | None" = None, n: int = 
     score dict, used for the composite posture and sector beside each row.
     Never raises; an empty dict-of-lists when nothing is cached."""
     out = {"leaders": [], "n_ranked": 0, "n_filtered": {}}
+    from analysis import momentum_leaders as _ml
+    if _ml.PAUSED:
+        out["paused"] = True
+        return out
     try:
         from analysis.momentum_leaders import rank_momentum_leaders
         from data.fetcher import peek_cached
@@ -1774,6 +1832,9 @@ def get_momentum_leaders() -> "dict | None":
     scripts/warm_top_picks.py), else the list embedded in the Tomorrow's
     Watchlist snapshot. Never runs a scan or touches the network beyond the
     KV read; None when neither snapshot carries a list."""
+    from analysis import momentum_leaders as _ml
+    if _ml.PAUSED:
+        return None
     for key, user, path in ((_MOMENTUM_KV_KEY, _TOP_PICKS_KV_USER, None),
                             (_TW_KV_KEY, _TW_KV_USER, "momentum_leaders")):
         try:
@@ -2259,6 +2320,8 @@ def ledger_backfill_throttled(*, max_rows: int = 200, force: bool = False) -> di
         stats = dict(_vl.backfill_returns(max_rows=max_rows) or {})
         if hasattr(_vl, "backfill_sector_returns"):
             _vl.backfill_sector_returns()      # stored bhavcopy closes only — no network
+        if hasattr(_vl, "backfill_universe_returns"):
+            _vl.backfill_universe_returns()    # same: stored closes only
     except Exception as _e:
         _log.warning("ledger backfill failed: %s: %s", type(_e).__name__, _e)
     if stats.get("updated"):

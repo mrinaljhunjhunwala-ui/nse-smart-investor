@@ -39,6 +39,11 @@ def render_momentum_leaders(data: "dict | None", title: str = "🏃 Momentum lea
     """Render the list as its own clearly separate section. Never raises."""
     try:
         st.markdown(f"#### {title}")
+        from analysis import momentum_leaders as _ml
+        if _ml.PAUSED:
+            st.info("Paused: this list is switched off for now (it was the weakest "
+                    "pick source). Past results stay in the record.")
+            return
         st.caption(CAPTION)
         leaders = (data or {}).get("leaders") or []
         if not leaders:

@@ -301,6 +301,8 @@ if hasattr(_vl, "results_by_list"):
             "Cautious estimate": [_rate(r, f"hit_lower_pct_{_rbl_h}") for _, r in _rbl.iterrows()],
             "Avg vs Nifty after costs": _rbl[f"avg_vs_nifty_net_{_rbl_h}"].map(_pts),
             "Avg vs Nifty before costs": _rbl[f"avg_vs_nifty_{_rbl_h}"].map(_pts),
+            "Avg vs all stocks (equal-weight)": (
+                _rbl[f"avg_vs_all_{_rbl_h}"].map(_pts) if f"avg_vs_all_{_rbl_h}" in _rbl else "—"),
         })
         st.dataframe(_rbl_show, hide_index=True, width="stretch")
         _waiting = int((_rbl["picks_logged"] - _rbl[f"picks_{_rbl_h}"]).sum())
@@ -315,7 +317,11 @@ if hasattr(_vl, "results_by_list"):
             f"{_vl.LIST_MIN_DAYS} scored days. Returns run **close to close** from the close of the "
             "day each pick was logged (the ledger doesn't store next-day opens, so a Tomorrow's "
             f"Watchlist pick isn't priced at the next open). {_waiting:,} logged pick(s) are still "
-            "inside their window. Past model output only, not investment advice."
+            "inside their window. **Avg vs all stocks** compares with the plain average of every "
+            "stock the app scans over the same days (each stock weighted equally), a fairer yardstick "
+            "than the Nifty, which leans on a few giants. **Watch (not a buy)** rows are the list's "
+            "WATCH reads, kept apart so they never count as buy calls. "
+            "Past model output only, not investment advice."
         )
         _rb_days = _rbl.attrs.get("rebuilt_days") or []
         if _rb_days:
@@ -403,14 +409,19 @@ if hasattr(_vl, "live_scorecard"):
     else:
         _lc2.caption(
             "Edge = return minus the Nifty's over the same window, sign-flipped for AVOID "
-            "calls. 'Independent periods' groups calls into non-overlapping "
+            "calls; 'vs all stocks' does the same against the equal-weight average of every "
+            "stock the app scans. WATCH reads are not buys, so they sit in their own row and stay "
+            "out of 'all' and 'bullish'. 'Independent periods' groups calls into non-overlapping "
             f"{_lsc_h}-session blocks — the honest sample size. "
             f"{_lsc['pending']:,} call(s) are still waiting for this horizon to pass."
         )
         _show = _lsc["summary"].rename(columns={
             "side": "Calls", "picks": "Settled", "sessions": "Sessions",
-            "independent_periods": "Independent periods", "mean_edge_pct": "Mean edge %",
-            "picks_ahead_pct": "Calls ahead %", "periods_ahead_pct": "Periods ahead %",
+            "independent_periods": "Independent periods", "mean_edge_pct": "Mean edge vs Nifty %",
+            "picks_ahead_pct": "Calls ahead %",
+            "mean_edge_ew_pct": "Mean edge vs all stocks (equal-weight) %",
+            "picks_ahead_ew_pct": "Calls ahead of all stocks %",
+            "periods_ahead_pct": "Periods ahead %",
             "periods_ahead_lower_pct": "Periods ahead, 95% lower %", "t_stat": "t (periods)",
             "evidence": "Read",
         })

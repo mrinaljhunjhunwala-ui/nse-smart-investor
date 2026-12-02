@@ -1140,7 +1140,6 @@ else:
                 _setup_g = (
                     _cl_copy.groupby("setup")
                     .agg(trades=("pnl", "count"), total_pnl=("pnl", "sum"), win_rate=("win", "mean"))
-                    .round(0)
                     .sort_values("total_pnl", ascending=False)
                     .head(5)
                 )

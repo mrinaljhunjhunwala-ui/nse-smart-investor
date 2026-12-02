@@ -73,6 +73,7 @@ def run_backfill(*, batch: int = 200, max_passes: int = 50,
     sector = vl.backfill_sector_returns()
     totals["sector_candidates"] = sector["candidates"]
     totals["sector_updated"] = sector["updated"]
+    totals["universe_ew_updated"] = vl.backfill_universe_returns()["updated"]
     return totals
 
 

@@ -127,3 +127,31 @@ def test_relabelled_row_backfills_on_the_entry_session(monkeypatch):
         nifty_1d, = con.execute("SELECT nifty_ret_1d FROM verdict_forward_returns "
                                 "WHERE verdict_log_id = ?", (rid,)).fetchone()
     assert nifty_1d != 0                                               # Fri 11 → Tue 15 Sep
+
+
+def test_backfill_writes_a_pass_on_one_connection(monkeypatch):
+    """Run 46741861971 timed out: every filled row opened its own connection
+    and commit. A pass must write all its rows in one transaction, inserting
+    new return rows and updating existing ones."""
+    import contextlib
+    import datetime as dt
+
+    import pandas as pd
+    ids = [_seed(f"T{i}.NS", "2026-09-15", "20:00:00", filled=(i == 0)) for i in range(6)]
+    idx = pd.bdate_range("2026-09-01", "2026-09-25")
+    monkeypatch.setattr(vl, "_fetch_history",
+                        lambda t: pd.DataFrame({"Close": [100.0 + i for i in range(len(idx))]}, index=idx))
+    monkeypatch.setattr(vl, "last_closed_session", lambda now=None: dt.date(2026, 9, 25))
+    real, opened = trade_store._get_conn, []
+
+    @contextlib.contextmanager
+    def counting():
+        opened.append(1)
+        with real() as c:
+            yield c
+    monkeypatch.setattr(trade_store, "_get_conn", counting)
+    assert vl.backfill_returns()["updated"] == 6
+    assert len(opened) <= 4                   # schema + select + one write (+ misses), not one per row
+    with sqlite3.connect(trade_store._SQLITE_PATH) as con:
+        got = dict(con.execute("SELECT verdict_log_id, price_5d FROM verdict_forward_returns").fetchall())
+    assert set(got) == set(ids) and all(v is not None for v in got.values())

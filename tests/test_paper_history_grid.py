@@ -36,3 +36,13 @@ def test_history_grid_lists_every_trade_and_filters(store):
     assert grid["Closed"].notna().all()
     at.multiselect(key="pt_hist_f_Result").set_value(["Loss"]).run()
     assert list(at.dataframe[0].value["Stock"]) == ["DHANBANK"]
+
+
+def test_top_setups_win_rate_is_not_rounded_to_0_or_100(store):
+    # Same setup, 1 win + 1 loss: was shown as "100% WR" (mean rounded before × 100)
+    for px in (110.0, 95.0):
+        t = store.open_trade("ABC.NS", 100.0, 10, 90.0, 120.0, reason="Top Pick: healthy setup — good")
+        store.close_trade(t, px, "test", exit_time="2026-11-20T15:30:00")
+    at = AppTest.from_file(_PAGE, default_timeout=120).run()
+    text = " ".join(m.value for m in at.markdown)
+    assert "2 trades · 50% WR" in text

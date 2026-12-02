@@ -104,9 +104,9 @@ def test_live_scorecard_and_calibration_use_close_to_close_alpha(monkeypatch):
     sc = vl.live_scorecard(horizon_days=5)
     assert sc["error"] is None and sc["pending"] == 0
     summ = sc["summary"].set_index("side")
-    assert summ.loc["bullish", "mean_edge_pct"] == round(edge, 2)
+    assert summ.loc["watch (not a buy)", "mean_edge_pct"] == round(edge, 2)
     assert summ.loc["bearish", "mean_edge_pct"] == round(-edge, 2)
-    assert summ.loc["all", "picks"] == 2
+    assert summ.loc["all", "picks"] == 1      # the WATCH pick is not a call
 
     cal = vl.calibration_by(group_col="verdict", horizon_days=5).set_index("verdict")
     assert cal.loc["WATCH", "mean_ret"] == round(s_ret, 2)

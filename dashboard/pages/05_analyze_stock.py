@@ -942,6 +942,10 @@ if analyze_btn or _prefill_active or (
                             composite_score=float(getattr(cs, "score", 0.0) or 0.0) or None,
                             thesis_score=_fv_thesis_score,
                             signal_tags=_tags,
+                            sub_scores={"technical": getattr(cs, "technical_score", None),
+                                        "momentum": getattr(cs, "momentum_score", None),
+                                        "volume": getattr(cs, "volume_score", None),
+                                        "sentiment": getattr(cs, "sentiment_score", None)},
                             source="analyze_page", horizon=_fv_horizon)
                 except Exception as _vl_e:
                     import logging
