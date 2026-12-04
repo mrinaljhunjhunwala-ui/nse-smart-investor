@@ -1736,7 +1736,9 @@ def _tw_session_from_ledger(today: "datetime.date") -> dict:
         bk = tw_buckets(df["id"].tolist())
         data = {"breakout_candidates": [], "reversal_watch": [], "breakdown_watch": []}
         for r in df.to_dict("records"):
-            b = bk.get(int(r["id"]), "breakout")
+            b = bk.get(int(r["id"]))
+            if b is None:       # untagged legacy row: bucket unknown, do not guess "breakout"
+                continue
             key = ("breakdown_watch" if b == "breakdown" else
                    "reversal_watch" if b.startswith("reversal") else "breakout_candidates")
             data[key].append({"ticker": r["ticker"], "score": r.get("composite_score")})

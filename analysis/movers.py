@@ -127,12 +127,13 @@ def gainers_and_losers(rows: Iterable[Tuple[str, float, float]], n: int = 5
 
 
 def list_moves(sources: Mapping[str, Mapping[str, str]], quotes: Mapping[str, Mapping[str, Any]],
-               threshold_pct: float = 1.5) -> List[dict]:
+               threshold_pct: float = 1.5, force: Optional[set] = None) -> List[dict]:
     """Stocks from the owner's lists that moved at least ``threshold_pct`` today.
 
     sources: {source label: {SYMBOL: detail}}, e.g. {"Tomorrow's Watchlist": {"DHANBANK": "#14
     Breakout"}, "My Portfolio": {"PFC": "avg ₹410"}}. quotes: {SYMBOL or SYMBOL.NS: {price,
     chg_pct}}. One row per symbol (sources joined), biggest absolute move first.
+    ``force``: symbols listed whatever their move (failed breakouts, so they can be labelled).
     """
     merged: Dict[str, dict] = {}
     for label, items in (sources or {}).items():
@@ -149,7 +150,7 @@ def list_moves(sources: Mapping[str, Mapping[str, str]], quotes: Mapping[str, Ma
     for b, row in merged.items():
         q = quotes.get(b) or quotes.get(f"{b}.NS") or {}
         pct, price = _num(q.get("chg_pct")), _num(q.get("price"))
-        if pct is None or price is None or abs(pct) < threshold_pct:
+        if pct is None or price is None or (abs(pct) < threshold_pct and b not in (force or ())):
             continue
         out.append({**row, "pct": round(pct, 2), "price": price})
     return sorted(out, key=lambda r: -abs(r["pct"]))

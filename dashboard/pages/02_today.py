@@ -200,13 +200,16 @@ with tab_lists:
     if not hasattr(_mv, "failed_breakouts"):
         import importlib
         _mv = importlib.reload(_mv)
-    failed_breakouts = _mv.failed_breakouts
-    for _s in failed_breakouts(tw.get("data") if isinstance(tw, dict) else None, _q) & set(ranks):
+    _failed = _mv.failed_breakouts(tw.get("data") if isinstance(tw, dict) else None, _q) & set(ranks)
+    for _s in _failed:
         # A red breakout keeps its row but loses its rank (it used to read as still valid).
         sources["Tomorrow's Watchlist"][_s] = f"❌ Breakout failed today (was #{ranks[_s][1]})"
-    moves = list_moves(sources, _q, threshold_pct=thr)
+    moves = list_moves(sources, _q, threshold_pct=thr, force=_failed)
+    from utils.snapshot_time import bar_change_label
+    _asof = max((str(v["as_of"]) for v in _q.values() if v.get("as_of")), default=None)
+    _when = bar_change_label(_asof) if _asof else "in the latest session"
     st.caption(f"{len(syms)} names across {', '.join(sources) or 'no lists'} · "
-               f"{len(moves)} moved ±{thr:g}% or more today"
+               f"{len(moves)} moved ±{thr:g}% or more {_when}"
                + (f" · Tomorrow's Watchlist ranks from the scan at {_tw_when}" if _tw_when else ""))
     if moves:
         st.dataframe(pd.DataFrame([{
@@ -246,17 +249,16 @@ with tab_picks:
             elif chg is not None and abs(chg) >= 3:
                 flag = "⚡ big move"
             rows.append({"#": i, "Stock": sym, "Score": b.get("score"), "Move": chg,
-                         "Price ₹": px or b.get("price"), "Stop ₹": sl or None, "Target ₹": tgt or None,
+                         "Price ₹": px or b.get("price"), "Stop ₹": f"₹{sl:,.2f}" if sl else "⚠ no stop", "Target ₹": tgt or None,
                          "Flag": flag})
         df = pd.DataFrame(rows)
         df["_k"] = df["Flag"].eq("")
         df = df.sort_values(["_k", "#"]).drop(columns="_k")
         from utils.snapshot_time import ist_label
         st.caption(f"Today's {len(buys)} Top Picks, flagged ones first · scan "
-                   f"{ist_label(tp.get('generated_at')) or '—'}. Command Centre shows the top 10.")
+                   f"{ist_label(tp.get('generated_at')) or '—'}{' (stale)' if tp.get('stale') else ''}. Command Centre shows the top 10.")
         st.dataframe(df, hide_index=True, use_container_width=True,
                      column_config={"Move": _pct("Move"), "Price ₹": _RUPEE,
-                                    "Stop ₹": st.column_config.NumberColumn(format="₹%.2f"),
                                     "Target ₹": st.column_config.NumberColumn(format="₹%.2f")})
 
 # ── 🔔 Changes & alerts ────────────────────────────────────────────────────────────────────────

@@ -499,6 +499,7 @@ with st.expander("➕ Open a New Paper Trade", expanded=True):
     # Suggestion banner
     if _form_ticker and _sugg["price"]:
         _p       = _sugg["price"]
+        _sugg["chg"] = _sugg.get("chg") or 0.0
         _atr     = _sugg["atr"]
         _rsi     = _sugg["rsi"]
         _atr_str = f"₹{_atr:.2f}" if _atr else "—"
