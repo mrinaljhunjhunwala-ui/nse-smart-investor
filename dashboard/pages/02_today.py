@@ -331,7 +331,7 @@ with tab_log:
         st.caption(
             "A GitHub Actions job checks these every 15 min during market hours and "
             "messages you on Telegram. Edit **data/alerts.csv** in your GitHub repo to "
-            "change them. Full setup: **alerts/README.md**."
+            "change them."
         )
         try:
             import pathlib as _alp
