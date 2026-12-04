@@ -90,6 +90,22 @@ def watchlist_ranks(data: Optional[Mapping[str, Any]]) -> Dict[str, Tuple[str, i
     return out
 
 
+def failed_breakouts(data: Optional[Mapping[str, Any]], quotes: Mapping[str, Mapping[str, Any]]) -> set:
+    """Breakout picks not working today: down on the day, or back under the 20-day high they
+    broke (the #428 real-breakout level, ``prior_high_20``; absent on ledger rebuilds)."""
+    out: set = set()
+    if not isinstance(data, Mapping):
+        return out
+    for p in data.get("breakout_candidates") or []:
+        p = p if isinstance(p, Mapping) else {"ticker": p}
+        sym = base_symbol(p.get("ticker"))
+        q = quotes.get(sym) or quotes.get(f"{sym}.NS") or {}
+        pct, price, lvl = _num(q.get("chg_pct")), _num(q.get("price")), _num(p.get("prior_high_20"))
+        if sym and ((pct is not None and pct < 0) or (lvl and price is not None and price < lvl)):
+            out.add(sym)
+    return out
+
+
 def _num(x: Any) -> Optional[float]:
     try:
         v = float(x)

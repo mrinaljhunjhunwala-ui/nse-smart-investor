@@ -35,6 +35,17 @@ def test_list_moves_joins_sources_and_filters():
     assert out[1]["details"] == ["#2 Reversal", "avg ₹410.00"]
 
 
+def test_failed_breakouts_red_or_below_level():
+    data = {"breakout_candidates": [{"ticker": "RED.NS", "prior_high_20": 90},
+                                    {"ticker": "UNDER", "prior_high_20": 105},
+                                    {"ticker": "OK", "prior_high_20": 95}, {"ticker": "NOQ"}],
+            "reversal_watch": [{"ticker": "REV"}]}
+    quotes = {"RED": {"price": 99, "chg_pct": -2.1}, "UNDER": {"price": 100, "chg_pct": 0.5},
+              "OK": {"price": 100, "chg_pct": 1.2}, "REV": {"price": 50, "chg_pct": -3}}
+    assert M.failed_breakouts(data, quotes) == {"RED", "UNDER"}
+    assert M.failed_breakouts(None, quotes) == set()
+
+
 def test_sector_and_band_moves():
     scored = {f"S{i}.NS": {"ticker": f"S{i}.NS", "sector": "Bank" if i < 4 else "Pharma",
                            "return_1d": (i - 2.0), "price": 100} for i in range(8)}

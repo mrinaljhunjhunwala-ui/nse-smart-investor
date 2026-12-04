@@ -194,7 +194,12 @@ with tab_lists:
         else:
             notes.append("Angel One returned no holdings (not connected, or none held).")
     syms = tuple(sorted({s for items in sources.values() for s in items}))
-    moves = list_moves(sources, _quotes(syms), threshold_pct=thr)
+    _q = _quotes(syms)
+    from analysis.movers import failed_breakouts
+    for _s in failed_breakouts(tw.get("data") if isinstance(tw, dict) else None, _q) & set(ranks):
+        # A red breakout keeps its row but loses its rank (it used to read as still valid).
+        sources["Tomorrow's Watchlist"][_s] = f"❌ Breakout failed today (was #{ranks[_s][1]})"
+    moves = list_moves(sources, _q, threshold_pct=thr)
     st.caption(f"{len(syms)} names across {', '.join(sources) or 'no lists'} · "
                f"{len(moves)} moved ±{thr:g}% or more today"
                + (f" · Tomorrow's Watchlist ranks from the scan at {_tw_when}" if _tw_when else ""))
