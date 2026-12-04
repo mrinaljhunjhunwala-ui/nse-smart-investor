@@ -537,10 +537,11 @@ def check_price_alerts(state: dict, today: str) -> int:
             continue
 
         arrow = "🔼" if condition == "above" else "🔽"
-        chg   = q.get("chg_pct", 0.0)
+        chg   = q.get("chg_pct")
+        chg_txt = f"{chg:+.2f}% today" if chg is not None else "change n/a"
         msg = (
             f"{arrow} <b>{_h(ticker)} {condition} ₹{level:,.2f}</b> · {_now_hm()}\n"
-            f"Now <b>₹{price:,.2f}</b> ({chg:+.2f}% today)"
+            f"Now <b>₹{price:,.2f}</b> ({chg_txt})"
             + (f"\n📝 {_h(note)}" if note else "")
         )
         if dispatch(msg):

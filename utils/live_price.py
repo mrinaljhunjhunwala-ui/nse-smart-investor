@@ -149,10 +149,9 @@ def _yahoo_json_quote(ticker_ns: str) -> Optional[dict]:
         volume     = meta.get("regularMarketVolume")
 
         if price and float(price) > 0 and not math.isnan(float(price)):
-            out = {
-                "price":      float(price),
-                "prev_close": float(prev_close) if prev_close else float(price),
-            }
+            out = {"price": float(price)}
+            if prev_close:          # missing -> omitted, so _normalise gives chg_pct=None
+                out["prev_close"] = float(prev_close)
             if volume:
                 out["volume"] = int(volume)
             # Session range + VWAP (Live Ticker table). The range comes from
@@ -210,7 +209,9 @@ def _nse_live_price(symbol: str) -> Optional[dict]:
         price = pi.get("lastPrice") or pi.get("close")
         prev  = pi.get("previousClose") or pi.get("close")
         if price:
-            out = {"price": float(price), "prev_close": float(prev or price)}
+            out = {"price": float(price)}
+            if prev:
+                out["prev_close"] = float(prev)
             try:
                 vol = data.get("marketDeptOrderBook", {}).get("tradeInfo", {}).get("totalTradedVolume")
                 if vol:
@@ -255,8 +256,9 @@ def _stooq_eod_price(ticker_ns: str) -> Optional[dict]:
             return None
         df = df.sort_values("Date")
         price = float(df["Close"].iloc[-1])
-        prev  = float(df["Close"].iloc[-2]) if len(df) > 1 else price
-        out = {"price": price, "prev_close": prev}
+        out = {"price": price}
+        if len(df) > 1:
+            out["prev_close"] = float(df["Close"].iloc[-2])
         if "Volume" in df.columns:
             try:
                 vol = df["Volume"].iloc[-1]
@@ -295,15 +297,15 @@ def _normalise(q: dict) -> dict:
     """
     p  = float(q["price"])
     try:
-        pc = float(q.get("prev_close") or p)
+        pc = float(q.get("prev_close") or 0)
     except (TypeError, ValueError):
-        pc = p
-    if not math.isfinite(pc) or pc <= 0:
-        pc = p
+        pc = 0.0
+    known = math.isfinite(pc) and pc > 0
     out = {
         "price":      p,
-        "prev_close": pc,
-        "chg_pct":    (p / pc - 1) * 100 if pc > 0 else 0.0,
+        "prev_close": pc if known else p,
+        # No previous close = unknown change (None), not a fake 0.00%.
+        "chg_pct":    (p / pc - 1) * 100 if known else None,
     }
     if q.get("volume"):
         out["volume"] = int(q["volume"])
@@ -427,15 +429,15 @@ def relay_quotes(symbols: List[str], now=None) -> Dict[str, dict]:
             try:
                 ts = float(q.get("ts") or doc_ep)
                 price = float(q.get("ltp"))
-                prev = float(q.get("prev_close") or price)
+                prev = float(q.get("prev_close") or 0)
             except (TypeError, ValueError):
                 continue
             if not (math.isfinite(price) and price > 0) or not (0 <= now_ep - ts <= max_age):
                 continue
-            if not (math.isfinite(prev) and prev > 0):
-                prev = price
+            known = math.isfinite(prev) and prev > 0
             row = {
-                "price": price, "prev_close": prev, "chg_pct": (price / prev - 1) * 100,
+                "price": price, "prev_close": prev if known else price,
+                "chg_pct": (price / prev - 1) * 100 if known else None,
                 "source": _RELAY_SOURCE,
                 "as_of": _dt.datetime.fromtimestamp(ts, _dt.timezone(_dt.timedelta(hours=5, minutes=30)))
                                     .isoformat(timespec="seconds"),

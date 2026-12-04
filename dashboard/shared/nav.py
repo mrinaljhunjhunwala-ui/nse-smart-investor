@@ -244,7 +244,7 @@ def _sidebar_all():
         try:
             import math as _m
             val = results["vix"]["price"]
-            prev= results["vix"]["prev_close"]
+            prev= results["vix"].get("prev_close") or val
             chg = (val / prev - 1) * 100 if prev > 0 else 0.0
             if _m.isnan(val) or val <= 0:
                 raise ValueError("VIX NaN")
@@ -264,7 +264,7 @@ def _sidebar_all():
         if name in results:
             try:
                 c  = results[name]["price"]
-                pc = results[name]["prev_close"]
+                pc = results[name].get("prev_close") or c
                 pulse[name] = (c, (c / pc - 1) * 100 if pc > 0 else 0.0, dp_map[name])
             except Exception as _e:
                 _log.debug("nav.%s degraded: %s", "_sidebar_all", _e)
@@ -917,7 +917,7 @@ def render_sidebar(current: str = None) -> None:
                         unsafe_allow_html=True)
         if _wl_q:
             _wl_p   = _wl_q["price"]
-            _wl_chg = _wl_q.get("chg_pct", 0.0)
+            _wl_chg = _wl_q.get("chg_pct") or 0.0
             _wl_clr = "var(--bull)" if _wl_chg >= 0 else "var(--bear)"
             _wl_arr = "▲" if _wl_chg >= 0 else "▼"
             _wl_c2.markdown(

@@ -44,9 +44,11 @@ def test_all_tiers_unusable_returns_none(monkeypatch, no_angel):
 
 
 @pytest.mark.parametrize("prev", [float("nan"), 0, None, "bad"])
-def test_normalise_bad_prev_close_gives_zero_change(prev):
+def test_normalise_bad_prev_close_gives_unknown_change(prev):
     out = lp._normalise({"price": 100.0, "prev_close": prev})
-    assert out["prev_close"] == 100.0 and out["chg_pct"] == 0.0
+    assert out["prev_close"] == 100.0 and out["chg_pct"] is None
+    assert lp._normalise({"price": 100.0})["chg_pct"] is None
+    assert lp._normalise({"price": 101.0, "prev_close": 100.0})["chg_pct"] == pytest.approx(1.0)
 
 
 def test_stooq_tier_makes_no_request_when_switched_off(monkeypatch):

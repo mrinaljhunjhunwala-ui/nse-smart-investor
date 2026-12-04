@@ -46,6 +46,30 @@ def test_failed_breakouts_red_or_below_level():
     assert M.failed_breakouts(None, quotes) == set()
 
 
+def test_list_moves_force_keeps_small_mover():
+    sources = {"Tomorrow's Watchlist": {"FLAT": "x", "QUIET": "y"}}
+    quotes = {"FLAT": {"price": 10, "chg_pct": -0.2}, "QUIET": {"price": 10, "chg_pct": 0.1}}
+    assert M.list_moves(sources, quotes, threshold_pct=1.5) == []
+    out = M.list_moves(sources, quotes, threshold_pct=1.5, force={"FLAT"})
+    assert [r["symbol"] for r in out] == ["FLAT"]
+
+
+def test_tw_ledger_rebuild_skips_untagged_rows(monkeypatch):
+    import datetime
+    import pandas as pd
+    import analysis.verdict_ledger as vl
+    from dashboard.shared import cache as C
+    today = datetime.date(2026, 12, 4)
+    df = pd.DataFrame([
+        {"id": 1, "ticker": "TAGGED.NS", "composite_score": 70, "logged_date": "2026-12-03", "logged_at": "t"},
+        {"id": 2, "ticker": "LEGACY.NS", "composite_score": 60, "logged_date": "2026-12-03", "logged_at": "t"}])
+    monkeypatch.setattr(vl, "load_ledger", lambda **k: df)
+    monkeypatch.setattr(vl, "horizon_target_date", lambda d, n: today)
+    monkeypatch.setattr(vl, "tw_buckets", lambda ids: {1: "breakout"})
+    data = C._tw_session_from_ledger(today)["data"]
+    assert [p["ticker"] for p in data["breakout_candidates"]] == ["TAGGED.NS"]
+
+
 def test_sector_and_band_moves():
     scored = {f"S{i}.NS": {"ticker": f"S{i}.NS", "sector": "Bank" if i < 4 else "Pharma",
                            "return_1d": (i - 2.0), "price": 100} for i in range(8)}
