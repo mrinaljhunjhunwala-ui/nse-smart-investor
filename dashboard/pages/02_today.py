@@ -249,14 +249,16 @@ with tab_picks:
             elif chg is not None and abs(chg) >= 3:
                 flag = "⚡ big move"
             rows.append({"#": i, "Stock": sym, "Score": b.get("score"), "Move": chg,
-                         "Price ₹": px or b.get("price"), "Stop ₹": f"₹{sl:,.2f}" if sl else "⚠ no stop", "Target ₹": tgt or None,
+                         "Price ₹": px or b.get("price"), "Stop ₹": f"₹{sl:,.2f}" if sl else "⚠ no stop",
+                         "Target ₹": tgt or None,
                          "Flag": flag})
         df = pd.DataFrame(rows)
         df["_k"] = df["Flag"].eq("")
         df = df.sort_values(["_k", "#"]).drop(columns="_k")
         from utils.snapshot_time import ist_label
         st.caption(f"Today's {len(buys)} Top Picks, flagged ones first · scan "
-                   f"{ist_label(tp.get('generated_at')) or '—'}{' (stale)' if tp.get('stale') else ''}. Command Centre shows the top 10.")
+                   f"{ist_label(tp.get('generated_at')) or '—'}{' (stale)' if tp.get('stale') else ''}. "
+                   "Command Centre shows the top 10.")
         st.dataframe(df, hide_index=True, use_container_width=True,
                      column_config={"Move": _pct("Move"), "Price ₹": _RUPEE,
                                     "Target ₹": st.column_config.NumberColumn(format="₹%.2f")})
