@@ -1,6 +1,6 @@
 # CLAUDE.md — NSE Smart Investor
 
-Read this before doing anything in the repo, then the **"Latest" section at the top of `HANDOFF.md`** (open work, owner to-dos, research clock). It's the one-page brief that keeps agents from wasting turns re-deriving what the codebase already documents.
+Read this before doing anything in the repo, then the **"Latest" section at the top of `D:\Kashti Claude\_offline_docs\HANDOFF.md`** (open work, owner to-dos, research clock). Handoff notes, the research log (`docs/RESEARCH_LOG.md`) and all other docs now live offline in `D:\Kashti Claude\_offline_docs\` (owner's laptop only, owner decision 4 Dec 2026, not in the repo; do not re-add them, `docs/`, `HANDOFF.md` and `alerts/README.md` are gitignored). It's the one-page brief that keeps agents from wasting turns re-deriving what the codebase already documents.
 
 ## Talking to the owner (read first, owner 28 Nov 2026)
 

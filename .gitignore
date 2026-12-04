@@ -97,3 +97,8 @@ logs/
 # Local git-bundle backups of retired checkouts (kept off-repo: they carry a
 # real portfolio.csv in their history)
 archive/
+
+# Internal docs live offline (owner decision 4 Dec 2026), never commit
+/docs/
+/HANDOFF.md
+/alerts/README.md
