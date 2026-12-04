@@ -137,7 +137,7 @@ _ensure_paper_db()
 # ─────────────────────────────────────────────────────────────────────────────
 _all_accounts = paper_list_accounts()
 if "pt_account" not in st.session_state or st.session_state["pt_account"] not in _all_accounts:
-    st.session_state["pt_account"] = _all_accounts[0]
+    st.session_state["pt_account"] = "My Account" if "My Account" in _all_accounts else _all_accounts[0]
 
 with st.container():
     # F1 audit -- accent + card bg now source from design.py tokens (--azure
