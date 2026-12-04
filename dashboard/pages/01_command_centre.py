@@ -781,10 +781,12 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
             )
             if _b_lp:
                 _b_up = (_b_lp.get("chg_pct") or 0) >= 0
+                _b_chg = (f'{"▲" if _b_up else "▼"}{abs(_b_lp["chg_pct"]):.2f}%'
+                          if _b_lp.get("chg_pct") is not None else "–")
                 _b_pc = "var(--bull)" if _b_up else "var(--bear)"
                 _b_live_span = (
                     f'<span style="color:{_b_pc};font-weight:700">₹{_b_lp["price"]:,.2f} '
-                    f'{"▲" if _b_up else "▼"}{abs(_b_lp.get("chg_pct") or 0):.2f}%</span>'
+                    f'{_b_chg}</span>'
                     f' <span style="color:var(--faint)">live</span>'
                 )
                 if _b_lvl["reanchored"]:
@@ -876,11 +878,13 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
             _sv_lp = _pk_live.get(_sv["ticker"])
             if _sv_lp:
                 _sv_up = (_sv_lp.get("chg_pct") or 0) >= 0
+                _sv_chg = (f'{"▲" if _sv_up else "▼"}{abs(_sv_lp["chg_pct"]):.2f}%'
+                           if _sv_lp.get("chg_pct") is not None else "–")
                 _sv_pc = "var(--bull)" if _sv_up else "var(--bear)"
                 _sv_live_html = (
                     f'<div style="font-size:11px;margin-top:4px">'
                     f'<span style="color:{_sv_pc};font-weight:700">₹{_sv_lp["price"]:,.2f} '
-                    f'{"▲" if _sv_up else "▼"}{abs(_sv_lp.get("chg_pct") or 0):.2f}%</span> '
+                    f'{_sv_chg}</span> '
                     f'<span style="color:var(--faint)">live</span></div>'
                 )
             else:

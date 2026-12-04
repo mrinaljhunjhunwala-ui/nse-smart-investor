@@ -81,3 +81,13 @@ def test_no_orphan_hedge_instruction_helpers():
     # and emitted "Short N Nifty Futures" instructions (rule 1). Removed.
     assert not hasattr(H, "suggest_hedge")
     assert not hasattr(H, "hedge_sizing")
+
+
+def test_stock_beta_aligns_dates_before_returns(monkeypatch):
+    """A day missing from the stock must not turn into a 2-day return vs Nifty's 1-day."""
+    stock = _stock(1.0, 5).drop(_IDX[100:110])
+    monkeypatch.setattr(H, "fetch_single", lambda t, period="1y", **k: stock)
+    both = pd.concat([stock["Close"], _NIFTY_DF["Close"]], axis=1, join="inner").dropna()
+    r = both.pct_change().dropna()
+    expected = np.cov(r.iloc[:, 0], r.iloc[:, 1])[0, 1] / np.var(r.iloc[:, 1], ddof=1)
+    assert H.calculate_stock_beta("X.NS", nifty_df=_NIFTY_DF) == pytest.approx(round(expected, 3))

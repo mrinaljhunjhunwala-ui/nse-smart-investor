@@ -248,11 +248,18 @@ def compute_portfolio_risk(holdings: List[Dict], period: str = "1y",
                            price_loader=None) -> PortfolioRiskResult:
     """holdings: list of {"ticker": str, "quantity": float}. price_loader is injectable
     for tests (defaults to data.fetcher.fetch_single)."""
-    holds = []
+    merged: Dict[str, list] = {}   # same ticker on two rows: sum qty, keep earliest buy date
     for h in holdings:
         t, q = h.get("ticker"), float(h.get("quantity") or 0)
         if t and q > 0:
-            holds.append((t, q, _parse_date(h.get("date_bought"))))
+            d = _parse_date(h.get("date_bought"))
+            if t in merged:
+                merged[t][0] += q
+                if d and (merged[t][1] is None or d < merged[t][1]):
+                    merged[t][1] = d
+            else:
+                merged[t] = [q, d]
+    holds = [(t, q, d) for t, (q, d) in merged.items()]
     res = PortfolioRiskResult(period=period, n_holdings=len(holds), rf_annual=rf_annual,
                               holdings_used=[], holdings_dropped=[])
     if not holds:
@@ -354,7 +361,7 @@ def compute_portfolio_risk(holdings: List[Dict], period: str = "1y",
     base_conf = "low" if res.n_days < 90 else "medium" if res.n_days < 180 else "high"
     res.confidence, res.confidence_reason = adjust_confidence(base_conf, res.affected_weight_pct)
 
-    res.notes = [
+    res.notes += [
         "NAV reconstructed from current holdings held constant over the lookback "
         "(ignores past buys/sells, dividends, costs) — a 'what-if you held this book' curve.",
         f"Annualised on {TRADING_DAYS} trading days; risk-free rate {rf_annual*100:.1f}% p.a.",
