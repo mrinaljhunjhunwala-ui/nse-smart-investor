@@ -195,7 +195,12 @@ with tab_lists:
             notes.append("Angel One returned no holdings (not connected, or none held).")
     syms = tuple(sorted({s for items in sources.values() for s in items}))
     _q = _quotes(syms)
-    from analysis.movers import failed_breakouts
+    import analysis.movers as _mv
+    # Cloud redeploys keep an old analysis.movers in memory (pre-#448, no failed_breakouts).
+    if not hasattr(_mv, "failed_breakouts"):
+        import importlib
+        _mv = importlib.reload(_mv)
+    failed_breakouts = _mv.failed_breakouts
     for _s in failed_breakouts(tw.get("data") if isinstance(tw, dict) else None, _q) & set(ranks):
         # A red breakout keeps its row but loses its rank (it used to read as still valid).
         sources["Tomorrow's Watchlist"][_s] = f"❌ Breakout failed today (was #{ranks[_s][1]})"
