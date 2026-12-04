@@ -70,6 +70,7 @@ _STANDALONE_SCRIPTS = [
     ("research.falling_market_ranking",     "research/falling_market_ranking.py", ["main"]),
     ("research.regime_breadth_study",       "research/regime_breadth_study.py",
      ["main", "parse_full", "fill_cache", "regime_frame", "lag_table"]),
+    ("research.regime_breadth_label",      "research/regime_breadth_label.py", ["main"]),
     ("tools.validate_valuation",            "tools/validate_valuation.py", ["main"]),
     ("tools.refresh_flags_batch",           "tools/refresh_flags_batch.py", ["main"]),
     ("tools.upstox_check",                 "tools/upstox_check.py", ["main"]),
