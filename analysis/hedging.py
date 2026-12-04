@@ -60,16 +60,15 @@ def calculate_stock_beta(
         if nifty_df is None:
             nifty_df = fetch_single(_NIFTY, period=period)
 
-        stock_ret = stock_df["Close"].pct_change().dropna()
-        nifty_ret = nifty_df["Close"].pct_change().dropna()
-
-        # Align on common dates
-        common_idx = stock_ret.index.intersection(nifty_ret.index)
-        if len(common_idx) < 30:
+        # Align closes on common dates BEFORE pct_change, so a day missing in one
+        # series doesn't make its return span two days against the other's one.
+        both = pd.concat([stock_df["Close"], nifty_df["Close"]], axis=1, join="inner").dropna()
+        rets = both.pct_change().dropna()
+        if len(rets) < 30:
             return np.nan
 
-        s = stock_ret.loc[common_idx]
-        n = nifty_ret.loc[common_idx]
+        s = rets.iloc[:, 0]
+        n = rets.iloc[:, 1]
 
         cov_matrix = np.cov(s.values, n.values)
         beta = cov_matrix[0, 1] / cov_matrix[1, 1] if cov_matrix[1, 1] != 0 else np.nan

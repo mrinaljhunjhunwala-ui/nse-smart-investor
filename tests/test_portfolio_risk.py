@@ -289,3 +289,25 @@ def test_metric_groups_classification(mock_beta):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+# -- audit fixes: duplicate rows + window note --
+def _audit_loader(t, period="1y"):
+    idx = pd.bdate_range("2025-01-01", periods=200)
+    c = 100 * np.cumprod(1 + np.random.default_rng(sum(map(ord, t))).normal(0, 0.01, 200))
+    if t == "B.NS":
+        return pd.DataFrame({"Close": c[50:]}, index=idx[50:])
+    return pd.DataFrame({"Close": c}, index=idx)
+
+
+def test_duplicate_ticker_rows_sum_quantity():
+    rows = [{"ticker": "A.NS", "quantity": 10}, {"ticker": "A.NS", "quantity": 5}]
+    r = PR.compute_portfolio_risk(rows, price_loader=_audit_loader)
+    assert r.n_holdings == 1
+    assert r.start_value == pytest.approx(15 * _audit_loader("A.NS")["Close"].iloc[0])
+
+
+def test_window_note_survives_in_notes():
+    rows = [{"ticker": "A.NS", "quantity": 10}, {"ticker": "B.NS", "quantity": 5}]
+    r = PR.compute_portfolio_risk(rows, price_loader=_audit_loader)
+    assert any(n.startswith("Measured from") for n in r.notes)

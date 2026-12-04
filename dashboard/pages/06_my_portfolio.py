@@ -362,7 +362,7 @@ if _csv_source is not None:
     try:
         _port_csv = _csv_source.copy()
         _port_tickers = tuple(
-            (t if t.endswith(".NS") else t + ".NS")
+            (t if t.endswith((".NS", ".BO")) else t + ".NS")
             for t in _port_csv["ticker"].tolist()
         )
         # Mockup artboard 04: one KPI row. The separate live-price strip is
@@ -383,18 +383,24 @@ if _csv_source is not None:
             _total_overall_pnl = 0.0
             _total_port_value  = 0.0
             _total_invested    = 0.0
+            _n_priced = 0
             for _row in _port_csv.itertuples():
-                _sym = _row.ticker if str(_row.ticker).endswith(".NS") else f"{_row.ticker}.NS"
+                _sym = _row.ticker if str(_row.ticker).endswith((".NS", ".BO")) else f"{_row.ticker}.NS"
                 _lp  = _live_prices.get(_sym, {})
                 _cur = _lp.get("price")
                 _qty = getattr(_row, "quantity", 1)
                 _buy = getattr(_row, "avg_buy_price", 0)
                 if _cur:
-                    _total_today_pnl   += (_cur - _lp.get("prev", _cur)) * _qty
+                    _n_priced += 1
+                    # No prev close -> leave this holding out of today's change (don't fake 0).
+                    if _lp.get("prev"):
+                        _total_today_pnl += (_cur - _lp["prev"]) * _qty
                     _total_overall_pnl += (_cur - _buy) * _qty
                     _total_port_value  += _cur * _qty
                     _total_invested    += _buy * _qty
-
+            if _n_priced < len(_port_csv):
+                st.caption(f"⚠️ {_n_priced} of {len(_port_csv)} holdings priced — "
+                           "the rest are left out of today's change.")
         else:
             st.caption("⚠️ Live prices unavailable — trying again. Showing scored data below once ready.")
     except Exception as _e:
@@ -785,6 +791,8 @@ if _csv_source is not None:
                 _h_val    = h.current_price * h.quantity
                 _h_sl     = h.stop_loss or (h.avg_buy_price * 0.95)
                 _h_tp     = h.target    or (h.avg_buy_price * 1.10)
+                _h_sl_lbl = "SL" if h.stop_loss else "default −5% SL"
+                _h_tp_lbl = "Target" if h.target else "default +10% target"
                 _h_rng    = max(_h_tp - _h_sl, 0.01)
                 _h_cur_pct = min(100, max(0, (h.current_price - _h_sl) / _h_rng * 100))
                 _h_bar_c  = "var(--bull)" if h.current_price >= h.avg_buy_price else "var(--bear)"
@@ -852,7 +860,7 @@ if _csv_source is not None:
                     f'</div>'
                     f'<div style="margin-bottom:6px">'
                     f'<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--dim);margin-bottom:2px">'
-                    f'<span>SL ₹{_h_sl:,.0f}</span><span>Target ₹{_h_tp:,.0f}</span></div>'
+                    f'<span>{_h_sl_lbl} ₹{_h_sl:,.0f}</span><span>{_h_tp_lbl} ₹{_h_tp:,.0f}</span></div>'
                     f'<div style="width:100%;height:6px;background:var(--hairline);border-radius:3px;position:relative">'
                     f'<div style="position:absolute;left:0;width:{_h_cur_pct:.0f}%;height:100%;'
                     f'background:{_h_bar_c};border-radius:3px;opacity:0.7"></div>'
@@ -903,7 +911,7 @@ if _csv_source is not None:
             # live-price strip — this is deeper analysis, not a decision).
             _hm_rows = []
             for _row in _port_csv.itertuples():
-                _sym = _row.ticker if str(_row.ticker).endswith(".NS") else f"{_row.ticker}.NS"
+                _sym = _row.ticker if str(_row.ticker).endswith((".NS", ".BO")) else f"{_row.ticker}.NS"
                 _lp  = _live_prices.get(_sym, {}) if _live_prices else {}
                 _cur = _lp.get("price")
                 _buy = getattr(_row, "avg_buy_price", 0)
