@@ -488,7 +488,7 @@ def index_rail_data() -> list:
                 res = json.loads(r.read())["chart"]["result"][0]
             meta = res["meta"]
             price = meta.get("regularMarketPrice")
-            prev = meta.get("chartPreviousClose") or meta.get("previousClose")
+            prev = meta.get("previousClose") or meta.get("chartPreviousClose")
             if not (price and prev):
                 continue
             closes = [float(c) for c in (res["indicators"]["quote"][0].get("close") or [])
@@ -503,7 +503,6 @@ def index_rail_data() -> list:
     return out
 
 
-@st.cache_data(ttl=30, show_spinner=False)
 @st.cache_data(ttl=60, show_spinner=False)
 def _ticker_tape_data():
     """Scrolling line: the top 5 Nifty 50 gainers, then the top 5 losers, live.
@@ -563,6 +562,13 @@ def tick_pulse_tracker(key: str):
     return _pulse_cls, _commit
 
 
+def _chg_style(chg: float) -> tuple[str, str]:
+    """(colour, arrow) for a % change; flat (under 0.005) is neutral with no arrow."""
+    if abs(chg) < 0.005:
+        return "var(--dim)", ""
+    return ("var(--bull)", "▲") if chg > 0 else ("var(--bear)", "▼")
+
+
 @st.fragment(run_every="5s")     # auto-updates ONLY this bar every 5 s, no page reload
 def _live_top_bar():
     try:
@@ -608,6 +614,14 @@ def _live_top_bar():
             pass
 
         _idx = _index_strip_data()
+        if not _idx:
+            _chips += (
+                '<div title="Index quotes unavailable right now" '
+                'style="background:var(--surface);border:1px solid rgba(255,255,255,.05);'
+                'border-left:3px solid var(--dim);border-radius:8px;padding:3px 10px;min-width:118px">'
+                '<div style="font-size:11px;color:var(--dim);letter-spacing:.6px;font-weight:600">INDICES</div>'
+                '<div style="font-size:12px;font-weight:700;color:var(--dim)">Indices unavailable</div></div>'
+            )
         # UX3 · live-tick pulse — remember last-seen value per index label
         # in session state so the next rerun can compare and fire a one-shot
         # halo on the chip when the value moves. Bounded to just the labels
@@ -615,12 +629,12 @@ def _live_top_bar():
         _prev = st.session_state.setdefault("_topbar_prev_vals", {})
         _new_prev = {}
         for _lbl, _val, _chg in (_idx or []):
-            _c = "var(--bull)" if _chg >= 0 else "var(--bear)"
-            _a = "▲" if _chg >= 0 else "▼"
+            _c, _a = _chg_style(_chg)
+            _flat = not _a
             # F7b · a11y — the chip is primary data (indices strip), so it
             # should be announced with a semantic label rather than hidden.
             # The arrow glyph is decorative once the direction is in the label.
-            _dir = "up" if _chg >= 0 else "down"
+            _dir = "flat" if _flat else "up" if _chg > 0 else "down"
             _aria = f"{_lbl}: {_val:,.0f}, {_dir} {abs(_chg):.2f} percent"
             # UX3 tick class — only when there's a previous value AND it
             # differs. First render never pulses (nothing to compare against).
@@ -659,8 +673,7 @@ def _live_top_bar():
                     _tt_items += (f'<span style="margin:0 10px 0 22px;color:var(--dim);font-size:11px;'
                                   f'letter-spacing:.6px;font-weight:600">'
                                   f'{"NIFTY 50 GAINERS" if _kind == "gainer" else "NIFTY 50 LOSERS"}</span>')
-                _tc = "var(--bull)" if _chg >= 0 else "var(--bear)"
-                _ta = "▲" if _chg >= 0 else "▼"
+                _tc, _ta = _chg_style(_chg)
                 _tt_items += (
                     f'<span style="margin:0 22px">'
                     f'<b style="color:var(--ink)">{_sym}</b> '
@@ -707,8 +720,8 @@ def _index_constituent_rows(index_label: str):
         rows = []
         for t in tickers:
             q = raw.get(t)
-            if isinstance(q, dict) and q.get("price"):
-                rows.append((t.replace(".NS", ""), float(q["price"]), float(q.get("chg_pct", 0.0))))
+            if isinstance(q, dict) and q.get("price") and q.get("chg_pct") is not None:
+                rows.append((t.replace(".NS", ""), float(q["price"]), float(q["chg_pct"])))
         rows.sort(key=lambda x: -x[2])   # biggest gainers first
         return rows
     except Exception as _e:
@@ -728,12 +741,12 @@ def render_top_bar():
         with st.spinner(f"Loading {_ix_pick} stocks…"):
             _ix_rows = _index_constituent_rows(_ix_pick)
         if _ix_rows:
-            _ix_up = sum(1 for _, _, c in _ix_rows if c >= 0)
-            st.caption(f"**{_ix_pick}** — {len(_ix_rows)} stocks · {_ix_up} up / {len(_ix_rows)-_ix_up} down")
+            _ix_up = sum(1 for _, _, c in _ix_rows if c > 0)
+            _ix_dn = sum(1 for _, _, c in _ix_rows if c < 0)
+            st.caption(f"**{_ix_pick}** — {len(_ix_rows)} stocks · {_ix_up} up / {_ix_dn} down")
             _ix_html = '<div style="display:flex;flex-wrap:wrap;gap:6px">'
             for _nm, _px, _ch in _ix_rows:
-                _cc = "var(--bull)" if _ch >= 0 else "var(--bear)"
-                _ar = "▲" if _ch >= 0 else "▼"
+                _cc, _ar = _chg_style(_ch)
                 _ix_html += (
                     f'<div style="background:var(--surface);border:1px solid rgba(255,255,255,.05);'
                     f'border-left:3px solid {_cc};border-radius:7px;padding:6px 11px;min-width:120px">'
