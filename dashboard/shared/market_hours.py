@@ -45,6 +45,7 @@ _SQUAREOFF_CUT = time(15, 20)   # intraday auto square-off deadline (conservativ
 # ── NSE Holiday Calendar ── moved to utils/nse_holidays.py (pure, importable
 # from analysis/). Re-exported here so existing importers keep working.
 from utils.nse_holidays import NSE_HOLIDAYS  # noqa: E402,F401
+from utils.nse_holidays import SPECIAL_SESSIONS  # noqa: E402
 from utils.nse_holidays import is_trading_day as _pure_is_trading_day  # noqa: E402
 
 
@@ -63,7 +64,9 @@ def is_trading_day(d: date | None = None) -> bool:
     """
     if d is None:
         d = _now_ist().date()
-    return _pure_is_trading_day(d)
+    # shortcut: SPECIAL_SESSIONS holds dates only (no times), so a special session
+    # is treated as the normal 9:15-15:30 day; add per-date times if Muhurat needs them.
+    return d.isoformat() in SPECIAL_SESSIONS or _pure_is_trading_day(d)
 
 
 def is_market_open(dt: datetime | None = None) -> bool:
@@ -111,10 +114,8 @@ def market_session(dt: datetime | None = None) -> SessionType:
         dt = _now_ist()
     d = dt.date()
     t = dt.time()
-    if d.weekday() >= 5:
-        return "weekend"
-    if d.isoformat() in NSE_HOLIDAYS:
-        return "holiday"
+    if not is_trading_day(d):
+        return "weekend" if d.weekday() >= 5 else "holiday"
     if _PREOPEN_START <= t < _PREOPEN_END:
         return "preopen"
     if _MARKET_OPEN <= t < _MARKET_CLOSE:
