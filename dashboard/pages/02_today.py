@@ -136,10 +136,10 @@ with tab_mv:
                 else:
                     st.caption("—")
     st.divider()
-    st.markdown("**Movers radar** · all NSE stocks, as sent to Telegram")
+    st.markdown("**Movers radar** · as sent to Telegram")
     try:
         from dashboard.views import todays_movers
-        todays_movers.render(show_title=False)
+        todays_movers.render(show_title=False, quotes_fn=_quotes)
     except Exception as _e:
         st.caption(f"Movers radar unavailable ({type(_e).__name__}).")
 

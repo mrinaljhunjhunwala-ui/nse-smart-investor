@@ -709,7 +709,7 @@ def _score_to_dict(s, extended: bool = False) -> dict:
             "valid_until": getattr(s, "valid_until", ""),  # FIX HZ1
             # The close "why it moved" alert ranks the day's movers from this
             # field in the all-scored snapshot; without it every row is dropped.
-            "return_1d":   getattr(s, "return_1d", 0.0),
+            "return_1d":   getattr(s, "return_1d", None),  # None = unknown, never 0
         })
     return base
 
