@@ -144,11 +144,11 @@ def test_candidate_cap_only_counts_rows_with_a_reached_gap(monkeypatch):
               "tomorrow_watchlist") for i in range(20)])
     with sqlite3.connect(trade_store._SQLITE_PATH) as con:
         con.execute("INSERT INTO verdict_forward_returns (verdict_log_id, checked_at, "
-                    "price_1d, ret_1d, price_5d, ret_5d) SELECT id, 'x', 1, 0, 1, 0 "
+                    "price_1d, ret_1d, nifty_ret_1d, price_5d, ret_5d, nifty_ret_5d) SELECT id, 'x', 1, 0, 0, 1, 0, 0 "
                     "FROM verdict_log WHERE ticker LIKE 'NEW%'")
         # OLD's 1d/5d are done; its 20d target (30 Sep) is the only reached gap
         con.execute("INSERT INTO verdict_forward_returns (verdict_log_id, checked_at, "
-                    "price_1d, ret_1d, price_5d, ret_5d) SELECT id, 'x', 1, 0, 1, 0 "
+                    "price_1d, ret_1d, nifty_ret_1d, price_5d, ret_5d, nifty_ret_5d) SELECT id, 'x', 1, 0, 0, 1, 0, 0 "
                     "FROM verdict_log WHERE ticker = 'OLD.NS'")
 
     stats = vl.backfill_returns()

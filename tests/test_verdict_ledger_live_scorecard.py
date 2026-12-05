@@ -70,7 +70,7 @@ def test_results_by_list_splits_watch_rows_into_their_own_list():
     rows = pd.DataFrame([
         {**_row(f"2026-09-{d}", v, 3.0, 1.0, f"{v[0]}{d}.NS"), "source": "shadow_auto", "ew_ret_5d": 2.0}
         for d in (21, 22) for v in ("BUY", "WATCH")])
-    res = VL.results_by_list(rows, horizons=(5,)).set_index("list")
+    res = VL.results_by_list(rows, horizons=(5,), min_days=1).set_index("list")   # averages blank while too early
     assert res.loc["Top Picks", "picks_5"] == 2
     assert res.loc["Top Picks · Watch (not a buy)", "picks_5"] == 2
     assert res.loc["Top Picks", "avg_vs_all_5"] == pytest.approx(1.0)

@@ -21,7 +21,7 @@ Pure: no Streamlit, no DB, no network — callers pass the closes in.
 from __future__ import annotations
 
 import datetime as _dt
-from typing import Dict, Optional
+from typing import Dict, Iterable, Optional
 
 import pandas as pd
 
@@ -90,14 +90,22 @@ MIN_EW_NAMES = 50
 
 def equal_weight_return(closes: pd.DataFrame, start: _dt.date, end: _dt.date, *,
                         max_abs_ret: float = MAX_ABS_DAILY_RET,
-                        min_names: int = MIN_EW_NAMES) -> Optional[float]:
+                        min_names: int = MIN_EW_NAMES,
+                        split_days: Optional[Dict[str, Iterable[_dt.date]]] = None) -> Optional[float]:
     """Equal-weight average return (%) of every symbol in `closes` (pre-filtered
     to the scan universe) from the close of `start` to the close of `end`: each
     name's own return over the window, then the plain mean across names. A name
-    counts only with a close on every grid day of the window and no daily move
-    beyond `max_abs_ret` (probable split/bonus in the unadjusted bhavcopy).
+    counts only with a close on every grid day of the window and is dropped
+    for a split/bonus: a daily move beyond `max_abs_ret` on one of its
+    `split_days` (symbol -> ex-dates from corporate-action data). A genuine
+    big winner or loser stays in (audit 2026-12-06 #10: dropping every >20%
+    move biased the yardstick). Without `split_days`, a FALL beyond
+    `max_abs_ret` is taken as the split/bonus (what one does to an unadjusted
+    close); rises are kept.
     None when `start`/`end` isn't in the close grid or fewer than `min_names`
-    names qualify."""
+    names qualify.
+    shortcut: the universe is today's list (survivorship: names that left it
+    since are missing), until a dated universe history is stored."""
     if closes is None or closes.empty or end <= start:
         return None
     df = closes[["symbol", "date", "close"]].copy()
@@ -111,7 +119,15 @@ def equal_weight_return(closes: pd.DataFrame, start: _dt.date, end: _dt.date, *,
         return None
     w = wide.loc[(wide.index >= start) & (wide.index <= end)]
     daily = (w / w.shift(1) - 1.0).iloc[1:]
-    ok = daily.notna().all() & (daily.abs() <= max_abs_ret).all()
+    if split_days is None:
+        # shortcut: no bulk ex-date store yet, so only a big FALL counts as a
+        # split/bonus; pass split_days once corporate-action dates are stored.
+        split = (daily < -max_abs_ret).any()
+    else:
+        big = daily.abs() > max_abs_ret
+        split = pd.Series({c: bool(big[c][big.index.isin(list(split_days.get(c, ())))].any())
+                           for c in daily.columns}, dtype=bool)
+    ok = daily.notna().all() & ~split
     rets = (w.iloc[-1] / w.iloc[0] - 1.0)[ok].dropna()
     if len(rets) < min_names:
         return None

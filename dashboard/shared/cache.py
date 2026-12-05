@@ -2382,7 +2382,10 @@ load_full_ledger_cached.clear = _full_ledger_cached.clear
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def _tag_calibration_cached(horizon_days: int, min_n: int, source: str | None) -> pd.DataFrame:
+def _tag_calibration_cached(horizon_days: int, min_n: int, source: str | None,
+                            stamp: str = "") -> pd.DataFrame:
+    # `stamp` is unused in the body: it only keys the cache, so a new
+    # forward-return fill shows up instead of waiting out the hour.
     from analysis import verdict_ledger as _vl
     kw = {"source": source} if source else {}
     return _vl.tag_calibration(horizon_days=horizon_days, min_n=min_n, **kw)
@@ -2392,7 +2395,11 @@ def tag_calibration_cached(horizon_days: int, min_n: int = 5, source: str | None
     """verdict_ledger.tag_calibration cached an hour. A failed read (tagged
     frame) is dropped from the cache so the next rerun retries."""
     from analysis import verdict_ledger as _vl
-    df = _tag_calibration_cached(horizon_days, min_n, source)
+    try:
+        stamp = _vl.ledger_stamp() if hasattr(_vl, "ledger_stamp") else ""
+    except Exception:
+        stamp = ""
+    df = _tag_calibration_cached(horizon_days, min_n, source, stamp)
     if _vl.ledger_error(df):
         _tag_calibration_cached.clear()
     return df
