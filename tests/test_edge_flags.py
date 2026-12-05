@@ -23,6 +23,7 @@ NEWCO,New Co Limited,EQ,15-SEP-2026,10
 
 def _frame(n=300, end="2026-10-05", last=None, vol=1e5):
     idx = pd.bdate_range(end=end, periods=n)
+    n = len(idx)   # one short when end is a weekend
     c = np.linspace(100, 120, n)
     df = pd.DataFrame({"Open": c, "High": c * 1.01, "Low": c * 0.99, "Close": c,
                        "Volume": vol}, index=idx)

@@ -100,6 +100,19 @@ def _is_lender(fund: Dict) -> bool:
         return False
 
 
+def lender_keys(ticker: str, sector: Optional[str] = None, name: Optional[str] = None) -> Dict:
+    """``ticker`` + ``is_financial`` for a quality-score input dict, so a caller
+    building its own metrics dict can't let a bank's ROCE into the score."""
+    out: Dict = {"ticker": ticker}
+    if sector:
+        try:
+            from analysis.sector_classification import classify_sector
+            out["is_financial"] = bool(classify_sector(sector, name=name).is_financial)
+        except Exception:
+            pass   # _is_lender falls back to the ticker's universe sector
+    return out
+
+
 def compute_quality_score(fund: Dict) -> int:
     """
     0–100 fundamental-quality score from whatever metrics are available.

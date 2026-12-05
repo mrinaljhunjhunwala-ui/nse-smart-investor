@@ -319,8 +319,8 @@ def test_analyze_headline_business_gate_leads(monkeypatch):
     )
 
     def _frame(ticker, period="2y", interval="1d"):
-        n = 520
-        idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=n)
+        idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=520)
+        n = len(idx)   # 519 on a weekend: bdate_range drops the non-business end
         close = 100 * np.exp(np.cumsum(np.full(n, 0.002)))
         return pd.DataFrame({"Open": close * 0.995, "High": close * 1.01,
                              "Low": close * 0.99, "Close": close,

@@ -24,11 +24,12 @@ def _unpaused(monkeypatch):
 
 def _frame(drift: float, n: int = 260, price: float = 100.0, volume: float = 1e6,
            vol_tail: float = 1.0) -> pd.DataFrame:
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=n)   # current bars: stale ones are excluded
+    n = len(idx)   # one short when today is a weekend
     rng = np.random.default_rng(0)
     close = price * np.exp(np.cumsum(drift + rng.normal(0, 0.005, n)))
     vol = np.full(n, float(volume))
     vol[-5:] *= vol_tail
-    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=n)   # current bars: stale ones are excluded
     return pd.DataFrame({"Open": close, "High": close * 1.01, "Low": close * 0.99,
                          "Close": close, "Volume": vol}, index=idx)
 
