@@ -382,18 +382,14 @@ def _scan_current(gen_at) -> bool:
 
 def _tw_current(gen_at) -> bool:
     """Mirror of cache._tw_snapshot_current (that module imports Streamlit): the
-    snapshot is current while it is under 6h old or priced the latest closed
-    session (3h grace after the close for the post-close warm job)."""
-    import datetime as _dt
-    from analysis.verdict_ledger import last_closed_session
+    snapshot is current when it was made for the session after the latest closed one."""
+    from analysis.verdict_ledger import horizon_target_date, last_closed_session
     from utils.snapshot_time import parse_snapshot_timestamp
     ts = parse_snapshot_timestamp(gen_at)
     if ts is None:
         return False
-    now = _dt.datetime.now(_dt.timezone.utc)
-    if 0 <= (now - ts).total_seconds() <= 6 * 3600:
-        return True
-    return last_closed_session(ts) >= last_closed_session(now - _dt.timedelta(hours=3))
+    return (horizon_target_date(last_closed_session(ts), 1)
+            == horizon_target_date(last_closed_session(), 1))
 
 
 def probe_warmer_top_picks() -> ProviderCheck:

@@ -202,6 +202,24 @@ if _wl is None:
 
 _is_stale = st.session_state.get("tw_stale", False)
 
+
+def _tw_traded_session(gen_at, now=None):
+    """The session a snapshot was made for when that session has already
+    traded (so its next-open orders would land a day late on old prices), else None."""
+    from analysis.verdict_ledger import horizon_target_date, last_closed_session
+    from dashboard.shared.cache import tw_for_session
+    _for = tw_for_session(gen_at) if gen_at else None
+    return _for if _for and _for < horizon_target_date(last_closed_session(now), 1) else None
+
+
+try:
+    _TW_TRADED = _tw_traded_session(_wl.get("generated_at"))
+except Exception:
+    _TW_TRADED = None
+if _TW_TRADED:
+    st.warning(f"These picks were made for {_TW_TRADED:%a %d %b}, which has already traded. "
+               "Order buttons are off until the new list arrives.")
+
 _brk_items = _wl.get("breakout_candidates", []) or []
 _bdn_items = _wl.get("breakdown_watch", []) or []
 _rev_items = _wl.get("reversal_watch", []) or []
@@ -262,6 +280,19 @@ def _is_bullish_item(it: dict, kind: str) -> bool:
     """Breakout picks and bullish-divergence reversals are up-calls (same
     split as cache._tomorrow_watchlist's reversal_bull / reversal_bear tag)."""
     return kind == "breakout" or (kind == "reversal" and "Bearish" not in str(it.get("signal_type")))
+
+
+def _can_order(it: dict, kind: str) -> bool:
+    """Only up-calls the composite also labels BUY get an order button; a
+    bullish divergence on a REDUCE / CAUTION stock is a watch, not a buy."""
+    return _is_bullish_item(it, kind) and it.get("action") in ("STRONG BUY", "BUY")
+
+
+def _header_label(it: dict, kind: str) -> str:
+    """Card-header action: a bearish setup never reads BUY; a non-BUY up-call reads WATCH."""
+    if not _is_bullish_item(it, kind):
+        return "WATCH · bearish setup"
+    return _display_label(it["action"]) if _can_order(it, kind) else "WATCH"
 
 
 def _conviction(score, bullish: bool = False) -> tuple:
@@ -660,6 +691,11 @@ def _render_at_open() -> None:
     import pandas as pd
     from trading import watchlist_at_open as _wao
 
+    # Same guard as trade_utils._order_for_open: Cloud can keep a pre-#432 module.
+    if not hasattr(_wao, "lapsed_orders") or not hasattr(_wao, "default_limit"):
+        import importlib
+        _wao = importlib.reload(_wao)
+
     _frames = [load_trades_by_account(a) for a in paper_list_accounts()]
     _trades = pd.concat([f for f in _frames if f is not None and not f.empty] or [pd.DataFrame()],
                         ignore_index=True)
@@ -782,6 +818,8 @@ def _render_detail(it: dict, rank: int, kind: str, key_prefix: str) -> None:
     _sl    = it.get("sl")    or 0
     _tp    = it.get("tp")    or 0
     _show_levels = _entry > 0 and _sl > 0 and _tp > 0
+    _bull = _is_bullish_item(it, kind)
+    _orders_ok = _show_levels and _can_order(it, kind) and not _TW_TRADED
 
     _headline_full = it.get("headline", "")
     # FIX W2: card display copy gets an honest ellipsis if truncated;
@@ -808,7 +846,7 @@ def _render_detail(it: dict, rank: int, kind: str, key_prefix: str) -> None:
         f'font-weight:700;color:var(--ink)">{rank_chip(rank)}{html.escape(_lbl)}'
         f'{chip_pill(_conv, _conv_tone)}</span>'
         f'<span style="font-size:13px;font-weight:700;color:{accent}">'
-        f'{it["score"]:.0f}/90 · {_display_label(it["action"])}</span>'
+        f'{it["score"]:.0f}/90 · {html.escape(_header_label(it, kind))}</span>'
         f'</div>'
         f'{_flag_badge}'
         f'<div style="font-size:11px;color:{accent};font-weight:600;margin-top:3px">'
@@ -824,13 +862,16 @@ def _render_detail(it: dict, rank: int, kind: str, key_prefix: str) -> None:
             f'<div class="t-value-sm" style="margin-top:5px;color:var(--ink)">'
             f'<span class="t-label">Entry</span> ₹{_entry:,.2f} · '
             f'<span class="t-label">Stop</span> <span style="color:var(--bear)">₹{_sl:,.2f}</span> · '
-            f'<span class="t-label">Target</span> <span style="color:var(--bull)">₹{_tp:,.2f}</span></div>'
+            + (f'<span class="t-label">Target</span> <span style="color:var(--bull)">₹{_tp:,.2f}</span>'
+               if _bull else
+               '<span class="t-label">Down-call: no buy target</span>')
+            + '</div>'
             if _show_levels else ""
         )
         + "</div>",
         unsafe_allow_html=True,
     )
-    if _show_levels:
+    if _orders_ok:
         # FIX W2: full headline (not truncated) for the stored trade reason.
         _btn_col1, _btn_col2 = st.columns([1, 1])
         with _btn_col1:
@@ -919,7 +960,7 @@ def _render_bucket(items: list, kind: str, key_prefix: str) -> None:
             st.caption(
                 "Where names dropped out: "
                 f"{_f.get('eligible', 0)} scored → {_f.get('buy_action', 0)} with a bullish "
-                f"composite label → {_f.get('score_ge_52', 0)} with score ≥ 52 → "
+                f"composite label → "
                 f"{_f.get('momentum_ge_8', 0)} with momentum ≥ 8 → "
                 f"{_f.get('volume_ge_5', 0)} with volume ≥ 5"
                 + (f" → {_f['price_breakout']} closed above their 20-day high."

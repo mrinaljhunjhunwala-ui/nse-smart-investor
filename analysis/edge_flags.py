@@ -20,6 +20,7 @@ _FULL_HISTORY_SESSIONS = 250      # 200-DMA and 52-week levels need ~a year
 _SHORT_HISTORY_SESSIONS = 60
 _STALE_SESSIONS = 3               # last bar this many sessions behind = no trades
 _CIRCUIT_TOL_PCT = 0.15           # within 0.15 pp of the band edge counts as at the limit
+_NO_BAND_LOCK_PCT = 4.5          # no band data: High≈Low on a move this big reads as a locked circuit
 
 _SERIES_NOTES = {
     "BE": ("amber", "Trade-to-trade (BE series)",
@@ -171,7 +172,7 @@ def _stale_flags(df, today: _dt.date) -> List[EdgeFlag]:
 
 def _circuit_flags(df, info: Dict) -> List[EdgeFlag]:
     band = info.get("band")
-    if df is None or len(df) < 2 or not band:
+    if df is None or len(df) < 2:
         return []
     cur, prev = df.iloc[-1], df.iloc[-2]
     try:
@@ -182,6 +183,14 @@ def _circuit_flags(df, info: Dict) -> List[EdgeFlag]:
     if pc <= 0:
         return []
     chg = (close / pc - 1) * 100
+    if not band:
+        # Band unknown (NSE info missing): a one-price day on a 4.5%+ move is a locked circuit.
+        if high <= low * 1.001 and abs(chg) >= _NO_BAND_LOCK_PCT:
+            up = chg > 0
+            return [EdgeFlag("upper_circuit" if up else "lower_circuit", "red",
+                             f"Locked at {'upper' if up else 'lower'} circuit ({chg:+.1f}%, band unknown)",
+                             "The whole day traded at one price after a big move; orders may not fill.")]
+        return []
     if chg >= band - _CIRCUIT_TOL_PCT and close >= high * 0.999:
         locked = high <= low * 1.001
         return [EdgeFlag("upper_circuit", "red" if locked else "amber",

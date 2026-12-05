@@ -62,10 +62,9 @@ def test_funnel_counts_each_gate_in_order(run_scan):
     assert out["breakout_funnel"] == {
         "eligible": 7,
         "buy_action": 5,        # PASS, NOBREAK, LOWVOL, LOWMOM, LOWSCORE
-        "score_ge_52": 4,       # minus LOWSCORE
-        "momentum_ge_8": 3,     # minus LOWMOM
-        "volume_ge_5": 2,       # minus LOWVOL
-        "price_breakout": 1,    # minus NOBREAK (closed below its 20-day high)
+        "momentum_ge_8": 4,     # minus LOWMOM
+        "volume_ge_5": 3,       # minus LOWVOL
+        "price_breakout": 1,    # minus NOBREAK (below its 20-day high) and LOWSCORE (score gate)
     }
     # the funnel's last stage agrees with the actual bucket
     assert [p["ticker"] for p in out["breakout_candidates"]] == ["PASS.NS"]
@@ -76,9 +75,9 @@ def test_empty_breakout_logs_the_funnel(run_scan, caplog):
     with caplog.at_level("WARNING"):
         out = run_scan(tickers)
     assert out["breakout_candidates"] == []
-    assert out["breakout_funnel"]["volume_ge_5"] == 0
+    assert out["breakout_funnel"]["price_breakout"] == 0
     assert "breakout funnel: eligible=5" in caplog.text
-    assert "momentum>=8=1 → volume>=5=0" in caplog.text
+    assert "momentum>=8=2 → volume>=5=1 → above 20-day high (score>=52)=0" in caplog.text
 
 
 def test_each_logged_pick_carries_its_bucket(run_scan):

@@ -153,11 +153,11 @@ def test_overnight_post_close_snapshot_stays_current():
     assert c._tw_snapshot_current(gen, now=_ist(2026, 10, 1, 14, 0))  # next day, before close
 
 
-def test_snapshot_goes_stale_after_next_close_plus_grace():
+def test_snapshot_goes_stale_at_next_close():
     import dashboard.shared.cache as c
-    gen = _ist(2026, 9, 29, 16, 10).isoformat()                        # Tue post-close
-    assert c._tw_snapshot_current(gen, now=_ist(2026, 9, 30, 17, 0))     # Wed close +1.5h: grace
-    assert not c._tw_snapshot_current(gen, now=_ist(2026, 9, 30, 19, 0))  # Wed close +3.5h
+    gen = _ist(2026, 9, 29, 16, 10).isoformat()                        # Tue post-close, for Wed
+    assert c._tw_snapshot_current(gen, now=_ist(2026, 9, 30, 15, 0))     # Wed, still trading
+    assert not c._tw_snapshot_current(gen, now=_ist(2026, 9, 30, 17, 0))  # Wed traded: no grace
 
 
 def test_intraday_scan_does_not_count_as_that_sessions_close():
