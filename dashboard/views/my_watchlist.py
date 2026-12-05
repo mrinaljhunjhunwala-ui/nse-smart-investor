@@ -148,7 +148,7 @@ def render() -> None:
                         "score":        float(getattr(cs, "score", 0) or 0),
                         "action":       getattr(cs, "action", "HOLD"),
                         "rsi":          round(float(getattr(cs, "rsi", 50) or 50), 1),
-                        "change_1d":    round(float(getattr(cs, "return_1d", 0) or 0), 2),
+                        "change_1d":    (round(float(cs.return_1d), 2) if getattr(cs, "return_1d", None) is not None else None),
                         "verdict":      _fv.verdict,
                         "conviction":   _fv.conviction,
                         "horizon_used": _fv.horizon,

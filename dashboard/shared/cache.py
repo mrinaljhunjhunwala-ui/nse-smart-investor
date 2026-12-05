@@ -673,6 +673,17 @@ def get_vix_info():
 # FIX C6 — single shared CompositeScore → dict mapper
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _fresh_return_1d(s):
+    """1-day change, or None when the last bar predates the scan's session
+    (a stale bar would put yesterday's move into today's sector medians).
+    Missing last_bar_date (older objects) keeps the value."""
+    r, d = getattr(s, "return_1d", None), getattr(s, "last_bar_date", None)
+    if r is None or not d:
+        return r
+    from analysis.verdict_ledger import session_date
+    return r if str(d)[:10] >= session_date().isoformat() else None
+
+
 def _score_to_dict(s, extended: bool = False) -> dict:
     """
     Map a CompositeScore object to the standard result dict used across
@@ -709,7 +720,8 @@ def _score_to_dict(s, extended: bool = False) -> dict:
             "valid_until": getattr(s, "valid_until", ""),  # FIX HZ1
             # The close "why it moved" alert ranks the day's movers from this
             # field in the all-scored snapshot; without it every row is dropped.
-            "return_1d":   getattr(s, "return_1d", None),  # None = unknown, never 0
+            "return_1d":   _fresh_return_1d(s),  # None = unknown or stale bar, never 0
+            "last_bar_date": getattr(s, "last_bar_date", None),
         })
     return base
 

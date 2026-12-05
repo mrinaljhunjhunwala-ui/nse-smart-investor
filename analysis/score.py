@@ -357,7 +357,8 @@ class CompositeScore:
     horizon:            str          = ""      # FIX HZ1: e.g. "Swing (3–10 trading days)"
     valid_until:        str          = ""      # FIX HZ1: ISO date — pick considered stale after this
     rsi:                float        = 50.0    # FIX WL1: raw RSI(14), already computed — just unsurfaced
-    return_1d:          float        = 0.0     # FIX WL1: 1-day % change, already available from df
+    return_1d:          Optional[float] = None # FIX WL1: 1-day % change; None when < 2 bars (unknown, never 0)
+    last_bar_date:      Optional[str] = None   # ISO date of the last price bar (display staleness check)
     prior_high_20:      Optional[float] = None # highest close of the 20 sessions before today; None if < 21 bars
     rs_score:           Optional[float] = None # FIX RS1: RS_Score vs Nifty (0-100 percentile), None when benchmark unavailable
     positioning_score:  Optional[float] = None # FIX POS1: Positioning pillar (0-10, F&O + flag ON); None otherwise
@@ -1918,7 +1919,10 @@ def score_dataframe(
     _closes_1d = df["Close"].tail(2)
     return_1d_val = (
         float(_closes_1d.pct_change().iloc[-1]) * 100
-        if len(_closes_1d) == 2 else 0.0
+        if len(_closes_1d) == 2 else None
+    )
+    last_bar_date_val = (
+        df.index[-1].date().isoformat() if isinstance(df.index, pd.DatetimeIndex) else None
     )
     _prev20 = df["Close"].iloc[-21:-1]
     prior_high_20_val = float(_prev20.max()) if len(_prev20) == 20 else None
@@ -1968,6 +1972,7 @@ def score_dataframe(
         valid_until       = valid_until,
         rsi               = rsi_val,
         return_1d         = return_1d_val,
+        last_bar_date     = last_bar_date_val,
         prior_high_20     = prior_high_20_val,
         rs_score          = _rs_val,
         positioning_score = positioning_pts if _positioning_on else None,
