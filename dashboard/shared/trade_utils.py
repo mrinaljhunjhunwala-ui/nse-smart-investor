@@ -233,8 +233,27 @@ def _register_paper_account(name: str) -> None:
         _log.debug("trade_utils._register_paper_account degraded: %s", _e)
 
 
+def _side(row) -> int:
+    """+1 for a long, -1 for a short (SELL / SHORT), as trade_store.close_trade prices it."""
+    return -1 if str(row.get("action") or "BUY").upper() in ("SELL", "SHORT") else 1
+
+
+def _retarget_orders(old_name: str, new_name: str | None) -> None:
+    """Point queued next-open orders at the renamed account, or drop them (new_name None)."""
+    from trading.watchlist_at_open import KV_USER, ORDERS_KEY
+    try:
+        orders = _store.kv_get(ORDERS_KEY, [], user_id=KV_USER) or []
+        kept = [dict(o, account=new_name) if o.get("account") == old_name else o
+                for o in orders if new_name is not None or o.get("account") != old_name]
+        if kept != orders:
+            _store.kv_set(ORDERS_KEY, kept, user_id=KV_USER)
+    except Exception as _e:
+        _log.warning("trade_utils: pending orders for '%s' not updated: %s", old_name, _e)
+
+
 def paper_rename_account(old_name: str, new_name: str, path: str = "trades.db"):
     _store.rename_account(old_name, new_name)
+    _retarget_orders(old_name, new_name)
     try:
         reg = set(_store.kv_get("paper_accounts", []) or [])
         reg.discard(old_name)
@@ -264,6 +283,7 @@ def paper_delete_account(name: str, path: str = "trades.db"):
     except Exception as _fe:
         _log.warning("trade_utils.paper_delete_account: could not check open positions for '%s': %s — proceeding with deletion", name, _fe)
     _store.delete_account(name)
+    _retarget_orders(name, None)
     try:
         reg = set(_store.kv_get("paper_accounts", []) or [])
         reg.discard(name)
@@ -275,6 +295,7 @@ def paper_delete_account(name: str, path: str = "trades.db"):
 def paper_delete_account_force(name: str, path: str = "trades.db"):
     """Force-delete an account even if it has open positions (no safeguard)."""
     _store.delete_account(name)
+    _retarget_orders(name, None)
     try:
         reg = set(_store.kv_get("paper_accounts", []) or [])
         reg.discard(name)
@@ -414,7 +435,9 @@ def reconcile_paper_exits(account: str = None, history_fn=None) -> list:
             )
             if not hit:
                 continue
-            exit_ts = f"{hit['exit_date'].isoformat()}T15:30:00"
+            # A gap fills at the 09:15 open; any other daily-bar exit is stamped at the close.
+            _t = "09:15:00" if hit["reason"].startswith("Gapped") else "15:30:00"
+            exit_ts = f"{hit['exit_date'].isoformat()}T{_t}"
             if paper_close_trade(int(r["id"]), hit["exit_price"], hit["reason"],
                                  exit_time=exit_ts):
                 ep = float(r.get("price", 0) or 0)
@@ -425,7 +448,7 @@ def reconcile_paper_exits(account: str = None, history_fn=None) -> list:
                     "exit":    hit["exit_price"],
                     "date":    hit["exit_date"],
                     "reason":  hit["reason"],
-                    "pnl":     (hit["exit_price"] - ep) * qty,
+                    "pnl":     _side(r) * (hit["exit_price"] - ep) * qty,
                     "account": acct,
                 })
         except Exception as _e:
@@ -1175,7 +1198,10 @@ def _auto_close_breached(account: str = None, path: str = "trades.db") -> list:
             trade_id  = int(r["id"])
             acct      = str(r.get("account", account or "My Account"))
             acct_type = paper_account_type(acct)
-            cur       = lp.get(tk, {}).get("price")
+            _q        = lp.get(tk, {})
+            # An end-of-day quote (suspended stock: days-old price) is not a live price.
+            cur       = None if _q.get("eod") else _q.get("price")
+            side      = _side(r)
 
             # ── MIS square-off ──────────────────────────────────────────────
             if acct_type == "MIS" and _sqoff:
@@ -1189,7 +1215,7 @@ def _auto_close_breached(account: str = None, path: str = "trades.db") -> list:
                         "ticker":  tk.replace(".NS", ""),
                         "type":    "squareoff",
                         "exit":    cur,
-                        "pnl":     (cur - ep) * qty,
+                        "pnl":     side * (cur - ep) * qty,
                         "account": acct,
                     })
                 else:
@@ -1222,12 +1248,12 @@ def _auto_close_breached(account: str = None, path: str = "trades.db") -> list:
             hit     = None
             exit_px = None
             why     = ""
-            if tp and cur >= tp:
-                hit, exit_px, why = "target", tp,  "Auto-closed: target reached"
-            elif sl and cur <= sl:
-                # A gap through the stop fills at the market, not at the stop
-                # (same rule as trading/paper_exits.find_exit's daily-bar replay).
-                hit, exit_px, why = "stop", min(cur, sl), "Auto-closed: stop-loss hit"
+            # Prices mirrored for a short (stop above, target below), like find_exit.
+            # A gap through either level fills at the market, not at the level.
+            if tp and side * (cur - tp) >= 0:
+                hit, exit_px, why = "target", cur, "Auto-closed: target reached"
+            elif sl and side * (cur - sl) <= 0:
+                hit, exit_px, why = "stop", cur, "Auto-closed: stop-loss hit"
 
             if hit:
                 paper_close_trade(trade_id, exit_px, why)
@@ -1235,7 +1261,7 @@ def _auto_close_breached(account: str = None, path: str = "trades.db") -> list:
                     "ticker":  tk.replace(".NS", ""),
                     "type":    hit,
                     "exit":    exit_px,
-                    "pnl":     (exit_px - ep) * qty,
+                    "pnl":     side * (exit_px - ep) * qty,
                     "account": acct,
                 })
 

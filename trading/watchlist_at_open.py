@@ -47,6 +47,8 @@ LAPSE_AFTER_DAYS = 7           # no bar for the fill day this long after it → 
 
 REASON_GAP_STOP = "Opened at or below the stop: bought at the open, sold straight away"
 REASON_GAP_TARGET = "Opened at or above the target: bought at the open, sold straight away"
+REASON_LIMIT_STOP = ("Bought at the limit and the day's low reached the stop: "
+                     "assumed stopped out the same day (worst case)")
 
 
 def _num(x) -> Optional[float]:
@@ -127,8 +129,11 @@ def fill_order(order: dict, bars: Optional[pd.DataFrame], today: _dt.date) -> di
         o, lim = round(o, 2), _num(order.get("limit"))
         if lim is not None and o > lim:
             if lo is not None and lo <= lim:
+                sl = _num(order.get("sl"))
+                stopped = bool(sl and lo <= sl)
                 return {"status": "filled", "fill_date": fill_day, "fill_price": round(lim, 2),
-                        "at_open": False, "exit_reason": None}
+                        "at_open": False, "exit_reason": REASON_LIMIT_STOP if stopped else None,
+                        "exit_price": round(sl, 2) if stopped else None}
             return {"status": "lapsed", "why": f"opened at ₹{o:,.2f} and never came down to the "
                                                f"₹{lim:,.2f} limit on {fill_day}"}
         sl, tp = _num(order.get("sl")), _num(order.get("tp"))
@@ -173,6 +178,8 @@ def process_orders(today: Optional[_dt.date] = None,
     def _seen(acct: str) -> set:
         if acct not in seen:
             done = _store.load_by_account(acct)
+            if done is not None and not done.empty and "strategy" in done.columns:
+                done = done[done["strategy"] == STRATEGY]   # a manual same-day trade is not this order
             seen[acct] = (set() if done is None or done.empty else
                           {(str(t), str(ts)[:10]) for t, ts in zip(done["ticker"], done["timestamp"])})
         return seen[acct]
@@ -200,13 +207,14 @@ def process_orders(today: Optional[_dt.date] = None,
         ts = f"{r['fill_date'].isoformat()}T{FILL_TIME if r['at_open'] else FILL_TIME_INTRADAY}"
         try:
             if (o["ticker"], r["fill_date"].isoformat()) in _seen(acct):
+                lapsed.append(dict(o, why=f"already recorded as a watchlist trade on {r['fill_date']}"))
                 continue
             if r["exit_reason"]:
                 # open_trade rejects a stop above the entry, so the plan is kept in the reason
                 tid = _store.open_trade(o["ticker"], fill, int(o["qty"]), None, None,
                                         reason=_reason(o), account=acct, strategy=STRATEGY,
                                         timestamp=ts)
-                _store.close_trade(tid, fill, r["exit_reason"], exit_time=ts)
+                _store.close_trade(tid, r.get("exit_price") or fill, r["exit_reason"], exit_time=ts)
                 counts["gapped"] += 1
             else:
                 _store.open_trade(o["ticker"], fill, int(o["qty"]), o["sl"], o["tp"],

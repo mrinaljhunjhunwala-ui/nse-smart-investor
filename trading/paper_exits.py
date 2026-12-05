@@ -37,7 +37,12 @@ REASON_STOP = "Stop-loss hit (daily-bar catch-up)"
 REASON_TARGET = "Target reached (daily-bar catch-up)"
 REASON_GAP_STOP = "Gapped below stop — filled at open (daily-bar catch-up)"
 REASON_GAP_TARGET = "Gapped above target — filled at open (daily-bar catch-up)"
-REASON_MIS = "MIS square-off at session close (daily-bar catch-up)"
+# shortcut: daily bars have no 15:15 price, so the catch-up squares MIS off at the 15:30 close
+# (live square-off uses the 15:15 price); upgrade if intraday bars are ever stored.
+REASON_MIS = "MIS square-off at session close 15:30, not 15:15 (daily-bar catch-up)"
+# A limit order filled mid-session (stamped LIMIT_FILL_TIME): if that day's low reached the stop,
+# assume it was hit after the fill (the worse case), like the both-levels-same-day rule.
+LIMIT_FILL_TIME = _dt.time(12, 0)
 
 
 def _to_date(x) -> Optional[_dt.date]:
@@ -142,10 +147,19 @@ def find_exit(
     if sl_v is None and tp_v is None:
         return None
 
-    after = (df.index >= entry_date) if _saw_whole_session(entry_time) else (df.index > entry_date)
+    try:
+        limit_fill = pd.Timestamp(entry_time).time() == LIMIT_FILL_TIME
+    except Exception:
+        limit_fill = False
+    whole = _saw_whole_session(entry_time) or limit_fill
+    after = (df.index >= entry_date) if whole else (df.index > entry_date)
     for d, row in df[after].iterrows():
         o, h, lo = _num(row["Open"]), _num(row["High"]), _num(row["Low"])
         if o is None or h is None or lo is None:
+            continue
+        if limit_fill and d == entry_date:
+            if sl_v and (h >= sl_v if short else lo <= sl_v):
+                return {"exit_price": round(sl_v, 2), "exit_date": d, "reason": REASON_STOP}
             continue
         if short:
             # A short loses when price rises to SL, wins when it falls to TP.
