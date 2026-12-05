@@ -132,8 +132,9 @@ def render() -> None:
             if not isinstance(q, dict) or not q.get("price"):
                 continue
             try:
-                chg = q.get("chg_pct", (q["price"] / q["prev_close"] - 1) * 100
-                             if q.get("prev_close", 0) > 0 else 0.0)
+                # Unknown change stays None (never 0.0): the feed says so on purpose.
+                chg = q.get("chg_pct")
+                chg = float(chg) if chg is not None else None
                 rows.append({
                     "ticker":     t,
                     # An end-of-day quote (suspended stock: days-old price) is not live.
@@ -141,6 +142,7 @@ def render() -> None:
                     "price":      q["price"],
                     "prev_close": q.get("prev_close", q["price"]),
                     "chg_pct":    chg,
+                    "eod":        bool(q.get("eod")),
                     "vol_ratio":  1.0,
                     "volume":     q.get("volume", 0),
                     "high":       q.get("high") or None,
@@ -177,7 +179,8 @@ def render() -> None:
                 snap = _load_nifty_snapshot()
             if snap.empty:
                 return [], "—", 0
-            pool = pd.concat([snap.head(15), snap.tail(15)]).drop_duplicates(subset=["ticker"])
+            _known = snap.dropna(subset=["chg_pct"])
+            pool = pd.concat([_known.head(15), _known.tail(15)]).drop_duplicates(subset=["ticker"])
             src = str(pool["_source"].iloc[0]) if "_source" in pool.columns else "Yahoo Finance"
             recs = [
                 {"ticker": r["ticker"], "price": r["price"], "prev_close": r["prev_close"],
@@ -214,15 +217,17 @@ def render() -> None:
             except (TypeError, ValueError):
                 continue
             pct = q.get("chg_pct")
+            if pct is not None and pct != pct:
+                pct = None
             rows.append({
                 "ticker": q["ticker"], "sym": q["ticker"].replace(".NS", ""),
                 "sub": _sector_of(q["ticker"]) + (_eod_tag(q) if q.get("eod") else ""),
                 "price": px, "chg": px - prev,
-                "chg_pct": float(pct) if pct is not None else ((px / prev - 1) * 100 if prev else 0.0),
+                "chg_pct": float(pct) if pct is not None else None,
                 "volume": q.get("volume"), "high": q.get("high") or None,
                 "low": q.get("low") or None, "vwap": q.get("vwap") or None,
             })
-        rows.sort(key=lambda r: r["chg_pct"], reverse=True)
+        rows.sort(key=lambda r: (r["chg_pct"] is None, -(r["chg_pct"] or 0)))
         return rows, src, requested
 
 
@@ -297,9 +302,14 @@ def render() -> None:
         _src = snap["_source"].iloc[0] if "_source" in snap.columns else "Yahoo Finance"
 
         # ── Market-wide breadth (the whole ~750-stock snapshot) ──────────────
-        adv = int((snap["chg_pct"] > 0).sum())
-        dec = int((snap["chg_pct"] < 0).sum())
-        avg_chg = snap["chg_pct"].mean()
+        # Only live quotes with a known change count: end-of-day (suspended) and
+        # unknown-change rows would skew the market-wide read.
+        _priced = snap.dropna(subset=["chg_pct"])
+        if "eod" in _priced.columns:
+            _priced = _priced[~_priced["eod"].fillna(False).astype(bool)]
+        adv = int((_priced["chg_pct"] > 0).sum())
+        dec = int((_priced["chg_pct"] < 0).sum())
+        avg_chg = _priced["chg_pct"].mean()
         # Rounded before the read so the label agrees with the printed share.
         _breadth_pct = round(adv / max(adv + dec, 1) * 100)
         if _breadth_pct >= 65:
@@ -312,7 +322,7 @@ def render() -> None:
         st.markdown(section_header("Market breadth", f"{_src} · Nifty Total Market"),
                     unsafe_allow_html=True)
         st.markdown(gate_strip([
-            ("Stocks priced", f"{len(snap)}", "of ~750 tracked"),
+            ("Stocks priced", f"{len(_priced)}", "of ~750 tracked"),
             ("Advances / declines", f"{adv} / {dec}", f"{adv - dec:+d} net"),
             ("Average move", f'<span style="color:{_chg_col}">{avg_chg:+.2f}%</span>', "equal-weighted"),
             ("Share advancing", f"{_breadth_pct:.0f}%", "of stocks that moved"),
@@ -320,16 +330,18 @@ def render() -> None:
              "≥65% up strong · ≤35% weak"),
         ]), unsafe_allow_html=True)
 
-        top5 = snap.head(5)
-        bot5 = snap.tail(5).iloc[::-1]
+        top5 = _priced.head(5)
+        bot5 = _priced.tail(5).iloc[::-1]
 
         # ── P2 · Sector heatmap — diverging palette (hue = sign, alpha = size) ──
         try:
-            _sec = snap.assign(sector=snap["ticker"].map(_sector_of))
+            _sec = _priced.assign(sector=_priced["ticker"].map(_sector_of))
             _sec = _sec[_sec["sector"] != "Other"]
             _sec_agg = (_sec.groupby("sector")
                             .agg(chg=("chg_pct", "mean"), n=("ticker", "count"))
                             .reset_index())
+            # A sector average from <5 priced stocks is noise, so leave it out.
+            _sec_agg = _sec_agg[_sec_agg["n"] >= 5]
             if not _sec_agg.empty:
                 import plotly.graph_objects as _go
                 from dashboard.shared.tokens import COLORS as _TOK
@@ -481,7 +493,7 @@ def render() -> None:
             disp.columns = ["Company", "Ticker", "Price (₹)", "Change %"]
             disp["Ticker"]    = disp["Ticker"].str.replace(".NS", "")
             disp["Price (₹)"] = disp["Price (₹)"].map("₹{:,.2f}".format)
-            disp["Change %"]  = disp["Change %"].map("{:+.2f}%".format)
+            disp["Change %"]  = disp["Change %"].map(lambda v: "–" if pd.isna(v) else f"{v:+.2f}%")
             st.dataframe(disp, hide_index=True, width="stretch", height=400)
             # DT1 + DT2 · movers table attribution.
             try:

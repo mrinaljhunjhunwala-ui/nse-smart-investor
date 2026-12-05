@@ -287,3 +287,32 @@ def recent_flows(df: pd.DataFrame, today: Optional[_dt.date] = None,
     today = today or _last_closed_session()
     dates = pd.to_datetime(df["date"], errors="coerce").dt.date
     return df[dates >= today - _dt.timedelta(days=max_age_days)]
+
+
+def regime_window(df: pd.DataFrame, today: Optional[_dt.date] = None,
+                  sessions: int = 5, max_age_sessions: int = 7) -> tuple:
+    """(last-N rows, span text, warning or None) for the "5-Day Regime Read".
+
+    The read is withheld (warning set) when no stored row is within ``max_age_sessions``
+    trading days, fewer than ``sessions`` rows are inside that window, or the rows mix
+    "nse_exchange_only" figures with full ones."""
+    from utils.nse_holidays import is_trading_day
+    today = today or _last_closed_session()
+    cutoff, n = today, 0
+    while n < max_age_sessions:
+        cutoff -= _dt.timedelta(days=1)
+        if is_trading_day(cutoff):
+            n += 1
+    d = pd.to_datetime(df["date"], errors="coerce").dt.date
+    rows = df[d >= cutoff].tail(sessions)
+    if rows.empty:
+        return rows, "", "The stored FII / DII rows are older than 7 trading days, so no current read is shown."
+    dts = pd.to_datetime(rows["date"], errors="coerce")
+    span = f"{dts.min():%d %b} to {dts.max():%d %b}"
+    if len(rows) < sessions:
+        return rows, span, f"Only {len(rows)} of the last {sessions} sessions are stored ({span}); no read shown."
+    if "source" in rows.columns:
+        ex = rows["source"].eq("nse_exchange_only")
+        if ex.any() and not ex.all():
+            return rows, span, f"These {sessions} days mix exchange-only and full figures ({span}); no read shown."
+    return rows, span, None
