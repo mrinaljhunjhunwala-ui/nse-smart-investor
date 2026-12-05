@@ -8,7 +8,7 @@ dashboard/shared/market_hours.py re-exports NSE_HOLIDAYS for existing callers.
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, timedelta
 
 _log = logging.getLogger("utils.nse_holidays")
 
@@ -144,3 +144,18 @@ def is_trading_day(d: date) -> bool:
                      "will be treated as trading days. Add the year to "
                      "utils/nse_holidays.py from NSE's circular.", d.year)
     return d.weekday() < 5 and d.isoformat() not in NSE_HOLIDAYS
+
+
+def roll_to_trading_day(d: date) -> date:
+    """*d* if it is a trading day, else the next trading day after it."""
+    while not is_trading_day(d):
+        d += timedelta(days=1)
+    return d
+
+
+def prev_trading_day(d: date) -> date:
+    """The last trading day strictly before *d*."""
+    d -= timedelta(days=1)
+    while not is_trading_day(d):
+        d -= timedelta(days=1)
+    return d

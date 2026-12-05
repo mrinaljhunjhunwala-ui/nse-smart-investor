@@ -278,6 +278,17 @@ def _cached_valuation(ticker: str, sector: str | None,
     return _va, _cf
 
 
+def _horizon_text(horizon, valid_until) -> str:
+    """'<horizon> · to <date>' from the score's valid_until, rolled onto a trading day."""
+    try:
+        import datetime as _dt
+        from utils.nse_holidays import roll_to_trading_day
+        _d = roll_to_trading_day(_dt.date.fromisoformat(str(valid_until)))
+        return f"{horizon} · to {_d.strftime('%d %b')}"
+    except Exception:
+        return str(horizon)
+
+
 @st.cache_data(ttl=300, show_spinner=False)
 def _cached_fund_card(ticker: str, sector: str | None, company_name: str | None = None):
     """Plain-dict inputs for the Overview's sector-aware fundamentals card.
@@ -807,6 +818,10 @@ if analyze_btn or _prefill_active or (
                             if _r is not None and getattr(_r, "available", False)                                     and getattr(_r, "value", None) is not None:
                                 _fv_metrics[_k_dst] = float(_r.value)
                         if _fv_metrics:
+                            # Lenders: no ROCE in the score (CLAUDE.md rule 3).
+                            from analysis.portfolio_fundamentals import lender_keys as _q_lk
+                            _fv_metrics.update(_q_lk(
+                                ticker, getattr(cs, "sector", None), getattr(cs, "company_name", None)))
                             _fv_qs = _cqs(_fv_metrics)
                             # 0 is a real (worst) score — keep it so the <30
                             # quality veto can fire; only None means "not computed".
@@ -1075,6 +1090,19 @@ if analyze_btn or _prefill_active or (
             _disp_price = _an_live if _an_live else cs.price
             _day_abs = float(latest["Close"]) - float(prev["Close"])
             day_chg = (latest["Close"] / prev["Close"] - 1) * 100
+            _stale_note = ""
+            if _an_live:
+                # Live price: change is vs the last daily close, unless that bar is
+                # older than the previous session (then the change is unknown).
+                import datetime as _chg_dt
+                from utils.nse_holidays import prev_trading_day as _prev_td
+                _bar_d = df.index[-1].date()
+                if _bar_d < _prev_td(_chg_dt.date.today()):
+                    _day_abs = day_chg = None
+                    _stale_note = f" · change — (last bar {_bar_d.strftime('%d-%b')})"
+                else:
+                    _day_abs = float(_an_live) - float(latest["Close"])
+                    day_chg = (float(_an_live) / float(latest["Close"]) - 1) * 100
             _co_line = f"{_company} · NSE"
             if _pctx:
                 _co_line += (f" · you hold {_pctx['shares_held']:,} @ "
@@ -1097,7 +1125,8 @@ if analyze_btn or _prefill_active or (
             with _hd_l:
                 st.markdown(
                     stock_head(_sym, _co_line, _head_tags, _disp_price,
-                               chg=_day_abs, chg_pct=float(day_chg), note=_px_note),
+                               chg=_day_abs, chg_pct=None if day_chg is None else float(day_chg),
+                               note=_px_note + _stale_note),
                     unsafe_allow_html=True,
                 )
                 # Trading-status caveats (audit #20): new listing, no recent
@@ -1476,46 +1505,45 @@ if analyze_btn or _prefill_active or (
 
                     # Reference levels: the engine's ATR stop and score-scaled
                     # target, the same numbers Paper Trade and Size Position use.
-                    _sl_pct = (cs.stop_loss / cs.price - 1) * 100 if cs.price else 0.0
-                    _tp_pct = (cs.target / cs.price - 1) * 100 if cs.price else 0.0
-                    _l_rows = [
-                        ("Entry (last close)", _rs(float(cs.entry))),
-                        ("Stop", _rs(float(cs.stop_loss)) + " " + chip_delta(_sl_pct)),
-                        ("Target", _rs(float(cs.target)) + " " + chip_delta(_tp_pct)),
-                        ("Risk : reward", f"1 : {float(cs.risk_reward):.1f}"),
-                    ]
-                    # UX-FIX (stale-date): reassess date computed live from today.
-                    if getattr(cs, "horizon", ""):
-                        _hz_window_days = {"Intraday": 1, "Swing": 10,
-                                           "Positional": 35, "Long-term": 120}
-                        _hz_days = next((_d for _k, _d in _hz_window_days.items()
-                                         if _k.lower() in str(cs.horizon).lower()), None)
-                        if _hz_days:
-                            import datetime as _hz_dt
-                            _reassess = _hz_dt.date.today() + _hz_dt.timedelta(days=_hz_days)
-                            _l_rows.append(("Horizon", f"{cs.horizon} · to {_reassess.strftime('%d %b')}"))
-                        else:
-                            _l_rows.append(("Horizon", str(cs.horizon)))
-                    st.markdown(
-                        kit_card(
-                            "Reference levels",
-                            kv_list(_l_rows, note=_plain_english(
-                                cs.action, cs.entry, cs.stop_loss, cs.target, cs.risk_reward)),
-                            sub="ATR stop · score-scaled target",
-                        ),
-                        unsafe_allow_html=True,
-                    )
-                    # RR AUDIT: flag setups under the common 1.5:1 threshold.
-                    if cs.risk_reward < 1.5:
-                        st.caption(
-                            f"R:R {cs.risk_reward:.1f}:1 is below the 1.5:1 swing-trade minimum: "
-                            "the stop is wide relative to the target."
+                    # Only a buy call has a buy plan; levels on SELL/HOLD read as a trade.
+                    if cs.action not in ("STRONG BUY", "BUY"):
+                        from analysis.action_labels import action_display_label as _adl
+                        st.caption(f"No buy plan — the call is {_adl(cs.action)}, "
+                                   "so there is no entry, stop or target to show.")
+                    else:
+                        _sl_pct = (cs.stop_loss / cs.price - 1) * 100 if cs.price else 0.0
+                        _tp_pct = (cs.target / cs.price - 1) * 100 if cs.price else 0.0
+                        # score.py re-anchors entry to the live quote when it has one.
+                        _entry_live = abs(float(cs.entry) - float(latest["Close"])) > 0.005
+                        _l_rows = [
+                            ("Entry (live)" if _entry_live else "Entry (last close)",
+                             _rs(float(cs.entry))),
+                            ("Stop", _rs(float(cs.stop_loss)) + " " + chip_delta(_sl_pct)),
+                            ("Target", _rs(float(cs.target)) + " " + chip_delta(_tp_pct)),
+                            ("Risk : reward", f"1 : {float(cs.risk_reward):.1f}"),
+                        ]
+                        if getattr(cs, "horizon", ""):
+                            _l_rows.append(("Horizon", _horizon_text(cs.horizon, cs.valid_until)))
+                        st.markdown(
+                            kit_card(
+                                "Reference levels",
+                                kv_list(_l_rows, note=_plain_english(
+                                    cs.action, cs.entry, cs.stop_loss, cs.target, cs.risk_reward)),
+                                sub="ATR stop · score-scaled target",
+                            ),
+                            unsafe_allow_html=True,
                         )
-                    elif cs.risk_reward < 2.0:
-                        st.caption(
-                            f"R:R {cs.risk_reward:.1f}:1 is acceptable but tight; a run to target "
-                            "stays net-positive after typical slippage."
-                        )
+                        # RR AUDIT: flag setups under the common 1.5:1 threshold.
+                        if cs.risk_reward < 1.5:
+                            st.caption(
+                                f"R:R {cs.risk_reward:.1f}:1 is below the 1.5:1 swing-trade minimum: "
+                                "the stop is wide relative to the target."
+                            )
+                        elif cs.risk_reward < 2.0:
+                            st.caption(
+                                f"R:R {cs.risk_reward:.1f}:1 is acceptable but tight; a run to target "
+                                "stays net-positive after typical slippage."
+                            )
 
                 # ── AI Co-Pilot panel (moved 2026-09-04, portfolio wiring 2026-09-06) ─
                 # Full width under the two columns, still inside the first tab.
