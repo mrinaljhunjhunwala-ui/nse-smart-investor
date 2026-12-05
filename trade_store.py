@@ -481,6 +481,15 @@ def edit_trade(
         cur = conn.cursor()   # assigned to variable — prevents GC before commit
         cur.execute(_q(f"UPDATE trades SET {', '.join(fields)} WHERE id=?"), vals)
         conn.commit()
+    if sl is not None or tp is not None:
+        # The daily-bar catch-up replays prices only from this moment (a stop raised
+        # later must not be "hit" on days before it existed).
+        kv_set(levels_key(trade_id), _now_ist_iso())
+
+
+def levels_key(trade_id: int) -> str:
+    """kv key holding when a trade's SL / TP were last changed (IST ISO)."""
+    return f"levels_set_at:{int(trade_id)}"
 
 
 def load_by_account(account: str) -> pd.DataFrame:

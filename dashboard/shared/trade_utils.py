@@ -427,10 +427,12 @@ def reconcile_paper_exits(account: str = None, history_fn=None) -> list:
         try:
             bars = history_fn(tk)
             acct = str(r.get("account") or account or "My Account")
+            product = paper_account_type(acct)
+            start = r.get("timestamp") if product == "MIS" else replay_start(r)
             hit = find_exit(
-                bars, r.get("timestamp"), r.get("sl"), r.get("tp"),
+                bars, start, r.get("sl"), r.get("tp"),
                 action=str(r.get("action") or "BUY"),
-                product=paper_account_type(acct),
+                product=product,
                 today=today,
             )
             if not hit:
@@ -454,6 +456,27 @@ def reconcile_paper_exits(account: str = None, history_fn=None) -> list:
         except Exception as _e:
             _log.warning("reconcile_paper_exits: %s skipped: %s", tk, _e)
     return closed
+
+
+def replay_start(r) -> str:
+    """Where the daily-bar catch-up starts for one open trade: the later of its entry
+    and the last SL / TP change. A trade edited before that change was recorded and
+    whose stop sits on the profit side of entry (a stop raised later to lock gains)
+    starts from now: its stop can't have existed on the earlier days."""
+    entry = r.get("timestamp")
+    try:
+        changed = _store.kv_get(_store.levels_key(int(r["id"])))
+    except Exception:
+        changed = None
+    if changed:
+        try:
+            return max(pd.Timestamp(entry), pd.Timestamp(changed)).isoformat()
+        except Exception:
+            return changed
+    sl, price = float(r.get("sl") or 0), float(r.get("price") or 0)
+    if sl and price and _side(r) * (sl - price) > 0:
+        return _store._now_ist_iso()
+    return entry
 
 
 def paper_edit_trade(
