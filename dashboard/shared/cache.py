@@ -935,9 +935,14 @@ def _list_exclusion(tk: str, period: str = "2y") -> "str | None":
         from analysis.edge_flags import list_exclusion
         from data.fetcher import peek_cached
         from data.nse_security_info import get_security_info
-        return list_exclusion(peek_cached(tk, period=period), get_security_info(tk))
+        try:
+            _info = get_security_info(tk)
+        except Exception as _ie:      # no band data: list_exclusion falls back to the bar shape
+            _log.warning("cache._list_exclusion: security info failed for %s: %s", tk, _ie)
+            _info = {}
+        return list_exclusion(peek_cached(tk, period=period), _info)
     except Exception as _e:
-        _log.debug("cache._list_exclusion skipped for %s: %s", tk, _e)
+        _log.warning("cache._list_exclusion check failed for %s (not excluded): %s", tk, _e)
         return None
 
 
@@ -1465,7 +1470,7 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
     # Breakout funnel — how many names survive each breakout gate in order,
     # so an empty Breakout tab says WHICH gate emptied it (market tone vs. a
     # threshold that no longer fits the delivery-aware volume split).
-    _funnel = {"eligible": 0, "buy_action": 0, "score_ge_52": 0,
+    _funnel = {"eligible": 0, "buy_action": 0,
                "momentum_ge_8": 0, "volume_ge_5": 0, "price_breakout": 0}
 
     _excluded: dict = {}      # ticker -> why it's kept off the buckets (edge flags)
@@ -1492,14 +1497,13 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
         _funnel["eligible"] += 1
         if act in ("STRONG BUY", "BUY"):
             _funnel["buy_action"] += 1
-            if sc >= 52:
-                _funnel["score_ge_52"] += 1
-                if mom >= 8:
-                    _funnel["momentum_ge_8"] += 1
-                    if vol >= 5:
-                        _funnel["volume_ge_5"] += 1
-                        if _broke_out:
-                            _funnel["price_breakout"] += 1
+            # No separate "score >= 52" step: it never removed a name (kept in the last stage only).
+            if mom >= 8:
+                _funnel["momentum_ge_8"] += 1
+                if vol >= 5:
+                    _funnel["volume_ge_5"] += 1
+                    if _broke_out and sc >= 52:
+                        _funnel["price_breakout"] += 1
 
         ent = s.get("entry", 0)
         kl  = f"₹{ent:,.0f}" if ent else "—"
@@ -1543,7 +1547,10 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
     out["reversal_watch"].sort(key=lambda x: -x["score"])
     out["breakout_candidates"] = out["breakout_candidates"][:n]
     out["breakdown_watch"]     = out["breakdown_watch"][:n]
-    out["reversal_watch"]      = out["reversal_watch"][:n]
+    # Owner (Dec 2026): top n bullish + top n bearish, so one side can't crowd out the other.
+    _rv = out["reversal_watch"]
+    out["reversal_watch"] = ([p for p in _rv if "Bearish" not in p["signal_type"]][:n]
+                             + [p for p in _rv if "Bearish" in p["signal_type"]][:n])
     # Gate-strip inputs on the page: how many names the scan covered and
     # how many it actually scored. Older persisted snapshots lack these keys.
     out["n_universe"] = len(_UNIV)
@@ -1593,7 +1600,7 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
     if _counts["breakout_candidates"] == 0:
         _log.warning(
             "cache._tomorrow_watchlist breakout funnel: eligible=%d → BUY/STRONG BUY=%d "
-            "→ score>=52=%d → momentum>=8=%d → volume>=5=%d → above 20-day high=%d",
+            "→ momentum>=8=%d → volume>=5=%d → above 20-day high (score>=52)=%d",
             *_funnel.values(),
         )
 
@@ -1624,6 +1631,11 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
                 out["point_in_time"]["ledger_skipped"] = (
                     f"scan too degraded (scored {out.get('n_scored')} of {out.get('n_universe')})")
                 raise RuntimeError(out["point_in_time"]["ledger_skipped"])
+        else:
+            # Mid-session a live fallback scan prices intraday bars: don't log those as picks.
+            from analysis.verdict_ledger import last_closed_session, session_date
+            if session_date() != last_closed_session():
+                raise RuntimeError("market open: tomorrow watchlist not logged mid-session")
         from analysis.verdict_ledger import log_verdict as _vl_log
         from analysis.final_verdict import combine as _fv_combine
         # Each pick carries its bucket as a "tw:<bucket>" signal tag, so the
@@ -1678,33 +1690,18 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
 
 _TW_KV_KEY  = "tomorrow_watchlist_snapshot"
 _TW_KV_USER = "_system"           # not per-user — one shared scan result
-_TW_MAX_AGE_SECONDS = 6 * 3600    # 6h — this is an EOD/next-session scan, not intraday;
-                                  # a once-daily cron has a lot more slack than Top Picks'
-                                  # 15-min cadence, so a generous window here is correct,
-                                  # not sloppy — see warm-tomorrow-watchlist.yml schedule.
-_TW_CLOSE_GRACE = datetime.timedelta(hours=3)   # post-close warm job lands within this
-
-
 def _tw_snapshot_current(gen_at, now: "datetime.datetime | None" = None) -> bool:
-    """True when a Tomorrow's Watchlist snapshot still describes the latest
-    closed session.
+    """True when a Tomorrow's Watchlist snapshot was made for the next session
+    still to trade: the one after the latest closed session.
 
-    Age alone was wrong for an EOD scan: past 6h every night after ~22:00 IST,
-    and across weekends and holidays, a perfectly current snapshot was thrown
-    away for a live scan that comes back empty on Streamlit Cloud. Current =
-    under _TW_MAX_AGE_SECONDS old, OR the session it priced (last closed
-    session at scan time) is the latest closed session, allowing
-    _TW_CLOSE_GRACE after the close for the warm job to run.
+    No age window or post-close grace: both let a list made for a session that
+    has already traded (Mon 16:30 list, opened Tue after the close) pass as
+    "next session", queueing orders a day late on old prices. Weekends and
+    holidays stay current because the latest closed session doesn't move.
     """
-    from utils.snapshot_time import parse_snapshot_timestamp
-    from analysis.verdict_ledger import last_closed_session
-    ts = parse_snapshot_timestamp(gen_at)
-    if ts is None:
-        return False
-    now = now or datetime.datetime.now(datetime.timezone.utc)
-    if 0 <= (now - ts).total_seconds() <= _TW_MAX_AGE_SECONDS:
-        return True
-    return last_closed_session(ts) >= last_closed_session(now - _TW_CLOSE_GRACE)
+    from analysis.verdict_ledger import horizon_target_date, last_closed_session
+    made_for = tw_for_session(gen_at)
+    return made_for is not None and made_for == horizon_target_date(last_closed_session(now), 1)
 
 
 def tw_for_session(gen_at) -> "datetime.date | None":

@@ -181,7 +181,10 @@ def main() -> int:
     }
     # Keep the list being traded today: Today's "My lists" shows it until the next open.
     _prev = store.kv_get(_KV_KEY, user_id=_KV_USER)
-    if isinstance(_prev, dict) and _prev.get("data"):
+    # Only on a new session's list: a same-session re-run would overwrite :prev with this list.
+    from dashboard.shared.cache import tw_for_session
+    if (isinstance(_prev, dict) and _prev.get("data")
+            and tw_for_session(_prev.get("generated_at")) != tw_for_session(snapshot["generated_at"])):
         store.kv_set(_KV_KEY + ":prev", _prev, user_id=_KV_USER)
     ok = store.kv_set(_KV_KEY, snapshot, user_id=_KV_USER)
     if ok:
