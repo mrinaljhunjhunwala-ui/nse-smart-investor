@@ -69,13 +69,22 @@ def today_rupees(price: float, qty: float, chg_pct: Optional[float]) -> Optional
     return qty * price * chg_pct / (100.0 + chg_pct)
 
 
+def contrib_pcts(pnls: List[float], invested: float) -> List[Optional[float]]:
+    """Each holding's share (%) of the book's total P&L. All None when the total
+    is under 1% of invested: a near-zero denominator gave +5000% shares (audit 2026-12)."""
+    tot = sum(pnls)
+    if not invested or abs(tot) < 0.01 * invested:
+        return [None] * len(pnls)
+    return [p / tot * 100.0 for p in pnls]
+
+
 @dataclass
 class HoldingResult:
     ticker:         str
     quantity:       float
     avg_buy_price:  float
     date_bought:    str
-    current_price:  float
+    current_price:  Optional[float]   # None (with value/pnl/stop/target) when the price fetch failed
     invested:       float           # quantity × avg_buy_price
     current_value:  float           # quantity × current_price
     pnl:            float           # current_value - invested
@@ -465,11 +474,12 @@ class PortfolioManager:
                 quantity      = qty,
                 avg_buy_price = avg_price,
                 date_bought   = date_bought,
-                current_price = 0.0,
+                # Unpriced: None, not a made-up break-even (audit 2026-12).
+                current_price = None,
                 invested      = invested,
-                current_value = invested,   # assume break-even on error
-                pnl           = 0.0,
-                pnl_pct       = 0.0,
+                current_value = None,
+                pnl           = None,
+                pnl_pct       = None,
                 today_chg_pct = None,
                 days_held     = days_held,
                 # Not a HOLD call: no data. A fake "HOLD 50/90" was counted in the posture
@@ -485,9 +495,9 @@ class PortfolioManager:
                     "Please check the ticker symbol."
                 ),
                 sector        = "Unknown",
-                stop_loss     = avg_price * 0.92,
-                target        = avg_price * 1.15,
-                risk_reward   = 1.875,
+                stop_loss     = None,
+                target        = None,
+                risk_reward   = None,
                 error         = str(e),
             )
 
@@ -518,11 +528,12 @@ class PortfolioManager:
         print("─" * 60)
         for h in summary.holdings:
             today_str = f"{h.today_chg_pct:+.1f}%" if h.today_chg_pct is not None else "—"
-            pnl_str   = f"{'+' if h.pnl_pct >= 0 else ''}{h.pnl_pct:.1f}%"
+            pnl_str   = f"{h.pnl_pct:+.1f}%" if h.pnl_pct is not None else "—"
+            now_str   = f"₹{h.current_price:,.0f}" if h.current_price is not None else "—"
             score_str = f"{h.score:.0f} [{h.grade}]"
             print(
                 f"  {h.ticker.replace('.NS',''):<12} {h.quantity:>6.0f} "
-                f"₹{h.avg_buy_price:>7,.0f} ₹{h.current_price:>7,.0f} "
+                f"₹{h.avg_buy_price:>7,.0f} {now_str:>8} "
                 f"{today_str:>7} {pnl_str:>7} {score_str:>8}  {h.signal}"
             )
         print("─" * 60)
@@ -559,6 +570,9 @@ class PortfolioManager:
             "stop_loss", "target", "risk_reward", "sector", "headline",
         ]
 
+        def _r(v, n):
+            return None if v is None else round(v, n)
+
         with open(output_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
@@ -568,12 +582,12 @@ class PortfolioManager:
                     "quantity":       h.quantity,
                     "avg_buy_price":  round(h.avg_buy_price,  2),
                     "date_bought":    h.date_bought,
-                    "current_price":  round(h.current_price,  2),
+                    "current_price":  _r(h.current_price,  2),
                     "invested":       round(h.invested,        2),
-                    "current_value":  round(h.current_value,  2),
-                    "pnl":            round(h.pnl,             2),
-                    "pnl_pct":        round(h.pnl_pct,         2),
-                    "today_chg_pct":  round(h.today_chg_pct,  2),   # PM3
+                    "current_value":  _r(h.current_value,  2),
+                    "pnl":            _r(h.pnl,             2),
+                    "pnl_pct":        _r(h.pnl_pct,         2),
+                    "today_chg_pct":  _r(h.today_chg_pct,  2),   # PM3
                     "days_held":      h.days_held,
                     "score":          round(h.score,           1),
                     "grade":          h.grade,
@@ -584,9 +598,9 @@ class PortfolioManager:
                         .replace("🟡", "YELLOW")
                         .replace("🔴", "RED")
                     ),
-                    "stop_loss":      round(h.stop_loss,       2),
-                    "target":         round(h.target,          2),
-                    "risk_reward":    round(h.risk_reward,     2),
+                    "stop_loss":      _r(h.stop_loss,       2),
+                    "target":         _r(h.target,          2),
+                    "risk_reward":    _r(h.risk_reward,     2),
                     "sector":         h.sector,
                     "headline":       h.headline,
                 })

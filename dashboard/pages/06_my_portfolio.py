@@ -374,34 +374,16 @@ if _csv_source is not None:
         _live_prices = _portfolio_live_prices(_port_tickers)
         with _live_col:
             # Name the price relay (Angel One via the VM) when it priced the holdings.
-            from utils.live_price import relay_source_label as _relay_lbl
-            _lp_src = _relay_lbl(_live_prices or {})
+            import utils.live_price as _lp_mod
+            if not hasattr(_lp_mod, "relay_source_label"):   # stale module after Cloud in-place redeploy
+                import importlib
+                _lp_mod = importlib.reload(_lp_mod)
+            _lp_src = _lp_mod.relay_source_label(_live_prices or {})
             st.caption("Live prices refresh every 60 s; scores every 5 min."
                        + (f" Prices: {_lp_src}." if _lp_src else ""))
-        if _live_prices:
-            _total_today_pnl   = 0.0
-            _total_overall_pnl = 0.0
-            _total_port_value  = 0.0
-            _total_invested    = 0.0
-            _n_priced = 0
-            for _row in _port_csv.itertuples():
-                _sym = _row.ticker if str(_row.ticker).endswith((".NS", ".BO")) else f"{_row.ticker}.NS"
-                _lp  = _live_prices.get(_sym, {})
-                _cur = _lp.get("price")
-                _qty = getattr(_row, "quantity", 1)
-                _buy = getattr(_row, "avg_buy_price", 0)
-                if _cur:
-                    _n_priced += 1
-                    # No prev close -> leave this holding out of today's change (don't fake 0).
-                    if _lp.get("prev"):
-                        _total_today_pnl += (_cur - _lp["prev"]) * _qty
-                    _total_overall_pnl += (_cur - _buy) * _qty
-                    _total_port_value  += _cur * _qty
-                    _total_invested    += _buy * _qty
-            if _n_priced < len(_port_csv):
-                st.caption(f"⚠️ {_n_priced} of {len(_port_csv)} holdings priced — "
-                           "the rest are left out of today's change.")
-        else:
+        # Today's ₹ move is summed from the scored holdings further down, so it
+        # covers exactly the holdings in the NAV (audit 2026-12).
+        if not _live_prices:
             st.caption("⚠️ Live prices unavailable — trying again. Showing scored data below once ready.")
     except Exception as _e:
         st.caption(f"Live price strip skipped: {_e}")
@@ -414,10 +396,35 @@ if _csv_source is not None:
     _pm_tmp_csv_path = None
     with st.spinner("Scoring your portfolio (parallel)… ~10–20 s for 5–10 stocks"):
         try:
-            from analysis.portfolio_manager import PortfolioManager, today_rupees
+            import analysis.portfolio_manager as _pm_mod
+            if not hasattr(_pm_mod, "contrib_pcts"):   # stale module after Cloud in-place redeploy
+                import importlib
+                _pm_mod = importlib.reload(_pm_mod)
+            PortfolioManager, today_rupees = _pm_mod.PortfolioManager, _pm_mod.today_rupees
+            contrib_pcts = _pm_mod.contrib_pcts
+            from dashboard.shared.cache import holding_split_bonus
             _pm_tmp_csv_path = _holdings_csv_tmpfile(_csv_source)
             pm = PortfolioManager(_pm_tmp_csv_path)
             summary = pm.mark_to_market(parallel=True)
+
+            # Today's ₹ move over the priced (NAV) holdings only; None, not ₹0,
+            # when no holding has a previous close.
+            from utils.nse_holidays import is_trading_day as _is_td
+            from utils.snapshot_time import ist_now as _ist_now_d
+            _now_d = _ist_now_d()
+            # Weekend / holiday / pre-open: the change is the last session's, not today's.
+            _day_lbl = ("today" if _is_td(_now_d.date()) and _now_d.strftime("%H:%M") >= "09:15"
+                        else "last session")
+            _priced_h = [h for h in summary.holdings if not h.error]
+            _today_vals = [v for v in (today_rupees(h.current_price, h.quantity, h.today_chg_pct)
+                                       for h in _priced_h) if v is not None]
+            _total_today_pnl = sum(_today_vals) if _today_vals else None
+            if summary.errored_tickers:
+                st.caption(f"⚠️ {len(summary.errored_tickers)} holding(s) not priced, left out of totals: "
+                           + ", ".join(t.replace(".NS", "") for t in summary.errored_tickers))
+            if _priced_h and len(_today_vals) < len(_priced_h):
+                st.caption(f"{len(_today_vals)} of {len(_priced_h)} priced holdings have a previous close; "
+                           f"the {_day_lbl} change covers only those.")
 
             pnl_sign  = "+" if summary.total_pnl >= 0 else ""
             pnl_color = "var(--bull)" if summary.total_pnl >= 0 else "var(--bear)"
@@ -466,7 +473,7 @@ if _csv_source is not None:
                 _nav_delta = (
                     f'<span style="color:{"var(--bull)" if _nav_up else "var(--bear)"}">'
                     f'{"▲" if _nav_up else "▼"} ₹{_fmt_inr(abs(_total_today_pnl), 0)}</span>'
-                    '<span style="color:var(--dim)"> today</span>')
+                    f'<span style="color:var(--dim)"> {_day_lbl}</span>')
             else:
                 _nav_delta = f'<span style="color:{_pn_col}">{_pn_sign}₹{_fmt_inr(summary.total_pnl, 0)}</span>'
             st.markdown(
@@ -622,9 +629,9 @@ if _csv_source is not None:
                 if _h_sort == "Action (buy→exit)":
                     _hold_sorted.sort(key=lambda h: _ACT_ORDER.get(h.action, 9))
                 elif _h_sort == "Total P&L (high→low)":
-                    _hold_sorted.sort(key=lambda h: -h.pnl)
+                    _hold_sorted.sort(key=lambda h: (h.pnl is None, -(h.pnl or 0)))
                 elif _h_sort == "Total P&L (low→high)":
-                    _hold_sorted.sort(key=lambda h: h.pnl)
+                    _hold_sorted.sort(key=lambda h: (h.pnl is None, h.pnl or 0))
                 elif _h_sort == "Today's change":
                     _hold_sorted.sort(
                         key=lambda h: (h.today_chg_pct is None, -(h.today_chg_pct or 0))
@@ -632,7 +639,7 @@ if _csv_source is not None:
                 elif _h_sort == "Score (best first)":
                     _hold_sorted.sort(key=lambda h: -getattr(h, "score", 0))
                 elif _h_sort == "Value (high→low)":
-                    _hold_sorted.sort(key=lambda h: -(h.current_price * h.quantity))
+                    _hold_sorted.sort(key=lambda h: (h.current_price is None, -((h.current_price or 0) * h.quantity)))
             except Exception as _sort_e:
                 import logging; logging.getLogger("dashboard.my_portfolio").debug("Holdings sort failed (%s): %s — using default order", _h_sort, _sort_e)
                 _hold_sorted = list(summary.holdings)
@@ -776,7 +783,8 @@ if _csv_source is not None:
                 "Holding detail & actions", options=list(range(len(_hold_sorted))),
                 format_func=lambda i: (f"{_hold_sorted[i].ticker.replace('.NS', '')} · "
                                        f"{_display_label(_hold_sorted[i].action)} · "
-                                       f"{_hold_sorted[i].pnl_pct:+.1f}%"),
+                                       + (f"{_hold_sorted[i].pnl_pct:+.1f}%"
+                                          if _hold_sorted[i].pnl_pct is not None else "not priced")),
                 key="pf_detail") if _hold_sorted else None)
             _hc_grid = st.columns([1.3, 1])
             for _hi, h in ([(0, _hold_sorted[_pf_sel])] if _pf_sel is not None else []):
@@ -784,18 +792,22 @@ if _csv_source is not None:
                     h.action, ("var(--dim)", "var(--sunken)"),
                 )
                 _h_emoji  = _action_emoji(h.action)
-                _h_pnl_c  = "var(--bull)" if h.pnl >= 0 else "var(--bear)"
-                _h_pnl_a  = "▲" if h.pnl >= 0 else "▼"
+                _h_priced = h.current_price is not None and h.pnl is not None
+                _h_pnl_c  = "var(--dim)" if not _h_priced else "var(--bull)" if h.pnl >= 0 else "var(--bear)"
+                _h_pnl_a  = "" if not _h_priced else "▲" if h.pnl >= 0 else "▼"
                 _h_lbl    = h.ticker.replace(".NS", "")
                 _h_inv    = h.avg_buy_price * h.quantity
-                _h_val    = h.current_price * h.quantity
+                _h_val_txt = f"₹{h.current_price * h.quantity:,.0f}" if _h_priced else "— (not priced)"
+                _h_px_txt  = f"₹{h.current_price:,.2f}" if _h_priced else "— not priced"
+                _h_pnl_txt = (f"{_h_pnl_a} ₹{abs(h.pnl):,.0f} ({h.pnl_pct:+.1f}%)" if _h_priced
+                              else "— P&L unknown (no live price)")
                 _h_sl     = h.stop_loss or (h.avg_buy_price * 0.95)
                 _h_tp     = h.target    or (h.avg_buy_price * 1.10)
                 _h_sl_lbl = "SL" if h.stop_loss else "default −5% SL"
                 _h_tp_lbl = "Target" if h.target else "default +10% target"
                 _h_rng    = max(_h_tp - _h_sl, 0.01)
-                _h_cur_pct = min(100, max(0, (h.current_price - _h_sl) / _h_rng * 100))
-                _h_bar_c  = "var(--bull)" if h.current_price >= h.avg_buy_price else "var(--bear)"
+                _h_cur_pct = min(100, max(0, ((h.current_price or 0) - _h_sl) / _h_rng * 100))
+                _h_bar_c  = "var(--bull)" if (h.current_price or 0) >= h.avg_buy_price else "var(--bear)"
                 _h_score_w = min(int(round(h.score * 100 / 90)), 100)  # composite is 0–90 → bar %
                 _h_today  = getattr(h, "today_chg_pct", None)
                 _h_today_c = "var(--bull)" if (_h_today or 0) >= 0 else "var(--bear)"
@@ -807,8 +819,8 @@ if _csv_source is not None:
                 # "Today's Change" box would show if summed across holdings.
                 _h_today_pnl = today_rupees(h.current_price, h.quantity, _h_today)
                 _h_today_txt = (
-                    f"{_h_today:+.2f}% · ₹{_h_today_pnl:+,.0f} today"
-                    if _h_today is not None else ""
+                    f"{_h_today:+.2f}% · ₹{_h_today_pnl:+,.0f} {_day_lbl}"
+                    if _h_today is not None and _h_today_pnl is not None else ""
                 )
                 # DC3 — risk-reward badge, already computed, just unused before
                 _h_rr = getattr(h, "risk_reward", None)
@@ -846,19 +858,19 @@ if _csv_source is not None:
                     f'<div style="width:{_h_score_w}%;height:100%;background:{_h_ac};border-radius:3px"></div>'
                     f'</div></div></div>'
                     f'<div style="font-size:15px;color:var(--ink);margin-bottom:4px">'
-                    f'<b>₹{h.current_price:,.2f}</b>'
+                    f'<b>{_h_px_txt}</b>'
                     f'<span style="font-size:12px;color:{_h_today_c};margin-left:8px;font-weight:600">{_h_today_txt}</span>'
                     f'<span style="font-size:12px;color:var(--ink-mid);margin-left:8px">'
                     f'{h.quantity:.0f} shares · held {h.days_held}d</span>'
                     f'</div>'
                     f'<div style="font-size:12px;color:var(--ink-mid);margin-bottom:6px">'
-                    f'Invested ₹{_h_inv:,.0f} → Now ₹{_h_val:,.0f}'
+                    f'Invested ₹{_h_inv:,.0f} → Now {_h_val_txt}'
                     f'{"  ·  " + _h_rr_txt if _h_rr_txt else ""}'
                     f'</div>'
                     f'<div style="font-size:18px;font-weight:700;color:{_h_pnl_c};margin-bottom:8px">'
-                    f'{_h_pnl_a} ₹{abs(h.pnl):,.0f} ({h.pnl_pct:+.1f}%)'
+                    f'{_h_pnl_txt}'
                     f'</div>'
-                    f'<div style="margin-bottom:6px">'
+                    + (f'<div style="margin-bottom:6px">'
                     f'<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--dim);margin-bottom:2px">'
                     f'<span>{_h_sl_lbl} ₹{_h_sl:,.0f}</span><span>{_h_tp_lbl} ₹{_h_tp:,.0f}</span></div>'
                     f'<div style="width:100%;height:6px;background:var(--hairline);border-radius:3px;position:relative">'
@@ -867,13 +879,22 @@ if _csv_source is not None:
                     f'<div style="position:absolute;left:{_h_cur_pct:.0f}%;transform:translateX(-50%);'
                     f'top:-4px;width:14px;height:14px;background:{_h_bar_c};border-radius:50%;'
                     f'border:2px solid var(--ink)"></div>'
-                    f'</div></div>'
-                    f'<div style="font-size:12px;color:var(--ink-mid);margin-top:6px">'
+                    f'</div></div>' if _h_priced else '')   # no made-up SL/target when unpriced
+                    + f'<div style="font-size:12px;color:var(--ink-mid);margin-top:6px">'
                     f'{_html.escape(str(h.headline))}</div>'
                     f'</div>'
                 )
                 with _hc_grid[_hi % 2]:
                     st.markdown(_h_html, unsafe_allow_html=True)
+                    # Split/bonus since purchase (or the last year): the CSV qty/avg are pre-split.
+                    try:
+                        _sb_since = str(h.date_bought or "")[:10]
+                        _dt.date.fromisoformat(_sb_since)
+                    except ValueError:
+                        _sb_since = (_dt.date.today() - _dt.timedelta(days=365)).isoformat()
+                    for _sb in holding_split_bonus(h.ticker, _sb_since):
+                        st.warning(f"Split/bonus on {_sb['exdate']} ({_sb['ratio']}) — update quantity "
+                                   "and average price, the P&L shown may be wrong.")
                     _hb1, _hb2, _hb3 = st.columns(3)
                     with _hb1:
                         if st.button(f"📊 Analyze", key=f"ph_an_{h.ticker}",
@@ -968,7 +989,7 @@ if _csv_source is not None:
             _db_map = {}
             for _hr in getattr(pm, "holdings_raw", []) or []:
                 _rt = str(_hr.get("ticker", "")).strip().upper()
-                if _rt and not _rt.endswith(".NS"):
+                if _rt and not _rt.endswith((".NS", ".BO")):
                     _rt += ".NS"
                 if _rt:
                     _db_map[_rt] = _hr.get("date_bought")
@@ -1435,9 +1456,9 @@ if _csv_source is not None:
             )
             try:
                 _conc_holdings = []
-                _tot_val = sum(max(h.current_price * h.quantity, 0) for h in summary.holdings)
+                _tot_val = sum(max(h.current_price * h.quantity, 0) for h in summary.holdings if not h.error)
                 if _tot_val > 0:
-                    for h in summary.holdings:
+                    for h in (h for h in summary.holdings if not h.error):
                         _w = (h.current_price * h.quantity) / _tot_val * 100
                         _row = {"ticker": h.ticker.replace(".NS", ""), "weight_pct": _w}
                         _sec = getattr(h, "sector", None)
@@ -1605,19 +1626,18 @@ if _csv_source is not None:
                 _ir6_rows = []
                 _tot_pnl = 0.0
                 for _h in summary.holdings:
+                    if _h.error:
+                        continue
                     _pnl = float(getattr(_h, "pnl", 0.0) or 0.0)
                     _tot_pnl += _pnl
                     _ir6_rows.append({
                         "Stock": _h.ticker.replace(".NS", ""),
                         "P&L (₹)": _pnl,
                     })
-                if _ir6_rows and abs(_tot_pnl) > 1e-6:
-                    for _row in _ir6_rows:
-                        _row["Contrib %"] = round(
-                            _row["P&L (₹)"] / _tot_pnl * 100.0, 2)
-                elif _ir6_rows:
-                    for _row in _ir6_rows:
-                        _row["Contrib %"] = 0.0
+                # Near-zero book P&L makes shares explode (+5000%): show "—" instead.
+                for _row, _cp in zip(_ir6_rows, contrib_pcts([r["P&L (₹)"] for r in _ir6_rows],
+                                                              summary.total_invested)):
+                    _row["Contrib %"] = "—" if _cp is None else f"{_cp:.1f}%"
 
                 # Merge in risk contribution from _rr where available.
                 _rc_map = {}
@@ -1651,7 +1671,7 @@ if _csv_source is not None:
                                 "gain": _TK["bull"], "loss": _TK["bear"],
                                 "flat": _TK["dim"],
                             },
-                            hover_data={"Contrib %": ":.1f", "_tone": False},
+                            hover_data={"Contrib %": True, "_tone": False},
                             title=None,
                         )
                         _fig_cr.add_vline(
@@ -1720,6 +1740,8 @@ if _csv_source is not None:
             if summary.best_holding:
                 bh = summary.best_holding
                 with bw_cols[0]:
+                    _bsign = "+" if bh.pnl_pct >= 0 else ""
+                    _bh_color = "var(--bull)" if bh.pnl_pct >= 0 else "var(--bear)"
                     _bh_body = (
                         f'<div style="font-size:11px;color:var(--dim);'
                         f'letter-spacing:.12em;text-transform:uppercase;'
@@ -1727,10 +1749,10 @@ if _csv_source is not None:
                         f'<div style="font-size:16px;font-weight:700;color:var(--ink);'
                         f'margin-top:4px">{bh.ticker.replace(".NS", "")}</div>'
                         f'<div style="font-family:var(--font-mono);font-size:14px;'
-                        f'color:var(--bull);font-weight:600;margin-top:2px">'
-                        f'+{bh.pnl_pct:.1f}% · ₹+{bh.pnl:,.0f}</div>'
+                        f'color:{_bh_color};font-weight:600;margin-top:2px">'
+                        f'{_bsign}{bh.pnl_pct:.1f}% · ₹{_bsign}{bh.pnl:,.0f}</div>'
                     )
-                    st.markdown(_bw_panel(_bh_body, kind="flat", tone="bull",
+                    st.markdown(_bw_panel(_bh_body, kind="flat", tone="bull" if bh.pnl_pct >= 0 else "bear",
                                           margin="6px 0"),
                                 unsafe_allow_html=True)
             if summary.worst_holding:
@@ -1760,8 +1782,8 @@ if _csv_source is not None:
                 "Qty":      h.quantity,
                 "Buy Price": h.avg_buy_price,
                 "Current":  h.current_price,
-                "P&L (₹)":  round(h.pnl, 2),
-                "P&L (%)":  round(h.pnl_pct, 2),
+                "P&L (₹)":  None if h.pnl is None else round(h.pnl, 2),
+                "P&L (%)":  None if h.pnl_pct is None else round(h.pnl_pct, 2),
                 "Score":    h.score,
                 "Grade":    h.grade,
                 "Action":   h.action,   # internal string kept in CSV

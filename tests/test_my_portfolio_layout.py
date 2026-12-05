@@ -91,7 +91,7 @@ def test_portfolio_layout_sections_render():
     assert "Portfolio posture" in html
     assert "Sector allocation" in html and "alloc-row" in html
     # Today's move (+20 +-25 +20 = +15) lands on the NAV tile.
-    assert "today" in html
+    assert "today" in html or "last session" in html     # weekend/holiday label
     # One selected holding card, not one per holding.
     assert html.count('class="holding-card') == 1
     assert any("Holding detail" in s.label for s in at.selectbox)
