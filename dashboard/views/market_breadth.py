@@ -242,14 +242,15 @@ def render() -> None:
                     rows.append({
                         "Ticker":    t,
                         "Price":     round(q["price"],     2),
-                        "Day (%)":   round(q["chg_pct"],   2),
+                        "Day (%)":   round(q["chg_pct"],   2) if q.get("chg_pct") is not None else None,
                         "Prev":      round(q["prev_close"], 2),
+                        "eod":       bool(q.get("eod")),
                         "Vol Ratio": 1.0,
                     })
                 except Exception as e:
                     _log.debug("overview: failed to build row for %s: %s", t, e)
                     continue
-            return pd.DataFrame(rows).sort_values("Day (%)", ascending=False) if rows else pd.DataFrame()
+            return pd.DataFrame(rows) if rows else pd.DataFrame()
 
         if _mo_refresh_clicked:
             get_top_movers.clear()
@@ -257,8 +258,11 @@ def render() -> None:
         with st.spinner("Fetching NSE broad movers (~750 stocks)…"):
             movers = get_top_movers()
             if not movers.empty:
-                top5 = movers.head(5)
-                bot5 = movers.tail(5)
+                # Live quotes with a known change only; gainers need chg>0, losers chg<0.
+                _mv = movers.dropna(subset=["Day (%)"])
+                _mv = _mv[~_mv["eod"].astype(bool)].sort_values("Day (%)", ascending=False)
+                top5 = _mv[_mv["Day (%)"] > 0].head(5)
+                bot5 = _mv[_mv["Day (%)"] < 0].tail(5).iloc[::-1]
                 m1, m2 = st.columns(2)
 
                 def _mover_row(row, is_gain: bool):
@@ -267,7 +271,7 @@ def render() -> None:
                     tick  = row["Ticker"]
                     short = tick.replace(".NS", "")
                     color = "var(--bull)" if is_gain else "var(--bear)"
-                    sign  = "+" if is_gain else ""
+                    sign  = "+" if chg > 0 else ""
                     card_cls = "card-green" if is_gain else "card-red"
                     st.markdown(
                         f'<div class="{card_cls}" style="padding:8px 14px;margin-bottom:4px">'
@@ -302,12 +306,17 @@ def render() -> None:
                             st.session_state.setdefault("watchlist", []).append(tick)
                         st.toast(f"{short} added to watchlist ✓")
 
+                # "Today" only when NSE has opened today; otherwise these are the last session's moves.
+                from utils.nse_holidays import is_trading_day as _itd0
+                from utils.snapshot_time import ist_now as _now0
+                _n0 = _now0()
+                _asof = "Today" if (_itd0(_n0.date()) and _n0.hour * 60 + _n0.minute >= 9 * 60 + 15)                     else "(last session)"
                 with m1:
-                    st.markdown("**📈 Top Gainers Today**")
+                    st.markdown(f"**📈 Top Gainers {_asof}**")
                     for _, row in top5.iterrows():
                         _mover_row(row, is_gain=True)
                 with m2:
-                    st.markdown("**📉 Top Losers Today**")
+                    st.markdown(f"**📉 Top Losers {_asof}**")
                     for _, row in bot5.iterrows():
                         _mover_row(row, is_gain=False)
             else:
@@ -514,19 +523,17 @@ def render() -> None:
             ), unsafe_allow_html=True)
         else:
             _adv, _dec = breadth["advance"], breadth["decline"]
-            pct200 = breadth["pct_above_200"]
-            if pct200 >= 70:
-                _b_label, _b_tone, _b_note = ("Strong breadth", "bull",
-                                              "Most of the index trades above its 200-day average: a broad uptrend.")
-            elif pct200 >= 50:
-                _b_label, _b_tone, _b_note = ("Moderate breadth", "amber",
-                                              "More than half above the 200-day average; leadership is narrower.")
-            elif pct200 >= 30:
-                _b_label, _b_tone, _b_note = ("Weakening breadth", "accent",
-                                              "Over half below the 200-day average; historically a higher-drawdown regime.")
+            # Label this panel from the advancers' share (what it shows); the 200-DMA
+            # read lives in the "Above moving averages" panel.
+            _adv_share = _adv / max(_adv + _dec, 1) * 100
+            if _adv_share >= 65:
+                _b_label, _b_note = "Broad advance", "Most stocks rose in the last session."
+            elif _adv_share >= 50:
+                _b_label, _b_note = "Slightly positive", "A few more stocks rose than fell in the last session."
+            elif _adv_share > 35:
+                _b_label, _b_note = "Slightly negative", "A few more stocks fell than rose in the last session."
             else:
-                _b_label, _b_tone, _b_note = ("Weak breadth", "bear",
-                                              "Most of the index below the 200-day average: a broad downtrend.")
+                _b_label, _b_note = "Broad decline", "Most stocks fell in the last session."
 
             st.markdown(section_header(
                 "Market breadth",
@@ -539,7 +546,8 @@ def render() -> None:
                 f'<div class="breadth-h" role="heading" aria-level="3">{_b_label}</div>'
                 f'<div class="gauge-row">{breadth_gauge(_adv / max(_adv + _dec, 1))}<div>'
                 f'<div class="gauge-num">{_adv} : {_dec}</div>'
-                f'<div class="gauge-sub">advances : declines · {breadth["ad_ratio"]:.2f} A/D ratio</div>'
+                f'<div class="gauge-sub">advances : declines · {breadth["ad_ratio"]:.2f} A/D ratio'
+                f'{" · " + str(breadth["unchanged"]) + " unchanged" if breadth.get("unchanged") else ""}</div>'
                 f'<div class="gauge-note">{_b_note}</div></div></div>'
                 '<div class="b-stats">'
                 f'<div class="b-stat"><div class="b-stat-k">Near 52-w high</div>'
@@ -600,6 +608,14 @@ def render() -> None:
                 return "—" if pd.isna(v) else f"{'+' if v >= 0 else '−'}₹{abs(v):,.0f} Cr"
 
             _fii_sum, _dii_sum = _flows["fii_net"].sum(), _flows["dii_net"].sum()
+            import datetime as _dtm
+            from utils.nse_holidays import is_trading_day as _itd
+            from utils.snapshot_time import ist_now as _ist_now_
+            _last_flow = _flows["date"].max().date()
+            _age, _dd = 0, _last_flow
+            while _dd < _ist_now_().date():
+                _dd += _dtm.timedelta(days=1)
+                _age += 1 if _itd(_dd) else 0
             _sessions = [
                 (d.strftime("%d %b"), None if pd.isna(f) else float(f), None if pd.isna(x) else float(x))
                 for d, f, x in zip(_flows["date"], _flows["fii_net"], _flows["dii_net"])
@@ -617,3 +633,6 @@ def render() -> None:
                 "</div></div>",
                 unsafe_allow_html=True,
             )
+            st.caption(f"As of {_last_flow:%d %b %Y} (latest stored session).")
+            if _age > 3:
+                st.warning(f"The newest FII / DII figures are {_age} trading days old; treat this panel as stale.")

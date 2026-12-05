@@ -150,11 +150,15 @@ def compute_market_breadth(tickers: tuple):
                 _log.debug("chart_helpers.%s degraded: %s", "_fetch_one", _e)
                 pass
 
-    adv = dec = above_20 = above_50 = above_200 = near_hi = near_lo = counted = 0
+    adv = dec = unch = above_20 = above_50 = above_200 = near_hi = near_lo = counted = 0
+    # Stocks whose last bar is on a different day than most (halted / stale) would
+    # compare the wrong sessions, so they are left out of the count.
+    _last_days = [df.index[-1].date() for df in data_map.values() if len(df) >= 10]
+    _mode_day = max(set(_last_days), key=_last_days.count) if _last_days else None
     for t in tickers_list:
         try:
             df = data_map.get(t)
-            if df is None or len(df) < 10:
+            if df is None or len(df) < 10 or df.index[-1].date() != _mode_day:
                 continue
             close = df["Close"]
             curr  = float(close.iloc[-1])
@@ -162,8 +166,10 @@ def compute_market_breadth(tickers: tuple):
             counted += 1
             if curr > prev:
                 adv += 1
-            else:
+            elif curr < prev:
                 dec += 1
+            else:
+                unch += 1
             if len(df) >= 20 and curr > float(close.rolling(20).mean().iloc[-1]):
                 above_20 += 1
             if len(df) >= 50 and curr > float(close.rolling(50).mean().iloc[-1]):
@@ -184,6 +190,7 @@ def compute_market_breadth(tickers: tuple):
     return {
         "advance":       adv,
         "decline":       dec,
+        "unchanged":     unch,
         "total":         counted,
         "ad_ratio":      round(adv / max(dec, 1), 2),
         "pct_above_20":  round(above_20  / n * 100, 1),

@@ -132,9 +132,12 @@ def render() -> None:
     # card can render a coloured rail matching the semantic meaning of the
     # regime -- bull green for broad participation, bear red for distribution,
     # amber for the two mixed regimes, neutral grey for undetermined.
-    _fii_5 = _5d["fii_net"].sum()
-    _dii_5 = _5d["dii_net"].sum()
-    if _fii_5 > 0 and _dii_5 > 0:
+    _rg_rows, _rg_span, _rg_warn = _fd.regime_window(_df)
+    _fii_5 = _rg_rows["fii_net"].sum()
+    _dii_5 = _rg_rows["dii_net"].sum()
+    if _rg_warn:
+        _rg_icon, _rg_title, _rg_body, _rg_rail = ("⚠️", "No current read", _rg_warn, "var(--amber)")
+    elif _fii_5 > 0 and _dii_5 > 0:
         _rg_icon, _rg_title, _rg_body, _rg_rail = (
             "🟢", "Broad participation",
             "Both FII and DII net buyers this week. Rallies tend to be persistent in this regime.",
@@ -181,7 +184,8 @@ def render() -> None:
         f'<div style="font-size:13.5px;color:var(--ink-mid);line-height:1.55;max-width:70ch">'
         f'{_rg_body}</div>'
         f'<div style="font-family:var(--font-mono);font-size:11px;color:var(--faint);'
-        f'margin-top:8px">FII 5d net {_fii_5:+,.0f} Cr · DII 5d net {_dii_5:+,.0f} Cr</div>'
+        f'margin-top:8px">{"" if _rg_warn else f"FII 5d net {_fii_5:+,.0f} Cr · DII 5d net {_dii_5:+,.0f} Cr · "}'
+        f'{_rg_span}</div>'
         f'</div>',
         unsafe_allow_html=True,
     )

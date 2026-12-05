@@ -58,7 +58,7 @@ def test_breadth_panels_render(_stubs):
     assert not at.exception, at.exception
     html = _html(at)
     assert 'class="breadth-gauge"' in html and "34 : 16" in html and "2.12 A/D ratio" in html
-    assert "Moderate breadth" in html
+    assert "Broad advance" in html
     # Absolute 0-100 track: 76% renders at 76% width, not scaled to the peak.
     assert "Above 20-DMA" in html and "width:76.0%" in html
     assert "FII &amp; DII activity" in html and html.count('class="flow-col"') == 10

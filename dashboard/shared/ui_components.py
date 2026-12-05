@@ -1598,7 +1598,9 @@ def ticker_table(rows: list) -> str:
 
     body = []
     for r in rows:
-        pct = float(r.get("chg_pct") or 0.0)
+        _raw = r.get("chg_pct")
+        unknown = _raw is None or _raw != _raw  # unknown change shows "–", never 0.00%
+        pct = 0.0 if unknown else float(_raw)
         cls = "tk-up" if pct > 0.05 else "tk-dn" if pct < -0.05 else "tk-flat"
         flash = {"up": ' class="tk-flash-up"', "down": ' class="tk-flash-dn"'}.get(r.get("flash"), "")
         vwap = r.get("vwap")
@@ -1610,8 +1612,8 @@ def ticker_table(rows: list) -> str:
             f"<tr{flash}><td><span class=\"sym\">{r['sym']}</span>"
             f"<span class=\"co\">{r.get('sub') or ''}</span></td>"
             f"<td>{_px(r.get('price'))}</td>"
-            f'<td class="{cls}">{float(r.get("chg") or 0.0):+,.2f}</td>'
-            f'<td class="{cls}">{pct:+.2f}%</td>'
+            f'<td class="{cls}">{"–" if unknown else format(float(r.get("chg") or 0.0), "+,.2f")}</td>'
+            f'<td class="{cls}">{"–" if unknown else format(pct, "+.2f") + "%"}</td>'
             f"<td>{fmt_volume(r.get('volume'))}</td>"
             f"<td>{_px(r.get('high'))}</td><td>{_px(r.get('low'))}</td>"
             f"<td>{vwap_html}</td></tr>"
