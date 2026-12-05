@@ -241,3 +241,38 @@ def get_corp_info(symbol: str, use_cache: bool = True) -> dict:
         _last_diagnostics[sym] = diag
         _log.debug("nse_corp_info: fetch failed for %s: %s (extracted_status=%s)", sym, e, sc)
         return {}
+
+
+def _parse_exdate(raw: Any) -> Optional[datetime]:
+    for fmt in ("%d-%b-%Y", "%Y-%m-%d", "%Y%m%d"):
+        try:
+            return datetime.strptime(str(raw).strip()[:11], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def split_bonus_actions(corp_info: dict, since: datetime) -> list:
+    """SPLIT / BONUS corporate actions with an ex-date on or after `since`.
+
+    Pure: works on a get_corp_info() (or bse get_corp_info()) dict. Returns
+    [{"kind": "SPLIT"|"BONUS", "exdate": "YYYY-MM-DD", "ratio": str}], newest first."""
+    out = []
+    items = ((corp_info or {}).get("corporate_actions") or {}).get("data") or []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        purpose = str(it.get("purpose") or it.get("subject") or "")
+        low = purpose.lower()
+        kind = "BONUS" if "bonus" in low else "SPLIT" if ("split" in low or "sub-division" in low) else None
+        ex = _parse_exdate(it.get("exdate") or it.get("exDate") or "")
+        if not kind or ex is None or ex.date() < since.date():
+            continue
+        if kind == "BONUS":
+            m = re.search(r"(\d+)\s*:\s*(\d+)", purpose)
+            ratio = f"{m.group(1)}:{m.group(2)}" if m else "bonus"
+        else:
+            fv = re.findall(r"(?:Rs|Re|₹)\.?\s*(\d+(?:\.\d+)?)", purpose, flags=re.I)
+            ratio = f"face value ₹{fv[0]} → ₹{fv[1]}" if len(fv) >= 2 else "split"
+        out.append({"kind": kind, "exdate": ex.strftime("%Y-%m-%d"), "ratio": ratio})
+    return sorted(out, key=lambda a: a["exdate"], reverse=True)

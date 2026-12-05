@@ -441,6 +441,20 @@ def _picks_live_prices(tickers: tuple) -> dict:
     return {t: d for t, d in (raw or {}).items() if d and d.get("price")}
 
 
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def holding_split_bonus(ticker: str, since_iso: str) -> list:
+    """Split/bonus actions for a holding since since_iso (YYYY-MM-DD); [] on any failure.
+    Cached 6 h: one NSE corp-info call per holding, and the page must survive no network."""
+    import datetime as _dt
+    try:
+        from data.nse_corp_info import get_corp_info, split_bonus_actions
+        sym = ticker.replace(".NS", "").replace(".BO", "")
+        return split_bonus_actions(get_corp_info(sym), _dt.datetime.fromisoformat(since_iso))
+    except Exception as _e:                                     # noqa: BLE001
+        _log.debug("cache.holding_split_bonus(%s): %s", ticker, _e)
+        return []
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Shared helpers
 # ─────────────────────────────────────────────────────────────────────────────
