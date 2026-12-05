@@ -135,3 +135,33 @@ def test_reconcile_survives_missing_history(store, monkeypatch):
         raise OSError("network blocked")
     assert tu.reconcile_paper_exits(account="UT", history_fn=boom) == []
     assert tu.reconcile_paper_exits(account="UT", history_fn=lambda tk: None) == []
+
+
+def test_stop_raised_later_is_not_hit_on_earlier_days(store, monkeypatch):
+    """CUPID, Dec 2026: bought at 389.5, stop later raised to 400 to lock profit.
+    The replay must not apply that stop to days before it existed."""
+    from dashboard.shared import trade_utils as tu
+    monkeypatch.setattr(tu, "paper_account_type", lambda name: "CNC")
+    tid = store.open_trade("CUP.NS", 389.5, 100, 370.0, 542.76, account="UT",
+                           timestamp="2026-11-27T16:00:00")
+    store.edit_trade(tid, sl=400.0)                      # raised later to lock profit...
+    store.kv_delete(store.levels_key(tid))               # ...before edits were recorded
+    frames = {"CUP.NS": _bars([("2026-11-30", 391.55, 422, 389.9, 419.95),
+                               ("2026-12-03", 434, 434.5, 411.15, 429.15)])}
+    assert tu.reconcile_paper_exits(account="UT", history_fn=frames.get) == []
+    assert store.load_by_account("UT").set_index("id").loc[tid, "status"] == "OPEN"
+
+
+def test_edited_stop_replays_only_from_the_edit(store, monkeypatch):
+    from dashboard.shared import trade_utils as tu
+    monkeypatch.setattr(tu, "paper_account_type", lambda name: "CNC")
+    tid = store.open_trade("PVR.NS", 1524.0, 30, 1450.0, 1911.0, account="UT",
+                           timestamp="2026-11-03T20:50:00")
+    store.edit_trade(tid, sl=1650.0)                     # recorded as "now"
+    edited = pd.Timestamp(store.kv_get(store.levels_key(tid))).normalize()
+    later = (edited + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    old = _bars([("2026-11-04", 1530, 1582, 1518, 1577)])
+    assert tu.reconcile_paper_exits(account="UT", history_fn=lambda tk: old) == []
+    both = pd.concat([old, _bars([(later, 1660, 1670, 1640, 1645)])])
+    done = tu.reconcile_paper_exits(account="UT", history_fn=lambda tk: both)
+    assert [d["exit"] for d in done] == [1650.0]          # hit after the edit, at the stop
