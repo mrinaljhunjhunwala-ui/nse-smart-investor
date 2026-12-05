@@ -53,7 +53,8 @@ def run_backfill(*, batch: int = 200, max_passes: int = 50,
 
     vl.ensure_schema()          # unlike the backfills, raises if the DB is unreachable
     attempted: Set[int] = set()
-    totals: Dict[str, object] = {"passes": 0, "scanned": 0, "updated": 0, "outage": False}
+    totals: Dict[str, object] = {"passes": 0, "scanned": 0, "updated": 0, "outage": False,
+                                 "nifty_missing": 0}
     for n in range(1, max_passes + 1):
         stats = vl.backfill_returns(max_rows=batch, attempted=attempted)
         if not stats["scanned"]:
@@ -61,6 +62,7 @@ def run_backfill(*, batch: int = 200, max_passes: int = 50,
         totals["passes"] = n
         totals["scanned"] += stats["scanned"]
         totals["updated"] += stats["updated"]
+        totals["nifty_missing"] += stats.get("nifty_missing", 0)
         log(f"pass {n}: scanned {stats['scanned']}, updated {stats['updated']}, "
             f"tickers fetched {stats['tickers_fetched']}")
         if not stats["tickers_fetched"]:
@@ -70,6 +72,8 @@ def run_backfill(*, batch: int = 200, max_passes: int = 50,
     else:
         log(f"stopped at --max-passes {max_passes}; the rest is picked up next run")
 
+    # Delisted / suspended rows the passes gave up on: settle at the last close.
+    totals["retired_settled"] = vl.settle_retired_rows()["settled"]
     sector = vl.backfill_sector_returns()
     totals["sector_candidates"] = sector["candidates"]
     totals["sector_updated"] = sector["updated"]
@@ -87,6 +91,9 @@ def main(argv: Optional[list] = None) -> int:
     print(f"target: {_target_label(trade_store)}")
     t = run_backfill(batch=args.batch, max_passes=args.max_passes)
     print(f"forward returns: {t['updated']} of {t['scanned']} rows updated in {t['passes']} pass(es)")
+    if t["nifty_missing"]:
+        print(f"left pending:    {t['nifty_missing']} horizon(s) whose NIFTY return was unavailable")
+    print(f"settled at last close (stopped trading): {t['retired_settled']} row(s)")
     print(f"sector returns:  {t['sector_updated']} of {t['sector_candidates']} rows updated")
     return 1 if t["outage"] else 0
 

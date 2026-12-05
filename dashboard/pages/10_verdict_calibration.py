@@ -236,6 +236,16 @@ if _ledger.empty:
     )
     st.stop()
 
+# ── Freshness (audit 2026-12-06 #13) ─────────────────────────────────────────
+_chk = pd.to_datetime(_ledger["checked_at"], errors="coerce").max() if "checked_at" in _ledger else pd.NaT
+_fresh = (f"Outcomes last updated: **{_chk:%d %b %Y %H:%M}**" if pd.notna(_chk)
+          else "Outcomes last updated: **not yet**")
+if "ret_1d" in _ledger.columns and _ledger["ret_1d"].notna().any():
+    _d1 = pd.to_datetime(_ledger.loc[_ledger["ret_1d"].notna(), "logged_date"], errors="coerce").max()
+    if pd.notna(_d1):   # the session whose close settled the newest 1-session result
+        _fresh += f"; latest settled session: **{_vl.horizon_target_date(_d1.date(), 1):%d %b %Y}**"
+st.caption(_fresh)
+
 # ── The answer, in plain words ────────────────────────────────────────────────
 # One card with the registered test's state, before any table: "is the model
 # working?" Uses all sources, like the test itself. Descriptive only.
@@ -245,7 +255,11 @@ if _NEW_API and hasattr(_vl, "plain_summary"):
     _ps_col = f"ret_{_ps_h}d"
     _ps_pending = 0
     if _ps_col in _ledger.columns:
-        _ps_wait = _ledger[_ledger["verdict"].isin(_vl.BULLISH_VERDICTS) & _ledger[_ps_col].isna()]
+        _ps_scope = _ledger[~_ledger["source"].isin(getattr(_vl, "PAUSED_SOURCES", {}))]
+        if hasattr(_vl, "dedupe_picks"):
+            _ps_scope = _vl.dedupe_picks(_ps_scope)
+        _ps_wait = _ps_scope[_ps_scope["verdict"].isin(_vl.BULLISH_VERDICTS) & _ps_scope[_ps_col].isna()
+                             & ~_vl.is_retired(_ps_scope)]
         _ps_pending = int(_ps_wait["logged_date"].nunique())
     _ps = _vl.plain_summary(_ps_res, pending_days=_ps_pending)
     _ps_tone = {"passing": "success", "failing": "warning", "unavailable": "warning"}.get(_ps["state"], "info")
@@ -262,7 +276,8 @@ if _NEW_API and hasattr(_vl, "plain_summary"):
                       text=f"Separate days: {_ps['days']} / {_ps['days_needed']}")
         st.caption(
             f"The test: {_ps_h} sessions (~1 month) after each bullish read, did that day's picks "
-            "beat the Nifty? It answers only once both bars are full. The tables further down are "
+            "beat the Nifty? It answers only once both bars are full. Each stock counts once per day, "
+            "and Momentum Leaders (paused since 2 Dec) is left out. The tables further down are "
             "the detail behind this card."
         )
 
@@ -292,8 +307,10 @@ if hasattr(_vl, "results_by_list"):
         def _pts(v):
             return "—" if pd.isna(v) else f"{v:+.2f}%"
 
+        _paused = getattr(_vl, "PAUSED_SOURCES", {})
         _rbl_show = pd.DataFrame({
-            "List": _rbl["list"],
+            "List": [f"{lab} ({_paused[k.split(':')[0]]})" if k.split(":")[0] in _paused else lab
+                     for lab, k in zip(_rbl["list"], _rbl["list_key"])],
             "What counts as a hit": _rbl["hit_means"],
             "Picks": _rbl[f"picks_{_rbl_h}"],
             "Days": _rbl[f"days_{_rbl_h}"],
@@ -305,7 +322,12 @@ if hasattr(_vl, "results_by_list"):
                 _rbl[f"avg_vs_all_{_rbl_h}"].map(_pts) if f"avg_vs_all_{_rbl_h}" in _rbl else "—"),
         })
         st.dataframe(_rbl_show, hide_index=True, width="stretch")
-        _waiting = int((_rbl["picks_logged"] - _rbl[f"picks_{_rbl_h}"]).sum())
+        _retired = _vl.is_retired(_rbl_rows)
+        _rcol = f"ret_{_rbl_h}d"
+        _r_unsettled = (_retired & _rbl_rows[_rcol].isna()) if _rcol in _rbl_rows else _retired
+        _waiting = max(0, int((_rbl["picks_logged"] - _rbl[f"picks_{_rbl_h}"]).sum())
+                       - int(_r_unsettled.sum()))
+        _r_settled = int((_retired & _rbl_rows[_rcol].notna()).sum()) if _rcol in _rbl_rows else 0
         st.caption(
             f"**Hit** = on a given day, that list's picks went the flagged way against the Nifty over "
             f"the next {_rbl_h} sessions by more than a {_cost:.2f}% round-trip cost: up-lists (Top "
@@ -320,8 +342,12 @@ if hasattr(_vl, "results_by_list"):
             "inside their window. **Avg vs all stocks** compares with the plain average of every "
             "stock the app scans over the same days (each stock weighted equally), a fairer yardstick "
             "than the Nifty, which leans on a few giants. **Watch (not a buy)** rows are the list's "
-            "WATCH reads, kept apart so they never count as buy calls. "
+            "WATCH reads, kept apart so they never count as buy calls. Averages stay blank (—) "
+            "while a list is too early to score, and 'vs all stocks' stays blank when fewer than 80% "
+            "of its picks have that benchmark. "
             "Past model output only, not investment advice."
+            + (f" {_r_settled} pick(s) settled at their last price — the stock stopped trading."
+               if _r_settled else "")
         )
         _rb_days = _rbl.attrs.get("rebuilt_days") or []
         if _rb_days:
@@ -361,7 +387,9 @@ _src_choice = st.selectbox(
     "Source",
     options=[None, *sorted(_by_source, key=lambda s: -_by_source[s])],
     format_func=lambda s: (f"All sources ({len(_ledger):,})" if s is None else
-                           f"{_SOURCE_LABELS.get(s, s.replace('_', ' ').title())} ({_by_source[s]:,})"),
+                           f"{_SOURCE_LABELS.get(s, s.replace('_', ' ').title())} ({_by_source[s]:,})"
+                           + (f" ({getattr(_vl, 'PAUSED_SOURCES', {})[s]})"
+                              if s in getattr(_vl, "PAUSED_SOURCES", {}) else "")),
     key="_cal_source",
     help="Which surface's verdicts to score. Evidence tests and Shadow trades are unaffected.",
 )
@@ -413,12 +441,15 @@ if hasattr(_vl, "live_scorecard"):
             "stock the app scans. WATCH reads are not buys, so they sit in their own row and stay "
             "out of 'all' and 'bullish'. 'Independent periods' groups calls into non-overlapping "
             f"{_lsc_h}-session blocks — the honest sample size. "
-            f"{_lsc['pending']:,} call(s) are still waiting for this horizon to pass."
+            f"{_lsc['pending']:,} call(s) are still waiting for this horizon to pass "
+            "(stocks that stopped trading are not counted as waiting). 'vs all stocks' is blank (—) "
+            "when fewer than 80% of the calls have that benchmark; **N vs all stocks** says how many do."
         )
         _show = _lsc["summary"].rename(columns={
             "side": "Calls", "picks": "Settled", "sessions": "Sessions",
             "independent_periods": "Independent periods", "mean_edge_pct": "Mean edge vs Nifty %",
             "picks_ahead_pct": "Calls ahead %",
+            "n_ew": "N vs all stocks",
             "mean_edge_ew_pct": "Mean edge vs all stocks (equal-weight) %",
             "picks_ahead_ew_pct": "Calls ahead of all stocks %",
             "periods_ahead_pct": "Periods ahead %",
@@ -501,8 +532,9 @@ st.markdown(
 st.caption(
     "For each verdict, what percent of calls were right, and what did "
     "the average call earn vs NIFTY? A win follows the call's direction: "
-    "BUY / WATCH win when the stock rose (beat NIFTY), AVOID wins when it fell "
-    "(lagged NIFTY); HOLD has no win rate. **Win % (raw)** uses the forward return; "
+    "BUY wins when the stock rose (beat NIFTY), AVOID wins when it fell (lagged NIFTY); "
+    "HOLD has no win rate. **Watch (not a buy)** is a keep-an-eye-on read, not a buy call: its "
+    "row is scored the up-way for reference only. **Win % (raw)** uses the forward return; "
     "**Win vs NIFTY %** uses α, counted only over rows "
     "where the NIFTY return is available (**N α**) — α is shown as blank, "
     "not the raw return, when NIFTY is missing. Wilson lower-bound is the "
@@ -578,13 +610,21 @@ else:
     # A brief interpretation line so the user doesn't have to squint.
     _buy_row = _cal[_cal["verdict"].isin(["BUY", "STRONG BUY"])]
     # Internal verdict keys stay as-is; the reader sees descriptive labels.
-    st.dataframe(_cal.assign(verdict=_cal["verdict"].map(_vd_label)), hide_index=True, width="stretch")
+    st.dataframe(_cal.assign(verdict=_cal["verdict"].map(
+        lambda v: "Watch (not a buy)" if v == "WATCH" else _vd_label(v))), hide_index=True, width="stretch")
     if not _buy_row.empty:
-        _bw = _buy_row["Wilson lower % (raw)"].max()
-        _bwn = _buy_row["Wilson lower vs NIFTY %"].max()
-        _ba = _buy_row["α vs NIFTY %"].max()
-        _bd = _buy_row["Wilson lower (days) vs NIFTY %"].max()
-        _bdays_raw = _buy_row["Days"].max()
+        # Audit 2026-12-06 #5: one pooled BUY + STRONG BUY row, not the best of the two.
+        _pool = _vl.calibration_by(
+            group_col="_pool", horizon_days=_horizon_choice, source=_src_choice,
+            ledger=(_vl.dedupe_picks(_ledger_all[_ledger_all["source"] == _src_choice]
+                                     if _src_choice else _ledger_all)
+                    .pipe(lambda d: d[d["verdict"].isin(_vl.BULLISH_VERDICTS)])
+                    .assign(_pool="bullish"))).rename(columns={"n": "N", **_WIN_COLS}).iloc[0]
+        _bw = _pool["Wilson lower % (raw)"]
+        _bwn = _pool["Wilson lower vs NIFTY %"]
+        _ba = _pool["α vs NIFTY %"]
+        _bd = _pool["Wilson lower (days) vs NIFTY %"]
+        _bdays_raw = _pool["Days"]
         _bdays = 0 if pd.isna(_bdays_raw) else int(_bdays_raw)
         _ba_txt = "unavailable" if pd.isna(_ba) else f"{_ba:+.2f}%"
         _bwn_txt = "unavailable" if pd.isna(_bwn) else f"{_bwn:.1f}%"
@@ -592,8 +632,9 @@ else:
         st.caption(
             f"👀 Uptrend / Strong Trend reads at {_horizon_choice} sessions: Wilson-lower raw win "
             f"rate **{_bw:.1f}%**, Wilson-lower win vs NIFTY **{_bwn_txt}** (rows), "
-            f"**{_bd_txt}** counting each of the **{_bdays}** day(s) once; best mean α "
-            f"**{_ba_txt}**. Below 50% means not yet reliably better than a coin flip."
+            f"**{_bd_txt}** counting each of the **{_bdays}** day(s) once; mean α "
+            f"**{_ba_txt}** (both reads pooled, **{int(_pool['N'])}** picks). Below 50% means not yet "
+            "reliably better than a coin flip."
         )
 
 # ── Section A2 — Same calls, split by market regime ──────────────────────────
@@ -634,16 +675,22 @@ st.markdown(
     unsafe_allow_html=True,
 )
 st.caption(
-    "Does higher conviction actually correlate with higher forward return? "
+    "Do higher-conviction Uptrend / Strong Trend reads beat the NIFTY by more? "
     "A well-calibrated model shows a clear upward slope. A flat line means "
-    "conviction is noise."
+    "conviction is noise. Bars are α vs NIFTY (return minus NIFTY's), each stock "
+    "counted once per day; buckets with fewer than 5 picks are hidden."
 )
 
 _ret_col = f"ret_{_horizon_choice}d"
+_nif_col = f"nifty_ret_{_horizon_choice}d"
 if _ret_col not in _ledger.columns or _ledger[_ret_col].notna().sum() == 0:
     st.info(f"No {_horizon_choice}-day returns computed yet.")
 else:
-    _cal_df = _ledger[_ledger[_ret_col].notna()].copy()
+    _cal_df = _vl.dedupe_picks(_ledger)
+    _cal_df = _cal_df[_cal_df["verdict"].isin(_vl.BULLISH_VERDICTS)].copy()
+    _cal_df["alpha"] = (pd.to_numeric(_cal_df[_ret_col], errors="coerce")
+                        - pd.to_numeric(_cal_df.get(_nif_col), errors="coerce"))
+    _cal_df = _cal_df[_cal_df["alpha"].notna() & _cal_df["conviction"].notna()]
     if len(_cal_df) < 5:
         st.info(f"Only {len(_cal_df)} data points at {_horizon_choice}d — need at "
                 f"least 5 for a meaningful chart.")
@@ -651,9 +698,10 @@ else:
         # Bucket conviction 0-100 in 10-point bins; show mean return per bucket.
         _cal_df["bucket"] = (_cal_df["conviction"] // 10 * 10).astype(int)
         _agg = _cal_df.groupby("bucket").agg(
-            mean_ret=(_ret_col, "mean"),
-            n=(_ret_col, "count"),
+            mean_ret=("alpha", "mean"),
+            n=("alpha", "count"),
         ).reset_index()
+        _agg = _agg[_agg["n"] >= 5]
         _agg["mean_ret"] = _agg["mean_ret"].round(2)
         import plotly.graph_objects as go
         from dashboard.shared.chart_helpers import PLOT_COLORS as _PC
@@ -667,7 +715,7 @@ else:
         _fig.update_layout(
             template="nse_pro",
             xaxis_title="Conviction bucket (0-100)",
-            yaxis_title=f"Mean {_horizon_choice}-day return %",
+            yaxis_title=f"Mean {_horizon_choice}-session α vs NIFTY %",
             height=360, margin=dict(l=40, r=20, t=20, b=40),
         )
         st.plotly_chart(_fig, width="stretch")
@@ -790,8 +838,13 @@ else:
                    f"{_alpha_ok.mean():+.2f}%" if len(_alpha_ok) else "unavailable",
                    f"n={len(_alpha_ok)}" if len(_alpha_ok) else None)
     _wins = int((_sh[f'return_{_sh_horizon}d_pct'] > 0).sum())
-    _c4.metric("Win rate (raw, return > 0)", f"{(_wins/len(_sh)*100):.1f}%",
-               f"{_wins}/{len(_sh)}")
+    _raw_txt = f"raw (return > 0): {_wins/len(_sh)*100:.1f}%"
+    _a_ok = _sh["alpha"].dropna() if "alpha" in _sh.columns else pd.Series(dtype=float)
+    if len(_a_ok):
+        _c4.metric("Win vs NIFTY", f"{(_a_ok > 0).mean() * 100:.1f}%",
+                   f"{int((_a_ok > 0).sum())}/{len(_a_ok)} · {_raw_txt}", delta_color="off")
+    else:
+        _c4.metric("Win vs NIFTY", "unavailable", _raw_txt, delta_color="off")
 
     # Colour-code the return column
     def _colour_ret(v):

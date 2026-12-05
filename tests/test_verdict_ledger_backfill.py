@@ -76,7 +76,7 @@ def test_rows_with_only_unreached_gaps_are_skipped(monkeypatch):
     assert vl.backfill_returns()["updated"] == 1
     # 1d/5d now filled; 20d/60d/250d are the only gaps and none is reached
     assert vl.backfill_returns() == {"scanned": 0, "updated": 0, "tickers_fetched": 0,
-                                       "skipped_no_entry_bar": 0}
+                                       "skipped_no_entry_bar": 0, "nifty_missing": 0}
 
 
 def test_max_rows_still_caps_the_batch(monkeypatch):
@@ -174,3 +174,84 @@ def test_successful_fill_resets_misses(monkeypatch):
         con.execute("UPDATE verdict_log SET backfill_misses = 4 WHERE ticker = 'FLAKY.NS'")
     assert vl.backfill_returns()["updated"] == 1
     assert _misses()["FLAKY.NS"] == 0
+
+
+# ── Audit 2026-12-06 #1 / #3 / #4 ────────────────────────────────────────────
+
+def _fwd_full(ticker):
+    with sqlite3.connect(trade_store._SQLITE_PATH) as con:
+        return con.execute(
+            "SELECT r.price_1d, r.ret_1d, r.nifty_ret_1d, r.price_5d, r.ret_5d, r.nifty_ret_5d "
+            "FROM verdict_log v JOIN verdict_forward_returns r ON r.verdict_log_id = v.id "
+            "WHERE v.ticker = ?", (ticker,)).fetchone()
+
+
+def test_no_stock_return_without_nifty_then_nifty_filled_later(monkeypatch):
+    _patch(monkeypatch)
+    nifty_up = {"ok": False}
+    monkeypatch.setattr(vl, "_fetch_history",
+                        lambda t: None if (t == vl.NIFTY_BENCH and not nifty_up["ok"]) else _history(t))
+    _seed_one("A.NS")
+    stats = vl.backfill_returns()
+    assert stats["updated"] == 0 and stats["nifty_missing"] >= 2
+    assert _fwd_full("A.NS") is None                   # nothing half-written
+    nifty_up["ok"] = True
+    assert vl.backfill_returns()["updated"] == 1
+    row = _fwd_full("A.NS")
+    assert None not in row
+
+
+def test_existing_row_missing_nifty_is_refilled_without_touching_price(monkeypatch):
+    _patch(monkeypatch)
+    _seed_one("B.NS")
+    with sqlite3.connect(trade_store._SQLITE_PATH) as con:
+        vid = con.execute("SELECT id FROM verdict_log WHERE ticker='B.NS'").fetchone()[0]
+        con.execute("INSERT INTO verdict_forward_returns (verdict_log_id, checked_at, price_1d, ret_1d) "
+                    "VALUES (?, 'x', 999.0, 7.0)", (vid,))
+    vl.backfill_returns()
+    p1, r1, n1, *_ = _fwd_full("B.NS")
+    assert (p1, r1) == (999.0, 7.0) and n1 is not None
+
+
+def test_stock_bar_far_after_target_stays_pending_and_nifty_uses_stock_bar_date(monkeypatch):
+    _patch(monkeypatch)
+
+    def _hist(t):
+        df = _history(t)
+        if t == "GAP.NS":      # suspended 9-21 Sep: next bar is >2 sessions after the 1d/5d targets
+            d = df.index.date
+            return df[(d <= OLD) | (d >= dt.date(2026, 9, 22))]
+        if t == "LATE.NS":     # no bar on the 1d target (9 Sep), next is 10 Sep
+            return df[df.index.date != dt.date(2026, 9, 9)]
+        return df
+
+    monkeypatch.setattr(vl, "_fetch_history", _hist)
+    _seed_one("GAP.NS")
+    _seed_one("LATE.NS")
+    vl.backfill_returns()
+    assert _fwd_full("GAP.NS") is None
+    p1, r1, n1, *_ = _fwd_full("LATE.NS")
+    nifty = _history(vl.NIFTY_BENCH)["Close"]
+    entry = float(nifty.loc[pd.Timestamp(OLD)])
+    # NIFTY priced on the stock's bar date (10 Sep), not on the target (9 Sep)
+    assert n1 == round((float(nifty.loc[pd.Timestamp("2026-09-10")]) / entry - 1) * 100, 4)
+
+
+def test_retired_row_settles_at_last_known_close(monkeypatch):
+    _patch(monkeypatch)
+    last = dt.date(2026, 9, 10)                         # stopped trading 2 sessions after logging
+    monkeypatch.setattr(vl, "_fetch_history",
+                        lambda t: _history(t)[_history(t).index.date <= last] if t == "DEL.NS" else _history(t))
+    _seed_one("DEL.NS")
+    with sqlite3.connect(trade_store._SQLITE_PATH) as con:
+        con.execute("UPDATE verdict_log SET backfill_misses = ?", (vl._MAX_BACKFILL_MISSES,))
+    assert vl.settle_retired_rows()["settled"] == 1
+    p1, r1, n1, p5, r5, n5 = _fwd_full("DEL.NS")
+    assert p1 is None                                   # 1d target (9 Sep) was traded: not this pass's job
+    h = _history("X")["Close"]
+    assert p5 == float(h.loc[pd.Timestamp(last)])       # held flat at the last close
+    assert r5 == round((p5 / float(h.loc[pd.Timestamp(OLD)]) - 1) * 100, 4)
+    assert n5 is not None
+    led = vl.load_ledger()
+    assert vl.is_retired(led).all()
+    assert vl.settle_retired_rows()["settled"] == 0     # fills only what is missing

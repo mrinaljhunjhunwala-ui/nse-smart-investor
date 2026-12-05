@@ -653,8 +653,8 @@ def tw_buckets(log_ids: List[int]) -> Dict[int, str]:
 # Backfill forward returns — nightly (tools/backfill_ledger.py) + Calibration page
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _find_bar(df: pd.DataFrame, target: _dt.date) -> Optional[float]:
-    """Return the first Close on-or-after `target` (skips weekends/holidays)."""
+def _find_bar_dated(df: Optional[pd.DataFrame], target: _dt.date) -> Optional[tuple]:
+    """(bar date, Close) of the first bar on-or-after `target`, or None."""
     if df is None or df.empty:
         return None
     # fetcher returns DatetimeIndex; normalize to date for the search
@@ -665,11 +665,16 @@ def _find_bar(df: pd.DataFrame, target: _dt.date) -> Optional[float]:
     mask = idx_dates >= target
     if not mask.any():
         return None
-    row = df.loc[mask].iloc[0]
     try:
-        return float(row["Close"])
+        return idx_dates[mask].iloc[0], float(df.loc[mask].iloc[0]["Close"])
     except (KeyError, ValueError, TypeError):
         return None
+
+
+def _find_bar(df: pd.DataFrame, target: _dt.date) -> Optional[float]:
+    """Return the first Close on-or-after `target` (skips weekends/holidays)."""
+    got = _find_bar_dated(df, target)
+    return None if got is None else got[1]
 
 
 def _session_close(df: Optional[pd.DataFrame], session: _dt.date) -> Optional[float]:
@@ -747,7 +752,8 @@ def backfill_returns(*, max_rows: int = 200,
     Returns {"scanned": n, "updated": n, "tickers_fetched": n,
     "skipped_no_entry_bar": n}.
     """
-    stats = {"scanned": 0, "updated": 0, "tickers_fetched": 0, "skipped_no_entry_bar": 0}
+    stats = {"scanned": 0, "updated": 0, "tickers_fetched": 0, "skipped_no_entry_bar": 0,
+             "nifty_missing": 0}
     try:
         ensure_schema()
         today = last_closed_session()
@@ -768,11 +774,15 @@ def backfill_returns(*, max_rows: int = 200,
         # it the _BACKFILL_CANDIDATE_CAP newest rows would be mostly unreached
         # gaps and, past that many rows, the oldest rows — the ones whose
         # 60d/250d targets come due — would never be selected.
-        gaps = " OR ".join(f"(r.price_{h}d IS NULL AND v.logged_date < ?)"
-                           for h in HORIZONS_DAYS)
+        # A filled stock return with no NIFTY leg is a gap too (audit 2026-12-06
+        # #1): only the missing NIFTY column is filled for it.
+        gaps = " OR ".join(f"((r.price_{h}d IS NULL OR r.nifty_ret_{h}d IS NULL) "
+                           f"AND v.logged_date < ?)" for h in HORIZONS_DAYS)
         sql = _store._q(f"""
             SELECT v.id, v.ticker, v.logged_date, v.entry_price, v.backfill_misses,
-                   r.price_1d, r.price_5d, r.price_20d, r.price_60d, r.price_250d
+                   r.price_1d, r.price_5d, r.price_20d, r.price_60d, r.price_250d,
+                   r.nifty_ret_1d, r.nifty_ret_5d, r.nifty_ret_20d, r.nifty_ret_60d,
+                   r.nifty_ret_250d
             FROM verdict_log v
             LEFT JOIN verdict_forward_returns r ON r.verdict_log_id = v.id
             WHERE v.logged_date < ?
@@ -796,7 +806,8 @@ def backfill_returns(*, max_rows: int = 200,
             except ValueError:
                 return False
             return any(
-                pd.isna(r.get(f"price_{h}d")) and horizon_target_date(logged, h) <= today
+                (pd.isna(r.get(f"price_{h}d")) or pd.isna(r.get(f"nifty_ret_{h}d")))
+                and horizon_target_date(logged, h) <= today
                 for h in HORIZONS_DAYS
             )
 
@@ -863,21 +874,30 @@ def backfill_returns(*, max_rows: int = 200,
                     target = horizon_target_date(logged, h)
                     if target > today:
                         continue     # horizon not yet reached
-                    # Skip horizons already filled (row-existence per horizon)
-                    col = f"price_{h}d"
-                    if col in r and pd.notna(r[col]):
+                    # Skip horizons already filled; fill only what is missing.
+                    have_price = pd.notna(r.get(f"price_{h}d"))
+                    if have_price and pd.notna(r.get(f"nifty_ret_{h}d")):
                         continue
-                    price = _find_bar(tdf, target)
-                    if price is None:
+                    bar = _find_bar_dated(tdf, target)
+                    if bar is None:
                         continue
-                    ret = (price / entry - 1.0) * 100.0
-                    updates[f"price_{h}d"] = round(float(price), 4)
-                    updates[f"ret_{h}d"]   = round(float(ret),   4)
-                    if nifty_entry and nifty_df is not None:
-                        n_price = _find_bar(nifty_df, target)
-                        if n_price is not None and nifty_entry > 0:
-                            n_ret = (n_price / nifty_entry - 1.0) * 100.0
-                            updates[f"nifty_ret_{h}d"] = round(float(n_ret), 4)
+                    bar_day, price = bar
+                    # Audit 2026-12-06 #4: a bar after the last closed session is
+                    # today's live bar, not a settled close; one more than 2
+                    # sessions after the target is a different window. Leave pending.
+                    if bar_day > today or bar_day > horizon_target_date(target, 2):
+                        continue
+                    # NIFTY is priced on the stock's own bar date, so both legs
+                    # cover the same window.
+                    n_bar = _find_bar_dated(nifty_df, bar_day)
+                    if not nifty_entry or nifty_entry <= 0 or n_bar is None or n_bar[0] != bar_day:
+                        # Audit #1: never a stock return without its NIFTY leg.
+                        stats["nifty_missing"] += 1
+                        continue
+                    updates[f"nifty_ret_{h}d"] = round((n_bar[1] / nifty_entry - 1.0) * 100.0, 4)
+                    if not have_price:
+                        updates[f"price_{h}d"] = round(float(price), 4)
+                        updates[f"ret_{h}d"] = round((price / entry - 1.0) * 100.0, 4)
 
                 if not updates:
                     # A reached horizon with no bar: dead only if this ticker's
@@ -897,6 +917,82 @@ def backfill_returns(*, max_rows: int = 200,
         _record_misses(resets, reset=True)
     except Exception as e:
         _log.warning("backfill_returns failed: %s: %s", type(e).__name__, e)
+    return stats
+
+
+def is_retired(df: pd.DataFrame) -> pd.Series:
+    """Rows the backfill gave up on (stock stopped trading: delisted /
+    suspended, _MAX_BACKFILL_MISSES dead passes). A filled return on such a
+    row was settled at the stock's last known close (settle_retired_rows)."""
+    if df is None or "backfill_misses" not in getattr(df, "columns", ()):
+        return pd.Series(False, index=getattr(df, "index", None), dtype=bool)
+    return pd.to_numeric(df["backfill_misses"], errors="coerce").fillna(0) >= _MAX_BACKFILL_MISSES
+
+
+def settle_retired_rows(*, max_rows: int = _BACKFILL_CANDIDATE_CAP) -> Dict[str, int]:
+    """Owner decision 2026-12-06 (audit #3): a retired row (is_retired) whose
+    reached horizons are still empty is settled at the stock's LAST known close
+    — the stock is held flat from its last bar to the target — against NIFTY's
+    close on the target date. Fills only missing columns and never deletes;
+    the row's backfill_misses is what marks it settled-at-last-price. Rows
+    whose history is gone entirely, or no longer reaches the entry session,
+    stay unsettled. Never raises."""
+    stats = {"candidates": 0, "settled": 0}
+    try:
+        ensure_schema()
+        today = last_closed_session()
+        cols = ", ".join(f"r.price_{h}d, r.nifty_ret_{h}d" for h in HORIZONS_DAYS)
+        gaps = " OR ".join(f"r.price_{h}d IS NULL" for h in HORIZONS_DAYS)
+        sql = _store._q(f"""
+            SELECT v.id, v.ticker, v.logged_date, {cols}
+            FROM verdict_log v
+            LEFT JOIN verdict_forward_returns r ON r.verdict_log_id = v.id
+            WHERE COALESCE(v.backfill_misses, 0) >= ? AND v.logged_date < ? AND ({gaps})
+            ORDER BY v.logged_at DESC
+            LIMIT ?
+        """)
+        with _store._get_conn() as conn:
+            rows = read_sql_df(sql, conn, params=(_MAX_BACKFILL_MISSES, today.isoformat(), int(max_rows)))
+        if rows.empty:
+            return stats
+        stats["candidates"] = len(rows)
+        nifty_df = _fetch_history(NIFTY_BENCH)
+        if nifty_df is None:
+            return stats
+        hist = {t: _fetch_history(t) for t in sorted(set(rows["ticker"]))}
+        pending: List[tuple] = []
+        for _, r in rows.iterrows():
+            tdf = hist.get(str(r["ticker"]))
+            try:
+                logged = _dt.date.fromisoformat(str(r["logged_date"])[:10])
+            except ValueError:
+                continue
+            anchor = _entry_session(logged)
+            entry = _session_close(tdf, anchor)
+            n_entry = _session_close(nifty_df, anchor)
+            last_day = _last_bar_date(tdf)
+            if not entry or entry <= 0 or not n_entry or last_day is None:
+                continue
+            last_close = float(tdf["Close"].iloc[-1])
+            updates: Dict[str, Optional[float]] = {}
+            for h in HORIZONS_DAYS:
+                target = horizon_target_date(logged, h)
+                # Traded through the target: the normal backfill's job, not this one.
+                if target > today or pd.notna(r.get(f"price_{h}d")) or last_day >= target:
+                    continue
+                n_bar = _find_bar_dated(nifty_df, target)
+                if n_bar is None or n_bar[0] != target:
+                    continue
+                updates[f"price_{h}d"] = round(last_close, 4)
+                updates[f"ret_{h}d"] = round((last_close / entry - 1.0) * 100.0, 4)
+                if pd.isna(r.get(f"nifty_ret_{h}d")):
+                    updates[f"nifty_ret_{h}d"] = round((n_bar[1] / n_entry - 1.0) * 100.0, 4)
+            if updates:
+                pending.append((int(r["id"]), updates))
+        _upsert_returns(pending)
+        stats["settled"] = len(pending)
+    except Exception as e:
+        _log.warning("settle_retired_rows failed: %s: %s", type(e).__name__, e)
     return stats
 
 
@@ -1191,6 +1287,30 @@ def _direction_of(df: pd.DataFrame) -> pd.Series:
     return pd.to_numeric(v.map(_VERDICT_DIRECTION), errors="coerce")
 
 
+# Owner decision 2026-12-02: Momentum Leaders logging is paused. Its rows stay
+# in the ledger (never deleted) but are kept out of the pooled "Is the model
+# working?" test (owner, 2026-12-06).
+PAUSED_SOURCES: Dict[str, str] = {"momentum_leaders": "paused since 2 Dec"}
+
+# Equal-weight averages are shown only when at least this share of the settled
+# picks has an equal-weight return (audit 2026-12-06 #9).
+EW_MIN_COVERAGE = 0.8
+
+
+def dedupe_picks(df: pd.DataFrame) -> pd.DataFrame:
+    """One row per (logged_date, ticker), keeping the earliest logged_at (owner,
+    2026-12-06): a name logged by several surfaces, or reopened the same day,
+    is one pick, not several."""
+    if df is None or df.empty or not {"logged_date", "ticker"} <= set(df.columns):
+        return df
+    order = "logged_at" if "logged_at" in df.columns else "logged_date"
+    return df.sort_values(order, kind="stable").drop_duplicates(["logged_date", "ticker"], keep="first")
+
+
+def _ew_ok(n_ew: int, n: int) -> bool:
+    return n > 0 and n_ew >= EW_MIN_COVERAGE * n
+
+
 def _session_index(dates) -> np.ndarray:
     """NSE sessions from 2020-01-01 to each date (holidays excluded)."""
     d = pd.to_datetime(pd.Series(dates).astype(str), errors="coerce").values.astype("datetime64[D]")
@@ -1215,6 +1335,10 @@ def _block_stats(df: pd.DataFrame, value_col: str, horizon_days: int) -> Dict[st
     if d.empty:
         return out
     d["block"] = _session_index(d["logged_date"]) // max(1, int(horizon_days))
+    # Audit 2026-12-06 #11: only the block's first logging date counts, so no
+    # two blocks' windows overlap (later dates in a block share most of it).
+    d["logged_date"] = d["logged_date"].astype(str)
+    d = d[d["logged_date"] == d.groupby("block")["logged_date"].transform("min")]
     b = d.groupby("block")[value_col].mean()
     n = int(len(b))
     wins = int((b > 0).sum())
@@ -1270,14 +1394,13 @@ def live_scorecard(*, horizon_days: int = 5,
     df = df.copy()
     df["direction"] = df["verdict"].map(_VERDICT_DIRECTION)
     df = df[df["direction"].notna()]
-    if "logged_date" in df.columns and "ticker" in df.columns:
-        df = df.sort_values("logged_at").drop_duplicates(["logged_date", "ticker"], keep="last")
+    df = dedupe_picks(df)
     ret = pd.to_numeric(df[ret_c], errors="coerce")
     nif = pd.to_numeric(df.get(nif_c), errors="coerce")
     ew = pd.to_numeric(df.get(f"ew_ret_{horizon_days}d"), errors="coerce")
     df["edge"] = df["direction"] * (ret - nif)
     df["edge_ew"] = df["direction"] * (ret - ew)
-    pending = int(ret.isna().sum())
+    pending = int((ret.isna() & ~is_retired(df)).sum())   # retired rows aren't waiting
     settled = df[df["edge"].notna()]
     # WATCH is "keep an eye on", not a buy: scored as its own group only.
     watch = settled["verdict"] == "WATCH"
@@ -1288,14 +1411,16 @@ def live_scorecard(*, horizon_days: int = 5,
                     ("bearish", calls[calls["direction"] < 0])):
         s = _block_stats(g, "edge", horizon_days)
         e_ew = g["edge_ew"].dropna()
+        ew_ok = _ew_ok(len(e_ew), len(g))
         rows.append({
             "side": side, "picks": int(len(g)),
             "sessions": int(g["logged_date"].nunique()) if len(g) else 0,
             "independent_periods": s["n_blocks"],
             "mean_edge_pct": round(float(g["edge"].mean()), 2) if len(g) else np.nan,
             "picks_ahead_pct": round(float((g["edge"] > 0).mean()) * 100, 1) if len(g) else np.nan,
-            "mean_edge_ew_pct": round(float(e_ew.mean()), 2) if len(e_ew) else np.nan,
-            "picks_ahead_ew_pct": round(float((e_ew > 0).mean()) * 100, 1) if len(e_ew) else np.nan,
+            "n_ew": int(len(e_ew)),
+            "mean_edge_ew_pct": round(float(e_ew.mean()), 2) if ew_ok else np.nan,
+            "picks_ahead_ew_pct": round(float((e_ew > 0).mean()) * 100, 1) if ew_ok else np.nan,
             "periods_ahead_pct": round(s["block_win"] * 100, 1) if s["n_blocks"] else np.nan,
             "periods_ahead_lower_pct": round(s["block_wilson_lower"] * 100, 1) if s["n_blocks"] else np.nan,
             "t_stat": round(s["block_t"], 2) if np.isfinite(s["block_t"]) else np.nan,
@@ -1325,6 +1450,7 @@ def calibration_by(*, group_col: str, horizon_days: int,
         return _unavailable_frame(e)
     if df.empty:
         return pd.DataFrame()
+    df = dedupe_picks(df)   # audit 2026-12-06 #6: one pick per day and ticker
     ret_col   = f"ret_{horizon_days}d"
     nifty_col = f"nifty_ret_{horizon_days}d"
     if ret_col not in df.columns:
@@ -1637,6 +1763,7 @@ def regime_calibration(*, horizon_days: int, nifty_df: Optional[pd.DataFrame],
     ret_col, nifty_col = f"ret_{horizon_days}d", f"nifty_ret_{horizon_days}d"
     if df.empty or ret_col not in df.columns:
         return pd.DataFrame()
+    df = dedupe_picks(df)
     df = df[df["verdict"].isin(verdicts) & df[ret_col].notna()].copy()
     if df.empty:
         return pd.DataFrame()
@@ -1710,6 +1837,11 @@ def evaluate_decision_rule(rule: Optional[Dict[str, Any]] = None,
     ret_col, nifty_col = f"ret_{h}d", f"nifty_ret_{h}d"
     if df.empty or ret_col not in df.columns:
         return res
+    # Audit 2026-12-06 #2 (owner choices): paused Momentum Leaders rows are left
+    # out, and each pick counts once per (logged_date, ticker), earliest first.
+    if "source" in df.columns:
+        df = df[~df["source"].isin(PAUSED_SOURCES)]
+    df = dedupe_picks(df)
     df = df[df["verdict"].isin(rule["verdicts"]) & df[ret_col].notna()].copy()
     if rule.get("regime"):
         # Regime-restricted rule: keep only verdicts logged on a day of that
@@ -2032,12 +2164,18 @@ def results_by_list(rows: pd.DataFrame, horizons: Tuple[int, ...] = (5, 20), *,
             s = s[s["edge"].notna()].assign(grp=key)
             s = s.assign(net=s["edge"] - cost_pct)
             n_days = int(s["logged_date"].nunique())
+            too_early = not s.empty and n_days < min_days
+            ew_ok = _ew_ok(int(s["edge_ew"].notna().sum()), len(s))
             row.update({f"picks_{h}": int(len(s)), f"days_{h}": n_days,
                         f"hit_pct_{h}": np.nan, f"hit_lower_pct_{h}": np.nan,
-                        f"avg_vs_nifty_{h}": round(float(s["edge"].mean()), 2) if len(s) else np.nan,
-                        f"avg_vs_nifty_net_{h}": round(float(s["net"].mean()), 2) if len(s) else np.nan,
+                        # Audit 2026-12-06 #8/#9: no averages while too early, and
+                        # vs-all only with >= EW_MIN_COVERAGE equal-weight coverage.
+                        f"avg_vs_nifty_{h}": round(float(s["edge"].mean()), 2)
+                        if len(s) and not too_early else np.nan,
+                        f"avg_vs_nifty_net_{h}": round(float(s["net"].mean()), 2)
+                        if len(s) and not too_early else np.nan,
                         f"avg_vs_all_{h}": round(float(s["edge_ew"].mean()), 2)
-                        if s["edge_ew"].notna().any() else np.nan,
+                        if ew_ok and not too_early else np.nan,
                         f"status_{h}": "no data" if s.empty else
                         ("too early" if n_days < min_days else "scored")})
             if row[f"status_{h}"] == "scored":
