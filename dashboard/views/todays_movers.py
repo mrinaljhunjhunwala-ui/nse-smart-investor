@@ -25,7 +25,18 @@ def _evidence():
         return None
 
 
-def render(show_title: bool = True) -> None:
+def now_pct(quotes, symbol):
+    """Live % change for a symbol, or None when unknown (never 0)."""
+    from analysis.movers import _num
+    q = (quotes or {}).get(symbol) or (quotes or {}).get(f"{symbol}.NS") or {}
+    return _num(q.get("chg_pct"))
+
+
+CAPTION = ("Movers the app alerted you about on Telegram today (your lists plus the biggest companies, "
+           "at most 5 per size group), not every stock that moved. Up-day thresholds: ")
+
+
+def render(show_title: bool = True, quotes_fn=None) -> None:
     import datetime as dt
 
     import pandas as pd
@@ -37,10 +48,9 @@ def render(show_title: bool = True) -> None:
     if show_title:
         st.markdown('<h2 class="page-title-serif">Today\'s <em>Movers</em></h2>', unsafe_allow_html=True)
     st.caption(
-        "Every NSE stock that moved up past its tier's threshold today — large caps from "
-        f"+{THRESHOLD_PCT['Large']:g}%, mid +{THRESHOLD_PCT['Mid']:g}%, small +{THRESHOLD_PCT['Small']:g}%, "
-        f"micro / other +{THRESHOLD_PCT['Micro']:g}% — plus any Tomorrow's Watchlist name (any rank) "
-        f"up {WATCHLIST_MIN_PCT:g}%+. Sent to Telegram as it happens (09:45–15:25 IST)."
+        CAPTION + f"large caps +{THRESHOLD_PCT['Large']:g}%, mid +{THRESHOLD_PCT['Mid']:g}%, "
+        f"small +{THRESHOLD_PCT['Small']:g}%, micro / other +{THRESHOLD_PCT['Micro']:g}%, or any "
+        f"Tomorrow's Watchlist name up {WATCHLIST_MIN_PCT:g}%+. Sent as it happens (09:45–15:25 IST)."
     )
 
     ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -59,8 +69,14 @@ def render(show_title: bool = True) -> None:
         st.info("No movers recorded yet. The radar starts at 09:45 IST on trading days; "
                 "this view fills in as alerts go out.", icon="📡")
     else:
+        quotes = {}
         if shown_day != today:
             st.caption(f"Showing the last trading day with movers: {shown_day:%a %d %b}.")
+        elif quotes_fn:     # live quotes only make sense for today's alerts
+            try:
+                quotes = quotes_fn(tuple(sorted({r.get("symbol", "") for r in rows if r.get("symbol")})))
+            except Exception:                               # noqa: BLE001
+                quotes = {}
         for band in BANDS:
             items = [r for r in rows if r.get("band") == band]
             if not items:
@@ -69,7 +85,8 @@ def render(show_title: bool = True) -> None:
             df = pd.DataFrame([{
                 "Time": r.get("time", ""),
                 "Stock": r.get("symbol", ""),
-                "Move %": r.get("pct"),
+                "Move % at alert": r.get("pct"),
+                "Now %": now_pct(quotes, r.get("symbol", "")),
                 "Price ₹": r.get("price"),
                 "Tomorrow's Watchlist": (f"#{r['watchlist'][1]} {r['watchlist'][0]}"
                                          if r.get("watchlist") else "—"),
@@ -78,7 +95,8 @@ def render(show_title: bool = True) -> None:
                                                                    r.get("vol_ratio"))),
             } for r in sorted(items, key=lambda x: -(x.get("pct") or 0))])
             st.dataframe(df, hide_index=True, use_container_width=True,
-                         column_config={"Move %": st.column_config.NumberColumn(format="%+.1f%%"),
+                         column_config={"Move % at alert": st.column_config.NumberColumn(format="%+.1f%%"),
+                                        "Now %": st.column_config.NumberColumn(format="%+.1f%%"),
                                         "Price ₹": st.column_config.NumberColumn(format="₹%.2f")})
 
     with st.expander("📊 Is it worth chasing a big up-day? (the record)", expanded=not rows):

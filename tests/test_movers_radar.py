@@ -262,3 +262,18 @@ def test_canary_gainers_probe(monkeypatch):
     assert res.status == pc.OK and "12 gainers" in res.reason
     monkeypatch.setattr(NM, "fetch_nse_gainers", lambda: [])
     assert pc.run_probes(pc.MOVERS_PROBES)[0].status == pc.FAILED
+
+
+def test_unknown_change_is_excluded_from_sector_median_not_counted_as_zero():
+    scored = {f"S{i}.NS": {"sector": "IT", "return_1d": r, "price": 10, "ticker": f"S{i}.NS"}
+              for i, r in enumerate([2.0, 4.0, None, 6.0])}
+    (row,) = M.sector_moves(scored)
+    assert row["names"] == 3 and row["median_pct"] == 4.0
+
+
+def test_radar_now_pct_blank_when_unknown_and_caption_is_honest():
+    from dashboard.views import todays_movers as T
+    assert T.now_pct({"AAA": {"chg_pct": 1.5}}, "AAA") == 1.5
+    assert T.now_pct({"AAA": {"chg_pct": None}}, "AAA") is None
+    assert T.now_pct({}, "AAA") is None
+    assert "not every stock that moved" in T.CAPTION
