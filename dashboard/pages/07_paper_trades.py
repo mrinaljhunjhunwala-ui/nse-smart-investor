@@ -724,7 +724,7 @@ else:
         _o_ep  = float(_orow.get("price",    0) or 0)
         _o_qty = int(  _orow.get("quantity", 0) or 0)
         _o_lp  = _open_lp.get(str(_orow["ticker"]), {})
-        _o_cur = _o_lp.get("price")
+        _o_cur = None if _o_lp.get("eod") else _o_lp.get("price")
         if _o_cur is None:
             _prices_stale = True
             _o_cur = _o_ep          # fallback to entry — flagged below
@@ -829,19 +829,23 @@ else:
             _tk   = _row["ticker"]
             _ep   = float(_row["price"])
             _qty  = int(_row["quantity"])
-            _sl   = float(_row["sl"]) if _row.get("sl") else (_ep * 0.95)
-            _tp   = float(_row["tp"]) if _row.get("tp") else (_ep * 1.10)
+            # No stored level means none was set: never invent one (it drove badges and got saved).
+            _sl   = float(_row["sl"]) if _row.get("sl") else None
+            _tp   = float(_row["tp"]) if _row.get("tp") else None
             _lp   = _open_lp.get(_tk, {})
             # An end-of-day quote (suspended stock: days-old price) is not live.
             _has_live = bool(_lp.get("price")) and not _lp.get("eod")
-            _cur  = _lp.get("price", _ep)   # fallback to entry (flagged above)
-            _prv  = _lp.get("prev",  _cur)
+            # No live price: P&L shows flat at entry, but no badge or close button uses it.
+            _cur  = float(_lp["price"]) if _has_live else _ep
+            _prv  = _lp.get("prev",  _cur) if _has_live else _cur
             _unr      = (_cur - _ep) * _qty
             _unr_pct  = (_cur / _ep - 1) * 100 if _ep > 0 else 0
             _today_pnl = day_pnl(_ep, _cur, _prv, _qty, str(_row.get("timestamp", "")))
             _tid      = int(_row["id"])
 
-            if _tp and _cur >= _tp:
+            if not _has_live:
+                _st_badge, _st_bdr = "⏸ Price unavailable", "var(--dim)"
+            elif _tp and _cur >= _tp:
                 _st_badge, _st_bdr = "🎯 TARGET HIT",     "var(--bull)"
             elif _sl and _cur <= _sl:
                 _st_badge, _st_bdr = "🚨 STOP BREACHED",  "var(--bear)"
@@ -856,10 +860,10 @@ else:
             _ltp_c   = "var(--bull)" if _ltp_chg  >= 0 else "var(--bear)"
             _ltp_arr = "▲" if _ltp_chg >= 0 else "▼"
 
-            # Progress bar — FIX P13: clamp dot position to 2–98%
-            _rng      = max(_tp - _sl, 0.01)
-            _ep_pct   = min(100, max(0,   (_ep  - _sl) / _rng * 100))
-            _cur_pct  = min(100, max(0,   (_cur - _sl) / _rng * 100))
+            # Progress bar — FIX P13: clamp dot position to 2–98%. Needs both levels.
+            _rng      = max((_tp or 0) - (_sl or 0), 0.01)
+            _ep_pct   = min(100, max(0,   (_ep  - (_sl or 0)) / _rng * 100))
+            _cur_pct  = min(100, max(0,   (_cur - (_sl or 0)) / _rng * 100))
             _dot_pct  = min(98,  max(2,   _cur_pct))   # FIX P13
             _bar_c    = "var(--bull)" if _cur >= _ep else "var(--bear)"
             _fill_left  = min(_ep_pct, _cur_pct)
@@ -887,21 +891,27 @@ else:
                 f'<div style="font-size:17px;font-weight:700;color:{_unr_c}">₹{_unr:+,.0f} ({_unr_pct:+.1f}%)</div>'
                 f'<div style="font-size:11px;color:{_td_c}">Today ₹{_today_pnl:+,.0f}</div>'
                 f'</div></div>'
-                # Progress bar
-                f'<div style="margin-bottom:6px">'
-                f'<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--dim);margin-bottom:3px">'
-                f'<span>SL ₹{_sl:,.2f}</span>'
-                f'<span>Entry ₹{_ep:,.2f}</span>'
-                f'<span>Now ₹{_cur:,.2f}</span>'
-                f'<span>Target ₹{_tp:,.2f}</span>'
-                f'</div>'
-                f'<div style="width:100%;height:8px;background:var(--hairline);border-radius:4px;position:relative;overflow:visible">'
-                f'<div style="position:absolute;left:{_ep_pct:.0f}%;top:-3px;width:2px;height:14px;background:var(--dim);border-radius:1px"></div>'
-                f'<div style="position:absolute;left:{_fill_left:.0f}%;width:{_fill_width:.0f}%;height:100%;background:{_bar_c};border-radius:4px;opacity:0.7"></div>'
-                # FIX P13: dot clamped to 2–98%
-                f'<div style="position:absolute;left:{_dot_pct:.0f}%;top:-4px;transform:translateX(-50%);'
-                f'width:16px;height:16px;background:{_bar_c};border-radius:50%;border:2px solid var(--ink)"></div>'
-                f'</div></div>'
+                # Progress bar (only when both a stop and a target are set)
+                + ((
+                    f'<div style="margin-bottom:6px">'
+                    f'<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--dim);margin-bottom:3px">'
+                    f'<span>SL ₹{_sl:,.2f}</span>'
+                    f'<span>Entry ₹{_ep:,.2f}</span>'
+                    f'<span>Now ₹{_cur:,.2f}</span>'
+                    f'<span>Target ₹{_tp:,.2f}</span>'
+                    f'</div>'
+                    f'<div style="width:100%;height:8px;background:var(--hairline);border-radius:4px;position:relative;overflow:visible">'
+                    f'<div style="position:absolute;left:{_ep_pct:.0f}%;top:-3px;width:2px;height:14px;background:var(--dim);border-radius:1px"></div>'
+                    f'<div style="position:absolute;left:{_fill_left:.0f}%;width:{_fill_width:.0f}%;height:100%;background:{_bar_c};border-radius:4px;opacity:0.7"></div>'
+                    # FIX P13: dot clamped to 2–98%
+                    f'<div style="position:absolute;left:{_dot_pct:.0f}%;top:-4px;transform:translateX(-50%);'
+                    f'width:16px;height:16px;background:{_bar_c};border-radius:50%;border:2px solid var(--ink)"></div>'
+                    f'</div></div>'
+                ) if (_sl and _tp) else (
+                    f'<div style="font-size:11px;color:var(--dim);margin-bottom:6px">'
+                    f'{"no stop" if not _sl else f"SL ₹{_sl:,.2f}"} · '
+                    f'{"no target" if not _tp else f"Target ₹{_tp:,.2f}"}</div>'
+                ))
                 + f'<div style="font-size:11px;color:var(--dim);margin-top:4px">🕒 {_opened}</div>'
                 + (f'<div style="font-size:11px;color:var(--dim);margin-top:4px">📝 {_reason_disp}</div>'
                    if _reason_disp else "")
@@ -911,40 +921,53 @@ else:
 
             # Action buttons
             _cb1, _cb2, _cb3 = st.columns(3)
-            if _cb1.button(f"❌ Close @ ₹{_cur:,.2f}", key=f"cl_live_{_tid}", use_container_width=True):
+            _no_px = "No live price right now: nothing to close at."
+            if _cb1.button(f"❌ Close @ ₹{_cur:,.2f}" if _has_live else "❌ Close @ live price",
+                           key=f"cl_live_{_tid}", use_container_width=True,
+                           disabled=not _has_live, help=None if _has_live else _no_px):
                 paper_close_trade(_tid, _cur, "Closed at live price")
                 _paper_trade_suggestions.clear(); st.rerun()
-            if _cb2.button(f"🔴 Close @ SL ₹{_sl:,.2f}", key=f"cl_sl_{_tid}", use_container_width=True):
+            # Close at a level only once the live price has actually crossed it.
+            _sl_hit = bool(_has_live and _sl and _cur <= _sl)
+            _tp_hit = bool(_has_live and _tp and _cur >= _tp)
+            if _sl and _cb2.button(f"🔴 Close @ SL ₹{_sl:,.2f}", key=f"cl_sl_{_tid}",
+                                   use_container_width=True, disabled=not _sl_hit,
+                                   help=None if _sl_hit else "Enabled once the live price is at or below the stop."):
                 paper_close_trade(_tid, _sl, "Stop-loss triggered")
                 _paper_trade_suggestions.clear(); st.rerun()
-            if _cb3.button(f"🎯 Close @ Target ₹{_tp:,.2f}", key=f"cl_tp_{_tid}", use_container_width=True):
+            if _tp and _cb3.button(f"🎯 Close @ Target ₹{_tp:,.2f}", key=f"cl_tp_{_tid}",
+                                   use_container_width=True, disabled=not _tp_hit,
+                                   help=None if _tp_hit else "Enabled once the live price is at or above the target."):
                 paper_close_trade(_tid, _tp, "Target reached")
                 _paper_trade_suggestions.clear(); st.rerun()
 
             with st.expander("✏️ Edit Stop-Loss / Target"):
                 _ne1, _ne2 = st.columns(2)
                 _nsl = _ne1.number_input(
-                    "New Stop-Loss (₹)", min_value=0.01, value=float(_sl),
+                    "New Stop-Loss (₹)", min_value=0.01, value=_sl,
                     step=0.05, format="%.2f", key=f"esl_{_tid}",
                     help="Price at which the position is stopped out.",
                 )
                 _ntp = _ne2.number_input(
-                    "New Target (₹)", min_value=0.01, value=float(_tp),
+                    "New Target (₹)", min_value=0.01, value=_tp,
                     step=0.05, format="%.2f", key=f"etp_{_tid}",
                     help="Upper price level that closes this paper trade.",
                 )
-                _new_rr = ((_ntp - _ep) / (_ep - _nsl)) if (_ep - _nsl) > 0.01 else 0
+                _new_rr = ((_ntp - _ep) / (_ep - _nsl)) if (_nsl and _ntp and (_ep - _nsl) > 0.01) else 0
                 st.caption(
-                    f"Entry ₹{_ep:,.2f} · Risk ₹{max(_ep - _nsl, 0):,.2f}/sh · "
-                    f"Reward ₹{max(_ntp - _ep, 0):,.2f}/sh · R:R {_new_rr:.2f}x"
+                    f"Entry ₹{_ep:,.2f} · Risk ₹{max(_ep - (_nsl or 0), 0):,.2f}/sh · "
+                    f"Reward ₹{max((_ntp or 0) - _ep, 0):,.2f}/sh · R:R {_new_rr:.2f}x"
                     if _new_rr else
                     f"Entry ₹{_ep:,.2f} — set SL below and target above entry."
                 )
                 if st.button("💾 Save changes", key=f"esv_{_tid}",
                              type="primary", use_container_width=True):
-                    paper_edit_trade(_tid, sl=_nsl, tp=_ntp)
-                    st.toast(f"Updated SL ₹{_nsl:,.2f} · TP ₹{_ntp:,.2f}", icon="✅")
-                    _paper_trade_suggestions.clear(); st.rerun()
+                    if _nsl and _ntp and _nsl >= _ntp:
+                        st.error("Stop-loss must be below the target. Nothing saved.")
+                    else:
+                        paper_edit_trade(_tid, sl=_nsl, tp=_ntp)
+                        st.toast("Updated stop / target", icon="✅")
+                        _paper_trade_suggestions.clear(); st.rerun()
 
         st.markdown("---")
 
@@ -1026,9 +1049,15 @@ else:
             )
 
         # Charts
+        # Net of estimated charges (same as the header), in close order.
         _pnl_plot = all_closed.copy()
-        _pnl_plot["pnl"] = pd.to_numeric(_pnl_plot["pnl"], errors="coerce")
+        _pnl_plot["pnl"] = _net_closed_pnl(_pnl_plot)
         _pnl_plot = _pnl_plot.dropna(subset=["pnl"])
+        _pnl_plot["_closed_at"] = pd.to_datetime(
+            _pnl_plot["exit_time"] if "exit_time" in _pnl_plot.columns else None,
+            errors="coerce", format="ISO8601",
+        ).fillna(pd.to_datetime(_pnl_plot.get("timestamp"), errors="coerce", format="ISO8601"))
+        _pnl_plot = _pnl_plot.sort_values("_closed_at", na_position="first", kind="stable")
         if not _pnl_plot.empty:
             _chart_tab1, _chart_tab2 = st.tabs(["📊 P&L per Trade", "📈 Equity Curve"])
 
@@ -1036,7 +1065,7 @@ else:
                 _fig_pnl = px.bar(
                     _pnl_plot, x="ticker", y="pnl",
                     color="pnl", color_continuous_scale="RdYlGn",
-                    title="Realised P&L per Closed Trade (₹)",
+                    title="Realised P&L per Closed Trade, net of est. charges (₹)",
                     labels={"pnl": "P&L (₹)", "ticker": "Stock"},
                 )
                 _fig_pnl.update_layout(template="nse_pro", height=320,
@@ -1044,11 +1073,7 @@ else:
                 st.plotly_chart(_fig_pnl, width="stretch")
 
             with _chart_tab2:
-                # FIX P8: sort by close timestamp before cumsum
-                _eq_df = _pnl_plot.copy()
-                if "timestamp" in _eq_df.columns:
-                    _eq_df = _eq_df.sort_values("timestamp")
-                _eq_df = _eq_df.reset_index(drop=True)
+                _eq_df = _pnl_plot.reset_index(drop=True)   # already in close order, net
                 _eq_df["trade_no"]   = range(1, len(_eq_df) + 1)
                 _eq_df["cumulative"] = _eq_df["pnl"].cumsum()
                 # F1 audit exception: Plotly colour params don't parse CSS
@@ -1127,7 +1152,7 @@ else:
             # FIX P9: normalise setup label before grouping
             if "reason" in all_closed.columns:
                 _cl_copy = all_closed.copy()
-                _cl_copy["pnl"] = pd.to_numeric(_cl_copy["pnl"], errors="coerce")
+                _cl_copy["pnl"] = _net_closed_pnl(_cl_copy)
                 _cl_copy["win"] = _cl_copy["pnl"] > 0
                 # Normalise: lowercase, strip leading emoji/whitespace, trim to 40 chars,
                 # then strip trailing partial words so near-identical reasons group together

@@ -186,7 +186,7 @@ def test_gap_up_above_the_limit_fills_at_the_limit_when_price_comes_back():
     # PHOENIXLTD 1 Dec 2026: opened +10% at 2564.70, fell to 2245
     r = wao.fill_order(PHX, _bars([("2026-12-01", 2564.70, 2564.70, 2245.0, 2260.0)]), today=TUE)
     assert r == {"status": "filled", "fill_date": TUE, "fill_price": 2343.26, "at_open": False,
-                 "exit_reason": None}
+                 "exit_reason": None, "exit_price": None}
 
 
 def test_open_at_or_under_the_limit_buys_at_the_open():
