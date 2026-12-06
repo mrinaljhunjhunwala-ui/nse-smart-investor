@@ -1,0 +1,10 @@
+[Unit]
+Description=Evening day report (+ Claude analyst if logged in) at 19:00 IST Mon-Fri
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 19:00:00 Asia/Kolkata
+Unit=nse-job@day-report.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target
