@@ -1,0 +1,10 @@
+[Unit]
+Description=Tomorrow's Watchlist + end-of-day checks (warm_tomorrow_watchlist.yml) at 15:50 IST Mon-Fri
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 15:50:00 Asia/Kolkata
+Unit=nse-job@tomorrow-watchlist.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

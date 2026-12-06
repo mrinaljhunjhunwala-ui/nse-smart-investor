@@ -1,0 +1,10 @@
+[Unit]
+Description=Pre-open scan + Morning Digest (warm-preopen-scan.yml) at 08:40 IST Mon-Fri
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08:40:00 Asia/Kolkata
+Unit=nse-job@preopen.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

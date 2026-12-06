@@ -1,0 +1,10 @@
+[Unit]
+Description=Intraday Watchlist (market-digest.yml) at 09:20 IST Mon-Fri
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:20:00 Asia/Kolkata
+Unit=nse-job@intraday-watchlist.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

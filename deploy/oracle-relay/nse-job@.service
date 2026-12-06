@@ -1,0 +1,24 @@
+[Unit]
+Description=NSE Smart Investor - scheduled job %i (moved from GitHub Actions)
+Wants=network-online.target
+After=network-online.target
+OnFailure=nse-job-failed@%i.service
+
+[Service]
+Type=oneshot
+User=nserelay
+Group=nserelay
+WorkingDirectory=/opt/nse-jobs
+EnvironmentFile=/etc/nse-price-relay.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONUTF8=1
+Environment=HOME=/opt/nse-jobs
+Environment=STORE_FALLBACK_PATH=data/store_fallback.db
+Environment=PRICE_STORE_PATH=data/price_store.db
+ExecStart=/bin/bash /opt/nse-jobs/deploy/oracle-relay/run_job.sh %i
+# Backstop only: run_job.sh gives each step the same limit as its workflow had.
+TimeoutStartSec=75min
+Nice=5
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true

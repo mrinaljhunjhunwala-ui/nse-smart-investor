@@ -1,0 +1,10 @@
+[Unit]
+Description=Pull the latest main into /opt/nse-jobs at 08:25 IST daily
+
+[Timer]
+OnCalendar=*-*-* 08:25:00 Asia/Kolkata
+Unit=nse-job@update.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

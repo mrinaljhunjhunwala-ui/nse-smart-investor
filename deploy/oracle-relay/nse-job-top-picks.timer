@@ -1,0 +1,12 @@
+[Unit]
+Description=Warm Top Picks (warm-top-picks.yml) every 15 min 09:15-15:15 IST Mon-Fri
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:15/15:00 Asia/Kolkata
+OnCalendar=Mon..Fri *-*-* 10..14:00/15:00 Asia/Kolkata
+OnCalendar=Mon..Fri *-*-* 15:00,15:00 Asia/Kolkata
+Unit=nse-job@top-picks.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target
