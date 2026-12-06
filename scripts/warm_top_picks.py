@@ -187,6 +187,13 @@ def main() -> int:
         _log.error("warm_top_picks: all-scored kv_set FAILED — watchlist page will fall "
                    "back to live per-ticker scoring this cycle")
 
+    # G8: daily score snapshot for back-testing scoring changes. Never fatal.
+    try:
+        _log.info("warm_top_picks: daily_scores upserted %d row(s)",
+                  store.save_daily_scores(_all_scored))
+    except Exception as e:
+        _log.warning("warm_top_picks: daily_scores write failed: %s", e)
+
     # Third write: momentum leaders (regime-independent ranking, same frames).
     # Best-effort: a failure here must never stop the shadow-ledger write below.
     try:
