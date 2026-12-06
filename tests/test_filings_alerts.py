@@ -77,3 +77,26 @@ def test_corp_info_cache_expires(monkeypatch):
     NC.get_corp_info("ZZTEST")
     assert len(calls) > n                                        # an old entry is fetched again
     NC._cache.clear()
+
+
+def test_filings_are_saved_and_pdf_facts_read(monkeypatch):
+    import alerts.filings_enrich as FE
+    from analysis.filing_facts import extract_facts
+    from data import filings_log as FL
+    f = [_filing("IDFCFIRSTB", "Outcome of Board Meeting", NOW - dt.timedelta(minutes=40))]
+    _setup(monkeypatch, f)
+    kv = {}
+    mod = sys.modules["trade_store"]
+    mod.kv_set = lambda key, value, user_id="default", **k: kv.__setitem__(key, value) or True
+    held = {"manual_portfolio_holdings": [{"ticker": "IDFCFIRSTB"}]}
+    mod.kv_get = lambda key, default=None, user_id="default", **k: kv.get(key) or held.get(key, default)
+    assert FA.check_filings({}, "2026-12-07", NOW) == 1
+    rows = FL.load()
+    assert len(rows) == 1 and rows[0]["symbol"] == "IDFCFIRSTB" and not rows[0]["enriched"]
+    text = ("The Board approved the unaudited financial results. Interim dividend of Rs. 2.50 per equity "
+            "share; record date 12 December 2026.")
+    assert FE.enrich(rows, read=lambda u: text, explain=lambda t: "Pays a dividend.") == 1
+    assert rows[0]["summary"] == "Pays a dividend." and rows[0]["enriched"]
+    assert "Interim dividend ₹2.50 per share" in rows[0]["facts"]
+    assert "Financial results approved" in extract_facts(text)
+    assert FE.enrich(rows, read=lambda u: 1 / 0) == 0           # already read: not fetched again

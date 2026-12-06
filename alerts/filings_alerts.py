@@ -93,6 +93,11 @@ def check_filings(state: dict, today: str, now: Optional[_dt.datetime] = None) -
         if not new:
             print(f"[filings] no new filings for {len(mine)} stocks since {since:%d %b %H:%M}")
             return 0
+        try:
+            from data.filings_log import add
+            add([(_key(f), f) for f in new])              # saved for the Filings tab, whether or not Telegram works
+        except Exception as e:                              # noqa: BLE001
+            print(f"[filings] could not save the filings list: {type(e).__name__}: {e}")
         shown = new[:MAX_LINES]
         more = f"\n…and {len(new) - len(shown)} more on NSE." if len(new) > len(shown) else ""
         msg = (f"📄 <b>New filings on your stocks</b> ({n:%H:%M} IST)\n"
