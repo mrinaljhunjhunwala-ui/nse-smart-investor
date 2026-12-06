@@ -28,7 +28,7 @@ render_top_bar()
 _views = [("⭐ My Watchlist", my_watchlist.render), ("📝 Research Notes", research_notes.render),
           ("📄 Filings", filings.render)]
 if st.session_state.get("rn_ticker"):
-    _views.reverse()
+    _views[0], _views[1] = _views[1], _views[0]   # Research Notes first; Filings stays last
 for _tab, (_label, _render) in zip(st.tabs([v[0] for v in _views]), _views):
     with _tab:
         _render()
