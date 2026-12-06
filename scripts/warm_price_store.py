@@ -132,10 +132,15 @@ def run(symbols: Optional[Iterable[str]] = None, *,
     rate_streak = rate_limits = 0
     note = ""
     try:
+        source = "AngelOne"
         if fetch is None:
-            from data import angel_fetcher as af
-            af.use_hist_api_key(True)
-            fetch = af.fetch_daily_candles
+            from data import upstox_fetcher as ux
+            if ux.is_configured():      # Angel One's API is unreachable from the Oracle VM (Dec 2026)
+                fetch, source = ux.fetch_daily_candles, "Upstox"
+            else:
+                from data import angel_fetcher as af
+                af.use_hist_api_key(True)
+                fetch = af.fetch_daily_candles
         rps = _env_float("ANGEL_BULK_RPS", DEFAULT_RPS)
         backfill = _env_int("ANGEL_BACKFILL_DAYS", 2000)
         budget = _env_float("PRICE_STORE_BUDGET_S", DEFAULT_BUDGET_S)
@@ -184,7 +189,7 @@ def run(symbols: Optional[Iterable[str]] = None, *,
             if status == "no_session":
                 rest = len(syms) - i
                 skipped += rest
-                _log.error("price_store: Angel One login failed — stopping, %d symbols unfetched", rest)
+                _log.error("price_store: price source login failed — stopping, %d symbols unfetched", rest)
                 break
             if status == "empty" and sym in latest_by_sym:
                 ok += 1            # a valid answer with no new sessions yet
@@ -197,7 +202,7 @@ def run(symbols: Optional[Iterable[str]] = None, *,
             if df.empty:
                 ok += 1
                 continue
-            new_rows += ps.upsert_daily_bars(sym, df, "AngelOne")
+            new_rows += ps.upsert_daily_bars(sym, df, source)
             ps.trim_discontinuity(sym)
             ok += 1
     except Exception as e:

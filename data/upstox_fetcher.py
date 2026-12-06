@@ -480,6 +480,23 @@ def fetch_historical(ticker: str, period: str = "1y", interval: str = "1d") -> O
         return None
 
 
+def fetch_daily_candles(ticker: str, fromdate: datetime.date, todate: datetime.date):
+    """Daily candles for the nightly price store: (frame | None, status), same contract
+    as angel_fetcher.fetch_daily_candles ("ok", "empty", "no_session", "no_token", "error")."""
+    if not is_configured() or breaker_open():
+        return None, "no_session"
+    key = instrument_key(ticker)
+    if not key:
+        return None, "no_token"
+    url = (f"{CANDLE_URL}/{_urlquote(key, safe='')}/days/1/"
+           f"{todate.isoformat()}/{fromdate.isoformat()}")
+    data = _get_json(url, f"daily candles {ticker}", timeout=20)
+    if data is None:
+        return None, "no_session" if breaker_open() else "error"
+    df = parse_candles(data, daily=True)
+    return (df, "ok") if not df.empty else (None, "empty")
+
+
 def status() -> Dict[str, Any]:
     """Token-free state for diagnostics."""
     with _LOCK:
