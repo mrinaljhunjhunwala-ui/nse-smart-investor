@@ -1,0 +1,10 @@
+[Unit]
+Description=Sunday deep review by Claude (Pro login) at 10:00 IST
+
+[Timer]
+OnCalendar=Sun *-*-* 10:00:00 Asia/Kolkata
+Unit=nse-job@weekly-review.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

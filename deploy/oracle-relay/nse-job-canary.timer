@@ -1,0 +1,10 @@
+[Unit]
+Description=Data-source health check (provider canary) at 08:15 IST Mon-Fri
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08:15:00 Asia/Kolkata
+Unit=nse-job@canary.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target
