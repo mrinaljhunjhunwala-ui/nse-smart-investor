@@ -48,7 +48,9 @@ case "$JOB" in
     fi
     echo "code at $(git rev-parse --short HEAD)"
     ;;
-  day-report)          timeout 20m bash deploy/oracle-relay/day_report.sh ;;
+  day-report)          timeout 40m bash deploy/oracle-relay/day_report.sh ;;
+  weekly-review)       timeout 25m bash deploy/oracle-relay/weekly_review.sh ;;
+  canary)              timeout 15m "$PY" scripts/provider_canary.py --telegram ;;
   notify-failed)
     # OnFailure= of nse-job@<name>: one plain Telegram line.
     "$PY" -c 'import sys, datetime as d; from utils.telegram import TelegramAlerter as T
