@@ -79,14 +79,12 @@ _CATEGORY_LABEL = {
 }
 
 
-@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
+@st.cache_data(ttl=60 * 60, show_spinner=False)
 def get_cached_flags(ticker: str, company_name: Optional[str] = None) -> list[dict]:
     """Cached, Streamlit-safe lookup. Returns list[dict] (not dataclasses —
     st.cache_data needs hashable/picklable return values across reruns).
-    Cache TTL is 6h: shorter than nse_corp_info's own 24h raw-payload cache,
-    so a stale Streamlit cache entry still gets refreshed same-day if the
-    user reopens the page later; nse_corp_info's own cache prevents that
-    refresh from re-hitting NSE if the raw payload is still fresh.
+    Cache TTL is 1h (was 6h, which hid same-day filings); nse_corp_info keeps the
+    raw payload for 30 min so a refresh does not re-hit NSE needlessly.
 
     Pulls from THREE independent sources under the hood (see
     analysis/qualitative_flags.refresh_all_flags): NSE's JSON API, Google

@@ -234,6 +234,7 @@ once-a-day sending), so a run on a holiday just logs "nothing to do".
 | `nse-job-update` | 08:25 daily | pulls the latest `main` (reinstalls packages if `requirements.txt` changed) |
 | `nse-job-preopen` | 08:40 Mon-Fri | `warm-preopen-scan.yml` (Top Picks, Morning Digest, results calls, Tomorrow's Watchlist) |
 | `nse-job-market-alerts` | every 15 min 09:00-15:45 Mon-Fri | `market-alerts.yml` |
+| `nse-job-filings` | hourly at :30, 09:30-15:30 Mon-Fri | new NSE filings for holdings + watchlist to Telegram (`--mode=filings`) |
 | `nse-job-top-picks` | every 15 min 09:15-15:15 Mon-Fri | `warm-top-picks.yml` |
 | `nse-job-intraday-watchlist` | 09:20 Mon-Fri | `market-digest.yml` mode intraday-watchlist |
 | `nse-job-tomorrow-watchlist` | 15:50 Mon-Fri | `warm_tomorrow_watchlist.yml` (plus end-of-day checks and portfolio) |

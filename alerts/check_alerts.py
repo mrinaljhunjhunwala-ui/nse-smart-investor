@@ -2451,6 +2451,9 @@ def main() -> int:
     elif mode == "why-moved":
         from alerts.catalyst_alerts import check_why_moved
         total += check_why_moved(state, today)
+    elif mode == "filings":
+        from alerts.filings_alerts import check_filings
+        total += check_filings(state, today)
     elif mode == "test":
         total += check_test_alert(state, today)
     elif mode == "test-verdict":

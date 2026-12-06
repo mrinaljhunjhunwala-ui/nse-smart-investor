@@ -50,6 +50,7 @@ case "$JOB" in
     ;;
   day-report)          timeout 40m bash deploy/oracle-relay/day_report.sh ;;
   weekly-review)       timeout 25m bash deploy/oracle-relay/weekly_review.sh ;;
+  filings)             timeout 5m "$PY" alerts/check_alerts.py --mode=filings ;;
   canary)              timeout 15m "$PY" scripts/provider_canary.py --telegram ;;
   notify-failed)
     # OnFailure= of nse-job@<name>: one plain Telegram line.

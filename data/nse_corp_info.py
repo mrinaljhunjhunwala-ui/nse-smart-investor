@@ -20,6 +20,7 @@ Behavior notes:
 from __future__ import annotations
 import logging
 import re
+import time
 import urllib.parse
 from datetime import datetime
 from typing import Optional, Dict, Any
@@ -33,7 +34,9 @@ _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 # Module-level session singleton; tests may reset this to force a fresh session.
 _session_singleton: Optional[requests.Session] = None
 
-# Simple in-memory cache: symbol -> (data_dict, generated_at_iso)
+# Simple in-memory cache: symbol -> {data, generated_at, ts}. Entries expire after _CACHE_TTL_S: before
+# 7 Dec 2026 they never did, so a long-running app never showed a filing made after a stock was first opened.
+_CACHE_TTL_S = 30 * 60
 _cache: Dict[str, Dict[str, Any]] = {}
 
 # Last diagnostics recorded per symbol for observability (used by UI/tests)
@@ -134,7 +137,8 @@ def get_corp_info(symbol: str, use_cache: bool = True) -> dict:
     # Cache fast-path
     if use_cache:
         cached = _cache.get(sym)
-        if cached and isinstance(cached, dict) and "data" in cached:
+        if (cached and isinstance(cached, dict) and "data" in cached
+                and time.time() - cached.get("ts", 0) < _CACHE_TTL_S):
             return cached["data"]
 
     base = "https://www.nseindia.com"
@@ -220,7 +224,7 @@ def get_corp_info(symbol: str, use_cache: bool = True) -> dict:
             return {}
 
         # Success: cache & diagnostics
-        _cache[sym] = {"data": parsed, "generated_at": datetime.now().isoformat()}
+        _cache[sym] = {"data": parsed, "generated_at": datetime.now().isoformat(), "ts": time.time()}
         _last_diagnostics[sym] = {
             "ok": True,
             "status_code": getattr(resp, "status_code", None),

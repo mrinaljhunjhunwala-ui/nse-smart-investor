@@ -101,7 +101,7 @@ _STALE_DAYS = 30
 # zero items), "error" (request/parse failure). Only "ok" sets ok=True.
 STATUS_OK, STATUS_STALE, STATUS_EMPTY, STATUS_ERROR = "ok", "stale", "empty", "error"
 
-_feed_cache = TTLCache(ttl_seconds=12 * 60 * 60, name="nse_rss_feeds")
+_feed_cache = TTLCache(ttl_seconds=30 * 60, name="nse_rss_feeds")
 _last_diagnostic: Dict[str, Dict[str, Any]] = {}
 
 
