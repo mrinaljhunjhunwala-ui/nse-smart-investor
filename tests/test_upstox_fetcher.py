@@ -167,6 +167,15 @@ def test_candle_parsing(calls):
     assert "/v3/historical-candle/NSE_EQ%7CINE002A01018/days/1/" in url
 
 
+def test_daily_candles_for_price_store(calls):
+    import datetime as dt
+    df, status = up.fetch_daily_candles("RELIANCE.NS", dt.date(2026, 11, 20), dt.date(2026, 11, 25))
+    assert status == "ok" and df["Close"].iloc[-1] == 1300
+    url = [c["url"] for c in calls["log"] if "historical-candle" in c["url"]][-1]
+    assert url.endswith("/days/1/2026-11-25/2026-11-20")
+    assert up.fetch_daily_candles("NOSUCH.NS", dt.date(2026, 11, 20), dt.date(2026, 11, 25)) == (None, "no_token")
+
+
 def test_intraday_candles_keep_time(calls):
     calls["routes"]["candle"] = _Resp(200, {"status": "success", "data": {"candles": [
         ["2026-11-25T09:15:00+05:30", 1, 2, 0.5, 1.5, 10, 0]]}})
