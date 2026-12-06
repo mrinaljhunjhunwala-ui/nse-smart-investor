@@ -39,6 +39,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # (module import path, path relative to repo root, required public attributes)
 _STANDALONE_SCRIPTS = [
+    ("scripts.missed_movers",               "scripts/missed_movers.py", ["main", "classify"]),
     ("alerts.check_alerts",                 "alerts/check_alerts.py",
      ["main", "send_telegram", "_load_state", "_save_state"]),
     ("research.score_efficacy",             "research/score_efficacy.py", ["main"]),
