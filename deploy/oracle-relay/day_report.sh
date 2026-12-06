@@ -23,6 +23,8 @@ mkdir -p "$DIR"
 # Free calibration numbers (no AI): how the logged calls did vs the Nifty.
 CALIB="$DIR/$DAY-calibration.txt"
 timeout 15m "$PY" scripts/calibration_report.py > "$CALIB" 2>&1 || echo "(calibration report failed)" >> "$CALIB"
+MOVERS="$DIR/$DAY-movers.txt"
+timeout 5m "$PY" scripts/missed_movers.py > "$MOVERS" 2>&1 || echo "(missed-movers report failed)" >> "$MOVERS"
 
 {
   echo "# NSE Smart Investor — VM day report $DAY"
@@ -46,6 +48,11 @@ timeout 15m "$PY" scripts/calibration_report.py > "$CALIB" 2>&1 || echo "(calibr
   tail -n 80 "$CALIB"
   echo '```'
   echo
+  echo "## Big movers: caught or missed"
+  echo '```'
+  cat "$MOVERS"
+  echo '```'
+  echo
   echo "## Server"
   echo '```'
   free -m | head -2; df -h / | tail -1
@@ -58,7 +65,7 @@ if [ -x "$CLAUDE" ] && [ -d "$ANALYST_HOME/.claude" ]; then
   touch "$MEMORY"
   prompt="You are the daily analyst for a personal NSE (Indian stock market) screening app. The owner is not a coder or trader: write in plain words, no jargon.
 Below are (1) MEMORY: facts learned on earlier days, and (2) today's VM job report.
-Write, in under 300 words: what ran and what failed (and the likely reason), anything in the numbers that looks wrong, what today's picks/alerts were, what the calibration numbers say (are BUY calls beating the Nifty, is anything getting better or worse versus MEMORY), and what to watch tomorrow. Do not invent numbers that are not in the report.
+Write, in under 300 words: what ran and what failed (and the likely reason), anything in the numbers that looks wrong, what today's picks/alerts were, which big movers the app missed and the most common reason, what the calibration numbers say (are BUY calls beating the Nifty, is anything getting better or worse versus MEMORY), and what to watch tomorrow. Do not invent numbers that are not in the report.
 Then a line containing only === MEMORY === followed by the updated MEMORY: the old facts that still matter plus today's new lasting facts, at most 40 short bullet lines, each starting with a date."
   out=$( { echo "=== MEMORY ==="; cat "$MEMORY"; echo; echo "=== TODAY ==="; cat "$REPORT"; } \
          | (cd "$ANALYST_HOME" && HOME="$ANALYST_HOME" timeout 10m "$CLAUDE" -p --model sonnet "$prompt") 2>&1 )
