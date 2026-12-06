@@ -654,6 +654,38 @@ def kv_delete(key: str, user_id: str = "default") -> bool:
         return False
 
 
+# Daily score snapshot (G8): one row per (IST date, ticker); the last run of the
+# day wins, so the stored row is the one closest to the close.
+_DAILY_SCORE_KEYS = ("score", "technical", "momentum", "volume", "sentiment",
+                     "action", "price", "vix_regime")
+
+
+def save_daily_scores(scored: dict, logged_date: Optional[str] = None) -> int:
+    """Upsert every scored ticker (ticker -> score dict) into daily_scores.
+    Returns rows written. Raises on DB failure; callers decide if that is fatal."""
+    day = logged_date or _now_ist_iso()[:10]
+    rows = [(day, t, *(s.get(k) for k in _DAILY_SCORE_KEYS)) for t, s in (scored or {}).items()]
+    with _get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS daily_scores (
+                logged_date TEXT NOT NULL, ticker TEXT NOT NULL,
+                score REAL, technical REAL, momentum REAL, volume REAL, sentiment REAL,
+                action TEXT, close_price REAL, regime TEXT,
+                PRIMARY KEY (logged_date, ticker)
+            )
+        """)
+        cur.executemany(_q(
+            "INSERT INTO daily_scores (logged_date, ticker, score, technical, momentum, volume, "
+            "sentiment, action, close_price, regime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (logged_date, ticker) DO UPDATE SET score = EXCLUDED.score, "
+            "technical = EXCLUDED.technical, momentum = EXCLUDED.momentum, "
+            "volume = EXCLUDED.volume, sentiment = EXCLUDED.sentiment, action = EXCLUDED.action, "
+            "close_price = EXCLUDED.close_price, regime = EXCLUDED.regime"), rows)
+        conn.commit()
+    return len(rows)
+
+
 
 # Snapshot generated_at helpers — live in utils/snapshot_time.py (pure, so
 # callers that stub trade_store in tests can still use them); re-exported here
