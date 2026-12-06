@@ -33,6 +33,10 @@ warnings.filterwarnings("ignore", category=PendingDeprecationWarning)
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
+# Streamlit only reloads changed modules under dashboard/ or on PYTHONPATH; without this,
+# a deploy left old analysis/ and trade_store code in memory until a manual reboot.
+if _ROOT not in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+    os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (os.environ.get("PYTHONPATH"), _ROOT) if p)
 
 
 # Film-grain noise tile for the page background. Kept out of the CSS literal
