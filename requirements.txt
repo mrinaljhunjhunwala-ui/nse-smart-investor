@@ -69,3 +69,6 @@ ruff>=0.6.0,<1.0
 # When it's not installed the option-chain fetcher falls back to plain
 # requests and emits a clear diagnostic on the WAF-blocked response.
 curl_cffi>=0.6.0,<1.0
+
+# Reads the PDFs of stock-exchange filings (alerts/filings_enrich.py, VM job filings).
+pypdf>=4.0,<7
