@@ -1,0 +1,10 @@
+[Unit]
+Description=New NSE filings for holdings and watchlist, hourly 09:30-15:30 IST Mon-Fri
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09..15:30:00 Asia/Kolkata
+Unit=nse-job@filings.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target
