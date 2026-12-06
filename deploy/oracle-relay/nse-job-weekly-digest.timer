@@ -1,0 +1,10 @@
+[Unit]
+Description=Week-ahead digest (market-digest.yml) Sunday 09:00 IST
+
+[Timer]
+OnCalendar=Sun *-*-* 09:00:00 Asia/Kolkata
+Unit=nse-job@weekly-digest.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

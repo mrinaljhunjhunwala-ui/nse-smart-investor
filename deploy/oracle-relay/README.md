@@ -220,6 +220,57 @@ your VCN **→ Security Lists → Default Security List → Add Ingress Rules**:
 | Back up now | `sudo systemctl start nse-pg-backup` |
 | Restore a backup | `sudo -u postgres pg_restore -d nse --clean /var/backups/nse-postgres/nse-YYYYMMDD.dump` |
 
+## Scheduled jobs (moved from GitHub Actions / cron-job.org, Dec 2026)
+
+The alert, warm-up and digest jobs that cron-job.org used to trigger on GitHub now run on this
+VM as systemd timers (all times India time). They use their own copy of the code in
+`/opt/nse-jobs` (own Python environment), so the relay and the database are never touched,
+and read secrets from `/etc/nse-price-relay.env`. Big scans take turns (a lock), so they never
+pile up on the VM's memory. The scripts keep their own checks (market hours, trading day,
+once-a-day sending), so a run on a holiday just logs "nothing to do".
+
+| Timer | When (IST) | Same as GitHub workflow |
+|---|---|---|
+| `nse-job-update` | 08:25 daily | pulls the latest `main` (reinstalls packages if `requirements.txt` changed) |
+| `nse-job-preopen` | 08:40 Mon-Fri | `warm-preopen-scan.yml` (Top Picks, Morning Digest, results calls, Tomorrow's Watchlist) |
+| `nse-job-market-alerts` | every 15 min 09:00-15:45 Mon-Fri | `market-alerts.yml` |
+| `nse-job-top-picks` | every 15 min 09:15-15:15 Mon-Fri | `warm-top-picks.yml` |
+| `nse-job-intraday-watchlist` | 09:20 Mon-Fri | `market-digest.yml` mode intraday-watchlist |
+| `nse-job-tomorrow-watchlist` | 15:50 Mon-Fri | `warm_tomorrow_watchlist.yml` (plus end-of-day checks and portfolio) |
+| `nse-job-price-store` | 18:30 Mon-Fri | `warm_price_store.yml` |
+| `nse-job-weekly-digest` | Sunday 09:00 | `market-digest.yml` mode weekly-digest |
+
+(The verdict-ledger returns, `tools/backfill_ledger.py`, still run in GitHub's
+`refresh-eod-data.yml`.)
+
+If a job fails you get one Telegram line: "VM job <name> failed at <time>".
+
+Install or update (after this is on `main`):
+
+```bash
+REF=<commit-sha>   # pin a reviewed commit, not main
+curl -fsSLo install_jobs.sh https://raw.githubusercontent.com/mrinaljhunjhunwala-ui/nse-smart-investor/$REF/deploy/oracle-relay/install_jobs.sh
+less install_jobs.sh     # read it before running as root
+sudo bash install_jobs.sh
+```
+
+The timers only switch on with `sudo ENABLE_TIMERS=1 bash .../install_jobs.sh`, and only when
+`DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and `UPSTOX_ANALYTICS_TOKEN` are filled in
+`/etc/nse-price-relay.env` (optional: `ALERT_GMAIL_ADDRESS`, `ALERT_GMAIL_APP_PASSWORD`,
+`ALERT_GMAIL_TO`, `ANGEL_HIST_API_KEY`, `ALERT_HOLDINGS=1`). **Switch the matching cron-job.org jobs
+off at the same time**, or every message goes out twice.
+
+| What | Command |
+|---|---|
+| Next run times | `systemctl list-timers 'nse-job-*'` |
+| Run one now | `sudo systemctl start nse-job@top-picks` (any name from the table) |
+| Its log | `sudo journalctl -u nse-job@top-picks -n 80` |
+| Stop one | `sudo systemctl disable --now nse-job-top-picks.timer` |
+
+**Fall back to GitHub:** the workflows still have their "Run workflow" button. Switch the VM timer
+off (`sudo systemctl disable --now nse-job-<name>.timer`) and switch the matching cron-job.org
+job back on (or add a `schedule:` block to the workflow).
+
 ## Staying up on Always Free
 
 Oracle may stop an Always Free VM that looks idle for a week (CPU, network and memory all under

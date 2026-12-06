@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# deploy/oracle-relay/run_job.sh <job> — the scheduled jobs that used to be triggered on
+# GitHub Actions by cron-job.org, run on the VM by nse-job@<job>.service and its timer.
+# Each job runs the same command as its .github/workflows/*.yml file, with the same time
+# limit. The scripts keep their own guards (market hours, trading day, once-a-day dedup).
+# Runs in its own checkout /opt/nse-jobs with its own venv, so the relay is never touched.
+set -uo pipefail
+
+cd /opt/nse-jobs
+PY=/opt/nse-jobs/.venv-jobs/bin/python
+LOCK=/opt/nse-jobs/data/.heavy-job.lock
+JOB="${1:?usage: run_job.sh <job>}"
+
+# Heavy scans take turns (one at a time on 1 OCPU / 6 GB); wait up to 20 min for the lock.
+heavy() { flock -w 1200 "$LOCK" timeout "$@"; }
+# Multi-step jobs: every step runs (like continue-on-error), the unit fails if any did.
+rc=0
+step() { "$@" || { echo "    step failed (exit $?): $*"; rc=1; }; }
+
+case "$JOB" in
+  market-alerts)       timeout 8m "$PY" alerts/check_alerts.py ;;
+  top-picks)           heavy 20m env ANGEL_DISABLED=1 "$PY" scripts/warm_top_picks.py ;;
+  preopen)
+    # warm-preopen-scan.yml: steps run even if an earlier one failed (continue-on-error).
+    step heavy 10m env ANGEL_DISABLED=1 "$PY" scripts/warm_top_picks.py
+    step timeout 5m "$PY" alerts/check_alerts.py --mode=morning-digest
+    step timeout 5m "$PY" alerts/check_alerts.py --mode=catalyst-preopen
+    step heavy 10m env ANGEL_DISABLED=1 "$PY" scripts/warm_tomorrow_watchlist.py
+    ;;
+  intraday-watchlist)  timeout 30m "$PY" alerts/check_alerts.py --mode=intraday-watchlist ;;
+  weekly-digest)       timeout 30m "$PY" alerts/check_alerts.py --mode=weekly-digest ;;
+  tomorrow-watchlist)
+    # warm_tomorrow_watchlist.yml: every step runs even if the scan failed.
+    step heavy 25m env ANGEL_DISABLED=1 "$PY" scripts/warm_tomorrow_watchlist.py
+    step timeout 5m "$PY" alerts/check_alerts.py --mode=tomorrow-watchlist
+    step timeout 5m "$PY" alerts/check_alerts.py --mode=weekly-scorecard
+    step timeout 10m "$PY" alerts/check_alerts.py --mode=eod-scorecard
+    step timeout 10m "$PY" alerts/check_alerts.py --mode=portfolio-posture --always
+    ;;
+  price-store)         heavy 45m "$PY" scripts/warm_price_store.py --telegram ;;
+  update)
+    # Follow main (data files are untracked, so a hard reset is safe; same as setup.sh).
+    # Reinstall packages only when requirements.txt changed.
+    old=$(git rev-parse HEAD)
+    git fetch --quiet origin main && git reset --quiet --hard FETCH_HEAD || exit 1
+    if ! git diff --quiet "$old" HEAD -- requirements.txt; then
+      "$PY" -m pip install --quiet --no-cache-dir --prefer-binary -r requirements.txt || exit 1
+    fi
+    echo "code at $(git rev-parse --short HEAD)"
+    ;;
+  notify-failed)
+    # OnFailure= of nse-job@<name>: one plain Telegram line.
+    "$PY" -c 'import sys, datetime as d; from utils.telegram import TelegramAlerter as T
+t = d.datetime.now(d.timezone(d.timedelta(hours=5, minutes=30))).strftime("%d %b %H:%M IST")
+T().send_text(f"VM job {sys.argv[1]} failed at {t}")' "${2:-?}"
+    ;;
+  *) echo "unknown job: $JOB" >&2; exit 2 ;;
+esac
+exit "$rc"

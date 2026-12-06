@@ -1,0 +1,13 @@
+[Unit]
+Description=NSE Smart Investor - Telegram note that VM job %i failed
+
+[Service]
+Type=oneshot
+User=nserelay
+Group=nserelay
+WorkingDirectory=/opt/nse-jobs
+EnvironmentFile=/etc/nse-price-relay.env
+Environment=PYTHONUTF8=1
+Environment=HOME=/opt/nse-jobs
+ExecStart=/bin/bash /opt/nse-jobs/deploy/oracle-relay/run_job.sh notify-failed %i
+TimeoutStartSec=2min

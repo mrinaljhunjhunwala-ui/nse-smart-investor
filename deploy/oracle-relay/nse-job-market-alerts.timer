@@ -1,0 +1,10 @@
+[Unit]
+Description=Market Alerts (market-alerts.yml) every 15 min 09:00-15:45 IST Mon-Fri
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09..15:00/15:00 Asia/Kolkata
+Unit=nse-job@market-alerts.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

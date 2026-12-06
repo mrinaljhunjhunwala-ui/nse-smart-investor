@@ -1,0 +1,10 @@
+[Unit]
+Description=Price store fill from Angel One (warm_price_store.yml) at 18:30 IST Mon-Fri
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 18:30:00 Asia/Kolkata
+Unit=nse-job@price-store.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target
