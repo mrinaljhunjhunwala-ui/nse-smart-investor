@@ -31,7 +31,7 @@ timeout 5m "$PY" scripts/missed_movers.py > "$MOVERS" 2>&1 || echo "(missed-move
   echo
   for j in $JOBS; do
     log=$(journalctl -u "nse-job@$j" --since "$DAY 00:00" -o cat --no-pager 2>/dev/null)
-    runs=$(echo "$log" | grep -c "^Started " || true)
+    runs=$(echo "$log" | grep -c "^Starting nse-job@" || true)
     fails=$(journalctl -u "nse-job@$j" --since "$DAY 00:00" --no-pager 2>/dev/null | grep -c "Failed with result" || true)
     echo "## $j — runs: $runs, failed: $fails"
     if [ -n "$log" ]; then
