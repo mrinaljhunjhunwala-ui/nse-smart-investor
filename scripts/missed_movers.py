@@ -9,7 +9,7 @@ logged it that day (verdict_log), what it scored (daily_scores) and a one-word r
   not_scored     not in that day's score snapshot (outside the universe or the scan failed)
 No AI, no network: the VM's day report includes this so the evening review can read it.
 
-Usage:  py scripts/missed_movers.py [--min-move 5] [--top 25]
+Usage:  py scripts/missed_movers.py [--min-move 5] [--top N]  (default: every mover)
 """
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ def _day_rows(sql: str, day: str) -> list:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--min-move", type=float, default=5.0)
-    ap.add_argument("--top", type=int, default=25)
+    ap.add_argument("--top", type=int, default=None)
     a = ap.parse_args()
 
     day, moves = session_moves(a.min_move)
