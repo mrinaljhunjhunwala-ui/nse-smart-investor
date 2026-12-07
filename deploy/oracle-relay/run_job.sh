@@ -10,6 +10,9 @@ cd /opt/nse-jobs
 PY=/opt/nse-jobs/.venv-jobs/bin/python
 LOCK=/opt/nse-jobs/data/.heavy-job.lock
 JOB="${1:?usage: run_job.sh <job>}"
+# Angel One is unreachable from this VM (TCP timeouts, 24 Nov); each login try costs ~45 s
+# and pushed catalyst-preopen past its 5 min limit (7 Dec). Upstox/Yahoo serve every job.
+export ANGEL_DISABLED=1
 
 # Heavy scans take turns (one at a time on 1 OCPU / 6 GB); wait up to 20 min for the lock.
 heavy() { flock -w 1200 "$LOCK" timeout "$@"; }
@@ -19,19 +22,19 @@ step() { "$@" || { echo "    step failed (exit $?): $*"; rc=1; }; }
 
 case "$JOB" in
   market-alerts)       timeout 8m "$PY" alerts/check_alerts.py ;;
-  top-picks)           heavy 20m env ANGEL_DISABLED=1 "$PY" scripts/warm_top_picks.py ;;
+  top-picks)           heavy 20m "$PY" scripts/warm_top_picks.py ;;
   preopen)
     # warm-preopen-scan.yml: steps run even if an earlier one failed (continue-on-error).
-    step heavy 10m env ANGEL_DISABLED=1 "$PY" scripts/warm_top_picks.py
+    step heavy 10m "$PY" scripts/warm_top_picks.py
     step timeout 5m "$PY" alerts/check_alerts.py --mode=morning-digest
     step timeout 5m "$PY" alerts/check_alerts.py --mode=catalyst-preopen
-    step heavy 10m env ANGEL_DISABLED=1 "$PY" scripts/warm_tomorrow_watchlist.py
+    step heavy 10m "$PY" scripts/warm_tomorrow_watchlist.py
     ;;
   intraday-watchlist)  timeout 30m "$PY" alerts/check_alerts.py --mode=intraday-watchlist ;;
   weekly-digest)       timeout 30m "$PY" alerts/check_alerts.py --mode=weekly-digest ;;
   tomorrow-watchlist)
     # warm_tomorrow_watchlist.yml: every step runs even if the scan failed.
-    step heavy 25m env ANGEL_DISABLED=1 "$PY" scripts/warm_tomorrow_watchlist.py
+    step heavy 25m "$PY" scripts/warm_tomorrow_watchlist.py
     step timeout 5m "$PY" alerts/check_alerts.py --mode=tomorrow-watchlist
     step timeout 5m "$PY" alerts/check_alerts.py --mode=weekly-scorecard
     step timeout 10m "$PY" alerts/check_alerts.py --mode=eod-scorecard
