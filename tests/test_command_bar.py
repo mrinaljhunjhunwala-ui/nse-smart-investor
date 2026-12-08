@@ -69,3 +69,24 @@ def test_common_pages_reachable(q):
     hits = _cmdbar_match(q)
     assert any(h[1] == "page" for h in hits), (
         f"expected at least one page hit for {q!r}, got: {hits}")
+
+
+def test_clicking_a_hit_does_not_crash(tmp_path):
+    """Regression: clicking a result used to raise StreamlitAPIException
+    (writing to the search box's key after the box was drawn)."""
+    from streamlit.testing.v1 import AppTest
+
+    app = tmp_path / "app.py"
+    app.write_text(
+        "import streamlit as st\n"
+        "from dashboard.shared import nav\n"
+        "q = st.text_input('q', key='__cmdbar_q')\n"
+        "if st.button('go'):\n"
+        "    nav._cmdbar_navigate('page', 'Nope', '__cmdbar_q')\n"
+        "    st.write('NAV_OK')\n"
+    )
+    at = AppTest.from_file(str(app)).run()
+    at.text_input[0].input("port").run()
+    at.button[0].click().run()
+    assert not at.exception
+    assert "NAV_OK" in [m.value for m in at.markdown]

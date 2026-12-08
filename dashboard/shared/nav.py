@@ -392,7 +392,9 @@ def _cmdbar_navigate(kind: str, target: str, q_state_key: str) -> None:
     landing page, then routes: "page" → st.switch_page, "ticker" → set
     analyze_ticker + switch to Analyze Stock.
     """
-    st.session_state[q_state_key] = ""
+    # Assigning to a widget key after its widget is drawn raises
+    # StreamlitAPIException (broke every palette click); deleting it is allowed.
+    st.session_state.pop(q_state_key, None)
     if kind == "page":
         nav_to(target)
     elif kind == "ticker":
