@@ -303,3 +303,35 @@ def gap_stats(table: pd.DataFrame) -> dict:
         "gapped_out": int(table["exit_reason"].isin([REASON_GAP_STOP, REASON_GAP_TARGET]).sum())
         if len(table) else 0,
     }
+
+
+def source_split(trades: pd.DataFrame, cur_prices: dict) -> dict:
+    """Owner, 10 Dec 2026: score the app's own picks (STRATEGY) apart from hand-picked
+    trades in one account. {"App picks"|"My picks": {n, closed, wins, avg_pct}}; avg_pct
+    is the mean % return per trade, closed at exit price, open at ``cur_prices``
+    (ticker -> price; an open trade without one is left out)."""
+    out = {}
+    if trades is None or trades.empty:
+        return out
+    app = trades.get("strategy", pd.Series("", index=trades.index)).astype(str) == STRATEGY
+    for label, g in (("App picks", trades[app]), ("My picks", trades[~app])):
+        rets, wins, closed = [], 0, 0
+        for _, r in g.iterrows():
+            ep = float(r.get("price") or 0)
+            if ep <= 0:
+                continue
+            if str(r.get("status")) == "OPEN":
+                px = cur_prices.get(str(r["ticker"]))
+                if px is None:
+                    continue
+            else:
+                px = float(r.get("exit_price") or 0) or None
+                if px is None:
+                    continue
+                closed += 1
+                wins += px > ep
+            rets.append((float(px) - ep) / ep * 100)
+        if len(g):
+            out[label] = {"n": len(g), "closed": closed, "wins": int(wins),
+                          "avg_pct": sum(rets) / len(rets) if rets else None}
+    return out
