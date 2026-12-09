@@ -814,7 +814,11 @@ else:
     )
 
     # Owner, 10 Dec 2026: the app's own picks vs hand-picked trades, scored apart.
-    from trading.watchlist_at_open import source_split as _source_split
+    import importlib as _il
+    import trading.watchlist_at_open as _wao
+    if not hasattr(_wao, "source_split"):     # a deploy can leave the old module in memory (10 Dec)
+        _wao = _il.reload(_wao)
+    _source_split = _wao.source_split
     _cur = {k: v.get("price") for k, v in _open_lp.items() if v.get("price") is not None}
     _split = _source_split(trades, _cur)
     if len(_split) > 1:
