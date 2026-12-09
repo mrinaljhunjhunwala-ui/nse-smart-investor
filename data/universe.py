@@ -198,6 +198,8 @@ _LIQUID_EXTRAS_SECTOR: Dict[str, str] = {
     "BODALCHEM.NS": "Chemicals", "SETL.NS": "CapitalGoods", "JINDWORLD.NS": "Textiles",
     "MOBIKWIK.NS": "Finance", "BAJAJHIND.NS": "FMCG", "SUNSHINE.NS": "Media",
     "GCSL.NS": "Finance", "ARCIL.NS": "Finance", "BLEL.NS": "Metal",
+    # Owner add 10 Dec 2026: 5%+ movers missed as not_in_universe (below the bar).
+    "SOLARWORLD.NS": "Energy", "NELCAST.NS": "Metal", "EXICOM.NS": "CapitalGoods",
     "SHANKESH.NS": "Retail", "KSHINTL.NS": "CapitalGoods", "PRANAV.NS": "RealEstate",
     "VINCOFE.NS": "FMCG", "NRBBEARING.NS": "Auto", "SMSPHARMA.NS": "Pharma",
     "DEEPINDS.NS": "Energy", "GNA.NS": "Auto",
