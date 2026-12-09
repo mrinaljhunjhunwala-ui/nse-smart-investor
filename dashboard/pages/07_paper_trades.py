@@ -813,6 +813,17 @@ else:
         unsafe_allow_html=True,
     )
 
+    # Owner, 10 Dec 2026: the app's own picks vs hand-picked trades, scored apart.
+    from trading.watchlist_at_open import source_split as _source_split
+    _cur = {k: v.get("price") for k, v in _open_lp.items() if v.get("price") is not None}
+    _split = _source_split(trades, _cur)
+    if len(_split) > 1:
+        def _fmt_split(lbl, s):
+            avg = "n/a" if s["avg_pct"] is None else f"{s['avg_pct']:+.1f}% avg per trade"
+            return f"**{lbl}:** {s['n']} trades, {s['wins']} of {s['closed']} closed won, {avg}"
+        st.markdown(" &nbsp;·&nbsp; ".join(_fmt_split(k, v) for k, v in _split.items()))
+        st.caption("App picks = bought automatically from Tomorrow's Watchlist. Open trades use today's price.")
+
     st.markdown("---")
 
     # ─────────────────────────────────────────────────────────────────────

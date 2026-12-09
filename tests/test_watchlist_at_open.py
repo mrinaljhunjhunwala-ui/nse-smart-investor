@@ -221,3 +221,18 @@ def test_limit_fill_and_unfilled_order_round_trip(store):
     assert row["price"] == 2343.26 and row["timestamp"] == "2026-12-01T12:00:00" and row["sl"] == 2167.12
     assert [o["ticker"] for o in wao.lapsed_orders()] == ["RUNAWAY.NS"]
     assert "never came down" in wao.lapsed_orders()[0]["why"]
+
+
+def test_source_split_scores_app_picks_apart_from_manual():
+    import pandas as pd
+    from trading.watchlist_at_open import STRATEGY, source_split
+    t = pd.DataFrame([
+        {"ticker": "A.NS", "strategy": STRATEGY, "price": 100, "status": "OPEN", "exit_price": None},
+        {"ticker": "B.NS", "strategy": STRATEGY, "price": 100, "status": "CLOSED", "exit_price": 90},
+        {"ticker": "C.NS", "strategy": "Manual", "price": 50, "status": "CLOSED", "exit_price": 60},
+        {"ticker": "D.NS", "strategy": "Manual", "price": 50, "status": "OPEN", "exit_price": None},
+    ])
+    s = source_split(t, {"A.NS": 110})          # D has no price: left out of the average
+    assert s["App picks"] == {"n": 2, "closed": 1, "wins": 0, "avg_pct": 0.0}
+    assert s["My picks"] == {"n": 2, "closed": 1, "wins": 1, "avg_pct": 20.0}
+    assert source_split(pd.DataFrame(), {}) == {}
