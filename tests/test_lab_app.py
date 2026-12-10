@@ -1,0 +1,129 @@
+"""tests/test_lab_app.py — the separate lab app (lab_app/).
+
+Smoke: every lab page renders with the network blocked, whether or not
+analysis/lab exists. Separation: lab writes never touch the main app's storage.
+"""
+from __future__ import annotations
+
+import glob
+import os
+import socket
+import sqlite3
+import sys
+import types
+
+import pandas as pd
+import pytest
+from streamlit.testing.v1 import AppTest
+
+import trade_store
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_PAGES = sorted(glob.glob(os.path.join(_ROOT, "lab_app", "pages", "*.py")))
+_PAGES = [p for p in _PAGES if not p.endswith("__init__.py")]
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    def _blocked(*a, **k):
+        raise OSError("network blocked for lab smoke test")
+    monkeypatch.setattr(socket.socket, "connect", _blocked)
+    monkeypatch.setattr(socket, "create_connection", _blocked)
+
+
+@pytest.fixture(autouse=True)
+def _restore_store(monkeypatch):
+    # enable_lab_storage swaps module globals; monkeypatch puts them back.
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", trade_store._SQLITE_PATH)
+    monkeypatch.setattr(trade_store, "_database_url", trade_store._database_url)
+    monkeypatch.delenv("LAB_MODE", raising=False)
+    import streamlit as st
+    st.cache_data.clear()   # lab_scan is cached; fake vs missing lab module must not leak
+
+
+def _fake_lab(monkeypatch):
+    """A stand-in analysis.lab so pages render their full path without the real module."""
+    score = {"total": 72, "stage": 2, "action": "BUY", "reasons": ["Uptrend", "Near 52w high"],
+             "parts": {k: 14 for k in ("trend_stage", "rel_strength", "high_tight", "volume", "momentum")},
+             "coverage": 1.0}
+    s100 = types.SimpleNamespace(cross_sectional_rs=lambda closes: {t: 80.0 for t in closes},
+                                 score_stock_100=lambda df, rs_pct=None, sector_rs_pct=None: dict(score))
+    rules = types.SimpleNamespace(classify=lambda df, s: [{"bucket": "breakout", "reason": "Closed at a new high"}])
+    pkg = types.ModuleType("analysis.lab")
+    pkg.score100, pkg.watchlist_rules = s100, rules
+    monkeypatch.setitem(sys.modules, "analysis.lab", pkg)
+    monkeypatch.setitem(sys.modules, "analysis.lab.score100", s100)
+    monkeypatch.setitem(sys.modules, "analysis.lab.watchlist_rules", rules)
+    import data.fetcher
+    df = pd.DataFrame({"Close": [100.0, 101.0, 102.0], "Volume": [1, 1, 1]})
+    monkeypatch.setattr(data.fetcher, "fetch_single", lambda t, period="1y", interval="1d": df)
+    import data.universe
+    monkeypatch.setattr(data.universe, "get_universe", lambda level="nifty50": ["AAA.NS", "BBB.NS"])
+
+
+def test_lab_has_exactly_five_pages():
+    from lab_app.common import PAGES
+    assert len(PAGES) == 5 and len(_PAGES) == 5
+
+
+@pytest.mark.parametrize("with_lab", [False, True], ids=["no_lab_module", "fake_lab_module"])
+@pytest.mark.parametrize("page", _PAGES, ids=[os.path.basename(p) for p in _PAGES])
+def test_lab_page_renders(page, with_lab, monkeypatch):
+    if with_lab:
+        _fake_lab(monkeypatch)
+    else:
+        monkeypatch.setitem(sys.modules, "analysis.lab", None)   # import fails
+    at = AppTest.from_file(page, default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("Experimental lab score" in i.value for i in at.info)
+
+
+def test_lab_entry_runs():
+    at = AppTest.from_file(os.path.join(_ROOT, "lab_app", "app.py"), default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+
+
+def test_lab_writes_do_not_touch_main_storage(tmp_path, monkeypatch):
+    main_db = str(tmp_path / "trades.db")
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", main_db)
+    trade_store.ensure_schema()
+    trade_store.open_trade("MAIN.NS", 100, 1, 90, 120)
+
+    from lab_app import common
+    common.enable_lab_storage()
+    common.enable_lab_storage()   # idempotent: no lab_lab_ prefix
+    assert trade_store._SQLITE_PATH == str(tmp_path / "lab_trades.db")
+    trade_store.open_trade("LAB.NS", 50, 2, 45, 60, account="Lab")
+    fv = types.SimpleNamespace(verdict="BUY", conviction=70, confidence=None, horizon="short",
+                               subsystem_labels={}, limiting_gate=None, primary_reason="lab")
+    from analysis import verdict_ledger as vl
+    monkeypatch.setattr(vl, "_regime_at_log", lambda as_of: None)
+    monkeypatch.setattr(vl, "_breadth_shadow", lambda: (None, None))
+    assert vl.log_verdict(ticker="LAB.NS", final_verdict=fv, entry_price=50.0,
+                          source=common.LAB_SOURCE, horizon="short")
+
+    with sqlite3.connect(main_db) as con:
+        assert [r[0] for r in con.execute("SELECT ticker FROM trades")] == ["MAIN.NS"]
+        has_log = con.execute("SELECT name FROM sqlite_master WHERE name='verdict_log'").fetchone()
+        assert not has_log or not con.execute("SELECT 1 FROM verdict_log").fetchone()
+    with sqlite3.connect(str(tmp_path / "lab_trades.db")) as con:
+        assert [r[0] for r in con.execute("SELECT ticker FROM trades")] == ["LAB.NS"]
+        assert [r[0] for r in con.execute("SELECT ticker FROM verdict_log")] == ["LAB.NS"]
+
+
+def test_lab_postgres_uses_lab_schema(monkeypatch):
+    from lab_app import common
+    monkeypatch.setattr(trade_store, "_database_url",
+                        lambda: "postgresql://u:p@h/db?sslmode=require")
+    monkeypatch.setattr(common, "_ensure_pg_schema", lambda url: None)
+    common.enable_lab_storage()
+    url = trade_store._database_url()
+    assert "sslmode=require" in url and "search_path%3Dlab" in url
+
+
+def test_main_store_unchanged_without_lab():
+    # Main app never calls enable_lab_storage: default path/URL function untouched.
+    assert not os.path.basename(trade_store._SQLITE_PATH).startswith("lab_")
+    assert not getattr(trade_store._database_url, "_lab", False)
