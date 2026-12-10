@@ -119,3 +119,17 @@ def test_summary_math():
 def test_rebalance_grid_anchored_at_start():
     d = lr.rebalance_dates(IDX, IDX[10], IDX[100], 5)
     assert d[0] == IDX[10] and d[1] == IDX[15] and d[-1] <= IDX[100]
+
+
+def test_point_in_time_members_only(tmp_path):
+    """members(date): only that day's index members are scored and make up the equal-weight yardstick."""
+    prices, bench = _prices()
+    cut = pd.Timestamp("2021-06-30")
+
+    def members(d):
+        return frozenset({"AAA.NS", "BBB.NS"} if d <= cut else {"AAA.NS", "CCC.NS"})
+    df = _run(prices, bench, tmp_path, _hooks([]), members=members)
+    early, late = df[pd.to_datetime(df["date"]) <= cut], df[pd.to_datetime(df["date"]) > cut]
+    assert set(early["ticker"]) == {"AAA.NS", "BBB.NS"} and set(late["ticker"]) == {"AAA.NS", "CCC.NS"}
+    for _, g in df.dropna(subset=["exew_5d"]).groupby("date"):   # members' average: excesses net to zero
+        assert g["exew_5d"].mean() == pytest.approx(0.0, abs=1e-9)

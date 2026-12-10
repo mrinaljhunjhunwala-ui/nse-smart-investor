@@ -26,6 +26,7 @@ Single process on purpose (laptop heat). Use --limit N for a quick pipeline chec
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 import sys
 import time
@@ -138,26 +139,40 @@ def _fwd(arr: np.ndarray, j: int, h: int) -> float:
 
 def replay_year(year: int, dates: pd.DatetimeIndex, prices: Dict[str, pd.DataFrame],
                 bench: pd.DataFrame, sectors: Dict[str, str], hooks: Hooks,
-                aligned: pd.DataFrame, tags: pd.DataFrame) -> pd.DataFrame:
-    """All (ticker, date) rows for the rebalance dates of one calendar year."""
+                aligned: pd.DataFrame, tags: pd.DataFrame,
+                members: Optional[Callable] = None) -> pd.DataFrame:
+    """All (ticker, date) rows for the rebalance dates of one calendar year.
+
+    members(date) -> set of tickers in the index that day (point-in-time universe). When given, only
+    members are scored, ranked and averaged into the equal-weight yardstick (no survivorship bias)."""
     dates = dates[dates.year == year]
     if not len(dates):
         return pd.DataFrame()
     bidx = bench.index
     jpos = bidx.get_indexer(dates)
     pos = {tk: df.index.get_indexer(dates) for tk, df in prices.items()}
+    mem = {k: (members(t) if members else None) for k, t in enumerate(dates)}
+
+    def _in(tk, k):
+        return mem[k] is None or tk in mem[k]
 
     # Phase A: cross-sectional RS and industry term per date (all tickers, closes up to t only).
     rs_at, srs_at = {}, {}
     for k in range(len(dates)):
         closes = {tk: prices[tk]["Close"].iloc[: p[k] + 1]
-                  for tk, p in pos.items() if p[k] >= 0 and p[k] + 1 >= MIN_BARS}
+                  for tk, p in pos.items() if p[k] >= 0 and p[k] + 1 >= MIN_BARS and _in(tk, k)}
         rs_at[k] = hooks.rs(closes) if closes else {}
         srs_at[k] = hooks.sector_rs(closes, sectors) if closes and hooks.sector_rs else {}
 
     # forward returns of the equal-weight universe and of Nifty (percent)
     bc = bench["Close"].astype(float)
-    ew = {h: ((aligned.shift(-h) / aligned - 1.0) * 100.0).mean(axis=1) for h in HORIZONS}
+    fr = {h: (aligned.shift(-h) / aligned - 1.0) * 100.0 for h in HORIZONS}
+    ew = {h: fr[h].mean(axis=1) for h in HORIZONS}
+    ew_k = {}   # equal-weight of that day's members only
+    for k in range(len(dates)):
+        if mem[k] is not None:
+            cols = [c for c in aligned.columns if c in mem[k]]
+            ew_k[k] = {h: fr[h].iloc[int(jpos[k])][cols].mean() for h in HORIZONS}
     nf = {h: (bc.shift(-h) / bc - 1.0) * 100.0 for h in HORIZONS}
 
     rows: List[dict] = []
@@ -171,7 +186,7 @@ def replay_year(year: int, dates: pd.DatetimeIndex, prices: Dict[str, pd.DataFra
         carr = aligned[tk].values
         for k, t in enumerate(dates):
             i = p[k]
-            if i < 0 or i + 1 < MIN_BARS:
+            if i < 0 or i + 1 < MIN_BARS or not _in(tk, k):
                 continue
             sl = raw.iloc[: i + 1][OHLCV]
             try:
@@ -198,7 +213,7 @@ def replay_year(year: int, dates: pd.DatetimeIndex, prices: Dict[str, pd.DataFra
                 f = _fwd(carr, j, h)
                 row[f"fwd_{h}d"] = f
                 row[f"ex_{h}d"] = f - nf[h].iloc[j]
-                row[f"exew_{h}d"] = f - ew[h].iloc[j]
+                row[f"exew_{h}d"] = f - (ew_k[k][h] if k in ew_k else ew[h].iloc[j])
             rows.append(row)
     if fails["old"] or fails["new"]:
         print(f"  {year}: scorer failures old={fails['old']} new={fails['new']}", flush=True)
@@ -206,7 +221,8 @@ def replay_year(year: int, dates: pd.DatetimeIndex, prices: Dict[str, pd.DataFra
 
 
 def run_replay(prices: Dict[str, pd.DataFrame], bench: pd.DataFrame, sectors: Dict[str, str],
-               start, end, step: int, out_dir: str, hooks: Hooks, force: bool = False) -> pd.DataFrame:
+               start, end, step: int, out_dir: str, hooks: Hooks, force: bool = False,
+               members: Optional[Callable] = None) -> pd.DataFrame:
     rows_dir = os.path.join(out_dir, "rows")
     os.makedirs(rows_dir, exist_ok=True)
     dates = rebalance_dates(bench.index, start, end, step)
@@ -220,7 +236,7 @@ def run_replay(prices: Dict[str, pd.DataFrame], bench: pd.DataFrame, sectors: Di
             print(f"{year}: cached, skipping", flush=True)
         else:
             t0 = time.time()
-            df = replay_year(year, dates, prices, bench, sectors, hooks, aligned, tags)
+            df = replay_year(year, dates, prices, bench, sectors, hooks, aligned, tags, members)
             df.to_csv(path, index=False)
             print(f"{year}: {len(df)} rows [{time.time() - t0:.0f}s]", flush=True)
         try:
@@ -298,6 +314,15 @@ def write_summary(df: pd.DataFrame, path: str) -> None:
 
 
 # --------------------------------------------------------------------- main
+def _pit_members() -> Callable:
+    from data import historical_universe as hu
+
+    @functools.lru_cache(maxsize=None)
+    def members(d) -> frozenset:
+        return frozenset(f"{s}.NS" for s in hu.members_on(d.date()))
+    return members
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Replay old score vs new lab score over history.")
     ap.add_argument("--start", default="2016-01-01")
@@ -309,12 +334,17 @@ def main() -> None:
     ap.add_argument("--period", default="10y")
     ap.add_argument("--limit", type=int, default=0, help="cap ticker count (0 = all)")
     ap.add_argument("--force", action="store_true", help="recompute years that already have a rows file")
+    ap.add_argument("--pit", action="store_true",
+                    help="point-in-time Nifty 500 (data/historical): members then, incl. stocks that left")
     args = ap.parse_args()
 
     from data.universe import get_sector, get_universe
     if args.tickers_file:
         with open(args.tickers_file, encoding="utf-8") as fh:
             tickers = [x.strip() for x in fh if x.strip() and not x.startswith("#")]
+    elif args.pit:
+        from data import historical_universe as hu
+        tickers = [f"{s}.NS" for s in hu.all_symbols_ever()]
     else:
         tickers = list(get_universe("nifty500"))
     if args.limit:
@@ -330,7 +360,7 @@ def main() -> None:
     sectors = {tk: get_sector(tk) for tk in prices}
 
     df = run_replay(prices, bench, sectors, args.start, args.end, args.step,
-                    args.out, default_hooks(), force=args.force)
+                    args.out, default_hooks(), force=args.force, members=_pit_members() if args.pit else None)
     if df.empty:
         sys.exit("No rows produced.")
     df.to_csv(os.path.join(args.out, "rows_all.csv"), index=False)
