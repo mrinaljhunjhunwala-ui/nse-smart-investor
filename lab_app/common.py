@@ -191,5 +191,13 @@ def log_lab_calls(rows: list) -> int:
     return n
 
 
+IST = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
+
+
+def today_ist() -> _dt.date:
+    """Today in India: Streamlit Cloud and the VM run on UTC (showed 10 Dec on 11 Dec IST)."""
+    return _dt.datetime.now(IST).date()
+
+
 def today() -> str:
-    return _dt.date.today().strftime("%a %d %b %Y")
+    return today_ist().strftime("%a %d %b %Y")
