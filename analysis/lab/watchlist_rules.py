@@ -42,7 +42,12 @@ def _divergence(df: pd.DataFrame, lows: bool) -> str | None:
     return None
 
 
-def classify(df: pd.DataFrame, score: dict) -> list[dict]:
+# Shown in the app and logged by the daily job. bounce_watch / top_warning lost or told nothing in the
+# 10-year replay (11 Dec 2026), so they stay available for research only (include_unproven=True).
+LIVE_BUCKETS = ("breakout", "breakdown")
+
+
+def classify(df: pd.DataFrame, score: dict, include_unproven: bool = False) -> list[dict]:
     out: list[dict] = []
     if df is None or "Close" not in df or len(df) < 22:
         return out
@@ -83,8 +88,9 @@ def classify(df: pd.DataFrame, score: dict) -> list[dict]:
             out.append({"bucket": "breakdown",
                         "reason": f"Stage 4 downtrend with a weak score ({score.get('total', 0):.0f}/100)"})
 
-    for lows, bucket in ((True, "bounce_watch"), (False, "top_warning")):
-        r = _divergence(df.assign(High=h, Low=lo), lows)
-        if r:
-            out.append({"bucket": bucket, "reason": r})
+    if include_unproven:
+        for lows, bucket in ((True, "bounce_watch"), (False, "top_warning")):
+            r = _divergence(df.assign(High=h, Low=lo), lows)
+            if r:
+                out.append({"bucket": bucket, "reason": r})
     return out

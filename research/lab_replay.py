@@ -72,7 +72,7 @@ def default_hooks() -> Hooks:
         return float(cs.score), str(cs.action)
 
     return Hooks(enrich, old, score100.score_stock_100, score100.cross_sectional_rs,
-                 watchlist_rules.classify)
+                 lambda df, sc: watchlist_rules.classify(df, sc, include_unproven=True))
 
 
 # --------------------------------------------------------------------- prices

@@ -82,12 +82,13 @@ def _divergence_series(bullish):
 
 def test_bounce_watch_bucket():
     df = _df(_divergence_series(True))
-    assert "bounce_watch" in [b["bucket"] for b in classify(df, {"stage": 1, "action": "WATCH"})]
+    assert "bounce_watch" in [b["bucket"] for b in classify(df, {"stage": 1, "action": "WATCH"}, include_unproven=True)]
+    assert "bounce_watch" not in [b["bucket"] for b in classify(df, {"stage": 1, "action": "WATCH"})]
 
 
 def test_top_warning_bucket():
     df = _df(_divergence_series(False))
-    assert "top_warning" in [b["bucket"] for b in classify(df, {"stage": 3, "action": "WATCH"})]
+    assert "top_warning" in [b["bucket"] for b in classify(df, {"stage": 3, "action": "WATCH"}, include_unproven=True)]
 
 
 def test_cross_sectional_rs_order():
