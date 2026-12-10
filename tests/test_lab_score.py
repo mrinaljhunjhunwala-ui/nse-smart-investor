@@ -1,0 +1,98 @@
+import numpy as np
+import pandas as pd
+
+from analysis.lab import classify, cross_sectional_rs, score_stock_100
+
+
+def _df(closes, vols=None):
+    c = np.asarray(closes, dtype=float)
+    idx = pd.bdate_range("2024-01-01", periods=len(c))
+    v = np.full(len(c), 1e5) if vols is None else np.asarray(vols, dtype=float)
+    return pd.DataFrame({"Open": c, "High": c * 1.005, "Low": c * 0.995, "Close": c, "Volume": v}, index=idx)
+
+
+def _trend(n, drift, seed=1):
+    rng = np.random.default_rng(seed)
+    r = drift + rng.normal(0, 0.01, n)
+    c = 100 * np.exp(np.cumsum(r))
+    vols = np.where(r > 0, 1.5e5, 0.8e5) if drift > 0 else np.where(r < 0, 1.5e5, 0.8e5)
+    return c, vols
+
+
+def test_uptrend_stage2_high_score():
+    s = score_stock_100(_df(*_trend(300, 0.003)), rs_pct=90)
+    assert s["stage"] == 2
+    assert s["total"] >= 68 and s["action"] in ("BUY", "STRONG BUY")
+    assert s["coverage"] == 1.0 and 0 <= s["total"] <= 100
+
+
+def test_downtrend_stage4_never_buy():
+    s = score_stock_100(_df(*_trend(300, -0.003)), rs_pct=100)
+    assert s["stage"] == 4
+    assert s["action"] in ("AVOID", "SELL")
+
+
+def test_no_lookahead():
+    df = _df(*_trend(320, 0.002))
+    a = score_stock_100(df.iloc[:280], rs_pct=50)
+    b = score_stock_100(df.iloc[:320].iloc[:280], rs_pct=50)
+    assert a == b
+    df2 = pd.concat([df.iloc[:280], _df(np.full(40, 1.0)).set_index(df.index[280:])])
+    assert score_stock_100(df2.iloc[:280], rs_pct=50) == a
+
+
+def test_missing_volume_and_short_history():
+    df = _df(*_trend(300, 0.002)).drop(columns=["Volume"])
+    s = score_stock_100(df)
+    assert s["parts"]["volume"] == 10 and s["coverage"] == 0.6
+    short = score_stock_100(_df(np.linspace(100, 120, 30)))
+    assert short["action"] in ("WATCH", "AVOID", "SELL") and short["coverage"] == 0
+    assert score_stock_100(pd.DataFrame())["action"] in ("WATCH", "AVOID", "SELL")
+    assert classify(pd.DataFrame(), short) == []
+
+
+def test_flat_series_no_buckets():
+    df = _df(np.full(300, 100.0))
+    assert classify(df, score_stock_100(df)) == []
+
+
+def test_breakout_bucket():
+    c, v = _trend(260, 0.003)
+    c = np.concatenate([c, np.full(25, c[-1]), [c[-1] * 1.05]])
+    v = np.concatenate([v, np.full(25, 1e5), [3e5]])
+    df = _df(c, v)
+    df.iloc[-1, df.columns.get_loc("High")] = c[-1] * 1.002
+    s = score_stock_100(df)
+    assert s["stage"] == 2
+    assert "breakout" in [b["bucket"] for b in classify(df, s)]
+
+
+def test_breakdown_bucket():
+    df = _df(*_trend(300, -0.003))
+    out = classify(df, score_stock_100(df))
+    assert any(b["bucket"] == "breakdown" and "Stage 4" in b["reason"] for b in out)
+
+
+def _divergence_series(bullish):
+    # sharp fall to low A, bounce, then slow drift to a slightly lower low B
+    seg = np.concatenate([np.full(60, 100.0), np.linspace(100, 80, 8), np.linspace(80, 88, 8),
+                          np.linspace(88, 79, 12), np.linspace(79, 82, 4)])
+    return seg if bullish else 200 - seg
+
+
+def test_bounce_watch_bucket():
+    df = _df(_divergence_series(True))
+    assert "bounce_watch" in [b["bucket"] for b in classify(df, {"stage": 1, "action": "WATCH"})]
+
+
+def test_top_warning_bucket():
+    df = _df(_divergence_series(False))
+    assert "top_warning" in [b["bucket"] for b in classify(df, {"stage": 3, "action": "WATCH"})]
+
+
+def test_cross_sectional_rs_order():
+    idx = pd.bdate_range("2024-01-01", periods=300)
+    closes = {t: pd.Series(100 * np.exp(np.arange(300) * d), index=idx)
+              for t, d in (("A", 0.002), ("B", 0.0), ("C", -0.002))}
+    rs = cross_sectional_rs(closes)
+    assert rs["A"] > rs["B"] > rs["C"] and rs["A"] == 100

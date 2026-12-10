@@ -1,0 +1,200 @@
+"""Experimental 0-100 stock score for the "lab" app (five parts x 20 points).
+
+Pure module: no Streamlit. Uses only rows up to the last one, so a replay can
+call it on truncated history without lookahead.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pandas as pd
+
+STRONG_BUY_MIN = 80
+BUY_MIN = 68
+WATCH_MIN = 55
+AVOID_MIN = 35
+MIN_BARS = 60
+NEUTRAL = 10.0
+ACTIONS = ["SELL", "AVOID", "WATCH", "BUY", "STRONG BUY"]
+
+
+def _lin(x: float, lo: float, hi: float, pts: float) -> float:
+    """Map x linearly from lo (0 points) to hi (pts points), clamped."""
+    if hi == lo:
+        return pts if x >= hi else 0.0
+    return float(min(max((x - lo) / (hi - lo), 0.0), 1.0) * pts)
+
+
+def _weighted_return(c: pd.Series, lookbacks, weights) -> float | None:
+    c = c.dropna()
+    tot, wsum = 0.0, 0.0
+    for lb, w in zip(lookbacks, weights):
+        if len(c) > lb and c.iloc[-1 - lb] > 0:
+            tot += w * (c.iloc[-1] / c.iloc[-1 - lb] - 1)
+            wsum += w
+    return tot / wsum if wsum else None
+
+
+def cross_sectional_rs(closes: dict[str, pd.Series], lookbacks=(63, 126, 252),
+                       weights=(0.4, 0.3, 0.3)) -> dict[str, float]:
+    """Percentile rank (0-100) of each ticker's weighted return at its last bar."""
+    rets = {t: r for t, s in closes.items()
+            if s is not None and (r := _weighted_return(s, lookbacks, weights)) is not None}
+    if not rets:
+        return {}
+    ranks = pd.Series(rets).rank(pct=True) * 100
+    return {t: float(v) for t, v in ranks.items()}
+
+
+def _trend_stage(c: pd.Series) -> tuple[float, int, list[str]]:
+    n = len(c)
+    w = min(200, n - 21)  # shortcut: <221 bars uses a shorter "long" average; fine for a lab score
+    ma = c.rolling(w).mean()
+    ma_now, ma_then = ma.iloc[-1], ma.iloc[-21]
+    price = c.iloc[-1]
+    rising = ma_now > ma_then
+    if price > ma_now and rising:
+        stage, base = 2, 12.0
+    elif price < ma_now and not rising:
+        stage, base = 4, 0.0
+    elif price >= ma_now:
+        stage, base = 3, 5.0
+    else:
+        stage, base = 1, 6.0
+    reasons = [f"Stage {stage}: price {'above' if price > ma_now else 'below'} its {w}-day average, "
+               f"which is {'rising' if rising else 'falling'}"]
+    ma50 = c.rolling(min(50, n)).mean().iloc[-1]
+    ma150 = c.rolling(min(150, n)).mean().iloc[-1]
+    extra = 0.0
+    if ma50 > ma150 > ma_now:
+        extra += 4
+        reasons.append("Averages stacked up (50 > 150 > 200 day)")
+    if price > ma50:
+        extra += 2
+    if ma_then > 0 and (ma_now / ma_then - 1) > 0.01:
+        extra += 2
+    pts = base + extra if stage != 4 else min(base + extra, 2.0)
+    return min(pts, 20.0), stage, reasons
+
+
+def _high_tight(df: pd.DataFrame) -> tuple[float, list[str]]:
+    c, h, lo = df["Close"], df["High"], df["Low"]
+    hi52, lo52 = h.iloc[-252:].max(), lo.iloc[-252:].min()
+    price = c.iloc[-1]
+    dist = 1 - price / hi52 if hi52 > 0 else 1.0
+    pts = 10.0 if dist <= 0.05 else _lin(-dist, -0.25, -0.05, 10.0)
+    above_low = price / lo52 - 1 if lo52 > 0 else 0.0
+    pts += _lin(above_low, 0.0, 0.30, 5.0)
+    rng = (h - lo).abs()
+    recent, prior = rng.iloc[-15:].mean(), rng.iloc[-65:-15].mean()
+    if prior > 0 and not math.isnan(prior):
+        pts += _lin(-(recent / prior), -1.2, -0.7, 5.0)
+    else:
+        pts += 2.5
+    reasons = [f"{dist * 100:.0f}% below its 52-week high, {above_low * 100:.0f}% above its 52-week low"]
+    return min(pts, 20.0), reasons
+
+
+def _volume(df: pd.DataFrame) -> tuple[float | None, list[str]]:
+    if "Volume" not in df or df["Volume"].fillna(0).iloc[-50:].sum() <= 0:
+        return None, ["No volume data, volume part neutral"]
+    c, v = df["Close"], df["Volume"].fillna(0)
+    chg = c.diff()
+    last = slice(-50, None)
+    up, down = v[last][chg[last] > 0].sum(), v[last][chg[last] < 0].sum()
+    ratio = up / down if down > 0 else 2.0
+    pts = _lin(ratio, 0.7, 1.5, 10.0)
+    obv = (np.sign(chg.fillna(0)) * v).cumsum()
+    avg = v.iloc[-20:].mean()
+    obv_slope = (obv.iloc[-1] - obv.iloc[-21]) / (avg * 20) if avg > 0 and len(obv) > 20 else 0.0
+    pts += _lin(obv_slope, -0.5, 0.5, 6.0)
+    if "Delivery_Pct" in df and df["Delivery_Pct"].iloc[-20:].notna().any():
+        pts += _lin(float(df["Delivery_Pct"].iloc[-20:].mean()), 30.0, 60.0, 4.0)
+    else:
+        pts += 2.0
+    return min(pts, 20.0), [f"Up-day volume is {ratio:.1f}x down-day volume (50 days)"]
+
+
+def _momentum(c: pd.Series) -> tuple[float, list[str]]:
+    logr = np.log(c / c.shift(1)).dropna()
+    zs, ws = 0.0, 0.0
+    for lb, w in ((20, 0.3), (60, 0.4), (120, 0.3)):
+        if len(c) > lb:
+            sd = logr.iloc[-lb:].std() * math.sqrt(lb)
+            ret = math.log(c.iloc[-1] / c.iloc[-1 - lb])
+            if sd > 0:
+                zs += w * ret / sd
+                ws += w
+            elif ret != 0:
+                zs += w * math.copysign(3.0, ret)
+                ws += w
+    z = zs / ws if ws else 0.0
+    return 10.0 + 10.0 * math.tanh(z / 1.5), [f"Risk-adjusted momentum {z:+.1f}"]
+
+
+def _action(total: float, stage: int, cap: str | None = None) -> str:
+    if total >= STRONG_BUY_MIN:
+        a = "STRONG BUY"
+    elif total >= BUY_MIN:
+        a = "BUY"
+    elif total >= WATCH_MIN:
+        a = "WATCH"
+    elif total >= AVOID_MIN:
+        a = "AVOID"
+    else:
+        a = "SELL"
+    caps = [cap] if cap else []
+    if stage != 2:
+        caps.append("WATCH")  # BUY only in stage 2
+    if stage == 4:
+        caps.append("AVOID")
+    for c in caps:
+        if ACTIONS.index(a) > ACTIONS.index(c):
+            a = c
+    return a
+
+
+def score_stock_100(df: pd.DataFrame, rs_pct: float | None = None,
+                    sector_rs_pct: float | None = None) -> dict:
+    parts = {k: NEUTRAL for k in ("trend_stage", "rel_strength", "high_tight", "volume", "momentum")}
+    reasons: list[str] = []
+    computed = 0
+    rs_vals = [(v, w) for v, w in ((rs_pct, 0.75), (sector_rs_pct, 0.25)) if v is not None and not pd.isna(v)]
+    if rs_vals:
+        rs = sum(v * w for v, w in rs_vals) / sum(w for _, w in rs_vals)
+        parts["rel_strength"] = _lin(rs, 0.0, 100.0, 20.0)
+        reasons.append(f"Relative strength beats {rs:.0f}% of stocks")
+        computed += 1
+
+    ok = df is not None and "Close" in df and len(df["Close"].dropna()) >= MIN_BARS
+    if not ok:
+        total = round(sum(parts.values()), 1)
+        reasons.append(f"Under {MIN_BARS} days of price history, score is limited")
+        return {"total": total, "parts": parts, "stage": 1, "action": _action(total, 1, "WATCH"),
+                "reasons": reasons, "coverage": computed / 5}
+
+    df = df[df["Close"].notna()].copy()
+    for col in ("High", "Low"):
+        if col not in df:
+            df[col] = df["Close"]
+        df[col] = df[col].fillna(df["Close"])
+    c = df["Close"].astype(float)
+
+    parts["trend_stage"], stage, r = _trend_stage(c)
+    reasons += r
+    parts["high_tight"], r = _high_tight(df)
+    reasons += r
+    parts["momentum"], r = _momentum(c)
+    reasons += r
+    computed += 3
+    vol_pts, r = _volume(df)
+    reasons += r
+    if vol_pts is not None:
+        parts["volume"] = vol_pts
+        computed += 1
+
+    parts = {k: round(v, 1) for k, v in parts.items()}
+    total = round(sum(parts.values()), 1)
+    return {"total": total, "parts": parts, "stage": stage, "action": _action(total, stage),
+            "reasons": reasons, "coverage": computed / 5}
