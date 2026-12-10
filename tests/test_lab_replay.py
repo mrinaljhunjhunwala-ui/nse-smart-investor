@@ -36,9 +36,11 @@ def _hooks(seen: list) -> lr.Hooks:
         seen.append(df.index[-1])
         return float(df["Close"].iloc[-1]), "HOLD"
 
+    from analysis.lab import sector_rs
     return lr.Hooks(enrich=lambda df, b: df, old=old, new=new,
                     rs=lambda closes: {k: float(len(s)) % 100 for k, s in closes.items()},
-                    classify=lambda df, sc: [{"bucket": "breakout", "reason": "x"}] if sc["total"] > 50 else [])
+                    classify=lambda df, sc: [{"bucket": "breakout", "reason": "x"}] if sc["total"] > 50 else [],
+                    sector_rs=lambda closes, sec: sector_rs(closes, sec, min_members=2))
 
 
 def _run(prices, bench, tmp_path, hooks, **kw):
@@ -75,8 +77,11 @@ def test_no_lookahead_scorers_see_only_data_up_to_t(tmp_path):
     a = df[pd.to_datetime(df["date"]) <= cut].sort_values(["date", "ticker"]).reset_index(drop=True)
     b = df2[pd.to_datetime(df2["date"]) <= cut].sort_values(["date", "ticker"]).reset_index(drop=True)
     assert len(a) and len(a) == len(b)
-    for col in ("old_score", "new_score", "new_action", "buckets", "rs_pct"):
+    for col in ("old_score", "new_score", "new_action", "buckets", "rs_pct", "sector_rs_pct"):
         assert a[col].equals(b[col]), col
+    # industry term: X has 2 members (min_members=2 here), Y has 1 -> none
+    assert a.loc[a.ticker != "CCC.NS", "sector_rs_pct"].notna().all()
+    assert a.loc[a.ticker == "CCC.NS", "sector_rs_pct"].isna().all()
 
 
 def test_resume_skips_finished_years(tmp_path):

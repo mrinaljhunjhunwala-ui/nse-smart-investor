@@ -15,6 +15,7 @@ scan = c.lab_scan()
 if scan["error"]:
     st.warning(scan["error"])
     st.stop()
+c.scan_note(scan)
 picks = [r for r in scan["rows"] if r["score"].get("action") in ("STRONG BUY", "BUY")][:20]
 if not picks:
     st.info("No BUY calls from the lab score today.")

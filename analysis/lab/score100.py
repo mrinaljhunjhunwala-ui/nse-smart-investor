@@ -48,6 +48,35 @@ def cross_sectional_rs(closes: dict[str, pd.Series], lookbacks=(63, 126, 252),
     return {t: float(v) for t, v in ranks.items()}
 
 
+MIN_INDUSTRY = 5
+_NO_GROUP = ("", "Other", None)
+
+
+def sector_rs(closes: dict[str, pd.Series], sectors: dict[str, str], lookbacks=(63, 126, 252),
+              weights=(0.4, 0.3, 0.3), min_members: int = MIN_INDUSTRY) -> dict[str, float]:
+    """0-100 industry term per ticker, for score_stock_100(sector_rs_pct=...).
+
+    Half "leader in its industry": the stock's percentile of weighted return among its
+    industry peers. Half "industry in favour": the industry's median weighted return,
+    ranked across industries. Same returns as cross_sectional_rs, last bar only, so no
+    lookahead. Industries with fewer than min_members scored stocks, and stocks with no
+    known industry ("Other"), get no value: their score then uses market RS alone.
+    """
+    rets = pd.Series({t: r for t, s in closes.items() if s is not None
+                      and sectors.get(t) not in _NO_GROUP
+                      and (r := _weighted_return(s, lookbacks, weights)) is not None}, dtype=float)
+    if rets.empty:
+        return {}
+    grp = pd.Series({t: sectors[t] for t in rets.index})
+    keep = grp.groupby(grp).transform("size") >= min_members
+    rets, grp = rets[keep], grp[keep]
+    if rets.empty:
+        return {}
+    within = rets.groupby(grp).rank(pct=True) * 100
+    group = rets.groupby(grp).median().rank(pct=True) * 100
+    return {t: float((within[t] + group[grp[t]]) / 2) for t in rets.index}
+
+
 def _trend_stage(c: pd.Series) -> tuple[float, int, list[str]]:
     n = len(c)
     w = min(200, n - 21)  # shortcut: <221 bars uses a shorter "long" average; fine for a lab score
@@ -161,11 +190,16 @@ def score_stock_100(df: pd.DataFrame, rs_pct: float | None = None,
     parts = {k: NEUTRAL for k in ("trend_stage", "rel_strength", "high_tight", "volume", "momentum")}
     reasons: list[str] = []
     computed = 0
+    # rel_strength (20 pts) = 75% market RS percentile + 25% industry term (sector_rs: half
+    # within-industry rank, half industry-group rank), i.e. ~15 + 2.5 + 2.5 pts. Either input
+    # missing -> the other alone carries the full 20.
     rs_vals = [(v, w) for v, w in ((rs_pct, 0.75), (sector_rs_pct, 0.25)) if v is not None and not pd.isna(v)]
     if rs_vals:
         rs = sum(v * w for v, w in rs_vals) / sum(w for _, w in rs_vals)
         parts["rel_strength"] = _lin(rs, 0.0, 100.0, 20.0)
-        reasons.append(f"Relative strength beats {rs:.0f}% of stocks")
+        ind = "" if sector_rs_pct is None or pd.isna(sector_rs_pct) else \
+            f" (its industry strength {sector_rs_pct:.0f}/100 counted in)"
+        reasons.append(f"Relative strength beats {rs:.0f}% of stocks{ind}")
         computed += 1
 
     ok = df is not None and "Close" in df and len(df["Close"].dropna()) >= MIN_BARS

@@ -79,6 +79,33 @@ def test_lab_page_renders(page, with_lab, monkeypatch):
     assert any("Experimental lab score" in i.value for i in at.info)
 
 
+def test_live_scan_wide_universe_and_industry_term(monkeypatch):
+    _fake_lab(monkeypatch)
+    import data.universe
+    from lab_app import common
+    levels, calls = [], []
+    monkeypatch.setattr(data.universe, "get_universe", lambda level: levels.append(level) or ["AAA.NS", "BBB.NS"])
+    s100 = sys.modules["analysis.lab.score100"]
+    s100.sector_rs = lambda closes, sectors: {"AAA.NS": 30.0}
+    base = s100.score_stock_100
+
+    def score(df, rs_pct=None, sector_rs_pct=None):
+        calls.append(sector_rs_pct)
+        return base(df)
+    s100.score_stock_100 = score
+    out = common.live_scan()
+    assert levels == ["niftytotalmarket"] and len(out["rows"]) == 2
+    assert sorted(calls, key=str) == [30.0, None]
+
+
+def test_lab_scan_prefers_saved_job_scan(monkeypatch):
+    from lab_app import common
+    saved = {"rows": [{"ticker": "X.NS"}], "error": None, "as_of": "2026-12-11"}
+    monkeypatch.setattr(common, "saved_scan", lambda: saved)
+    monkeypatch.setattr(common, "live_scan", lambda level=None: pytest.fail("should not scan live"))
+    assert common.lab_scan() == saved
+
+
 def test_lab_entry_runs():
     at = AppTest.from_file(os.path.join(_ROOT, "lab_app", "app.py"), default_timeout=120)
     at.run()

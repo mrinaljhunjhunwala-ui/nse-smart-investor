@@ -111,41 +111,54 @@ def lab_modules():
         return None, None
 
 
+UNIVERSE = "niftytotalmarket"   # the same ~1,050 names the main app scans
+SCAN_KEY = "lab_scan_latest"    # the VM job's scan in lab storage; the pages read it
+SCAN_USER = "_system"
+SCAN_MAX_AGE_DAYS = 4           # covers a weekend plus a holiday; older -> scan live
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def _histories(tickers: tuple) -> dict:
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=16) as ex:   # same pool size as the main app's scan
+        frames = list(ex.map(_fetch_one, tickers))
+    return {t: df for t, df in zip(tickers, frames) if df is not None}
+
+
+def _fetch_one(t: str):
     from data.fetcher import fetch_single
-    out = {}
-    for t in tickers:
-        try:
-            df = fetch_single(t, period="1y")
-        except Exception:
-            df = None
-        if df is not None and not df.empty and "Close" in df:
-            out[t] = df
-    return out
+    try:
+        df = fetch_single(t, period="1y")
+    except Exception:
+        return None
+    return df if df is not None and not df.empty and "Close" in df else None
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def lab_scan(level: str = "nifty100") -> dict:
-    """Score the universe with the lab score. {"rows": [...], "error": str|None}."""
+def live_scan(level: str = UNIVERSE) -> dict:
+    """Fetch and score the universe now. {"rows": [...], "error": str|None}."""
     score100, rules = lab_modules()
     if score100 is None:
         return {"rows": [], "error": "Lab score not available yet (analysis/lab is missing)."}
     try:
-        from data.universe import get_universe
+        from data.universe import get_sector, get_universe
         hist = _histories(tuple(get_universe(level)))
     except Exception as e:
         return {"rows": [], "error": f"Price data unavailable: {type(e).__name__}"}
     if not hist:
         return {"rows": [], "error": "No price data right now (network or data source down)."}
+    closes = {t: df["Close"] for t, df in hist.items()}
     try:
-        rs = score100.cross_sectional_rs({t: df["Close"] for t, df in hist.items()})
+        rs = score100.cross_sectional_rs(closes)
     except Exception:
         rs = {}
+    try:
+        srs = score100.sector_rs(closes, {t: get_sector(t) for t in closes})
+    except Exception:
+        srs = {}
     rows = []
     for t, df in hist.items():
         try:
-            s = score100.score_stock_100(df, rs_pct=rs.get(t))
+            s = score100.score_stock_100(df, rs_pct=rs.get(t), sector_rs_pct=srs.get(t))
             buckets = rules.classify(df, s) if rules else []
         except Exception:
             continue
@@ -153,6 +166,38 @@ def lab_scan(level: str = "nifty100") -> dict:
                      "buckets": buckets or []})
     rows.sort(key=lambda r: r["score"].get("total", 0), reverse=True)
     return {"rows": rows, "error": None}
+
+
+def save_scan(scan: dict, day: _dt.date) -> bool:
+    """Keep the job's scan so the pages show it instead of re-scanning ~1,050 stocks."""
+    if not scan.get("rows"):
+        return False
+    return _store.kv_set(SCAN_KEY, {"date": day.isoformat(), "rows": scan["rows"]},
+                         user_id=SCAN_USER, compact=True)
+
+
+def saved_scan() -> dict | None:
+    """The VM job's latest scan if it is recent enough, else None."""
+    try:
+        snap = _store.kv_get(SCAN_KEY, None, user_id=SCAN_USER)
+        day = _dt.date.fromisoformat(snap["date"])
+    except Exception:
+        return None
+    if not snap.get("rows") or (today_ist() - day).days > SCAN_MAX_AGE_DAYS:
+        return None
+    return {"rows": snap["rows"], "error": None, "as_of": day.isoformat()}
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def lab_scan(level: str = UNIVERSE) -> dict:
+    """What the pages show: the job's saved scan when fresh, else a live scan."""
+    return saved_scan() or live_scan(level)
+
+
+def scan_note(scan: dict) -> None:
+    if scan.get("as_of"):
+        day = _dt.date.fromisoformat(scan["as_of"]).strftime("%a %d %b")
+        st.caption(f"Scores from the daily run after the close on {day} (about 1,050 NSE stocks).")
 
 
 def score_table(rows: list) -> pd.DataFrame:

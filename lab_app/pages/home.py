@@ -14,6 +14,7 @@ scan = c.lab_scan()
 if scan["error"]:
     st.warning(scan["error"])
     st.stop()
+c.scan_note(scan)
 rows = scan["rows"]
 acts = [r["score"].get("action") for r in rows]
 n_buy = acts.count("STRONG BUY") + acts.count("BUY")

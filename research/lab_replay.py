@@ -56,6 +56,8 @@ class Hooks:
     new: Callable             # (ohlcv_slice, rs_pct, sector_rs_pct) -> dict
     rs: Callable              # (dict[ticker, close_series]) -> dict[ticker, 0-100]
     classify: Callable        # (ohlcv_slice, new_score_dict) -> [{"bucket", "reason"}]
+    # (dict[ticker, close_series], dict[ticker, sector]) -> dict[ticker, 0-100]; None = no industry term
+    sector_rs: Optional[Callable] = None
 
 
 def default_hooks() -> Hooks:
@@ -72,7 +74,8 @@ def default_hooks() -> Hooks:
         return float(cs.score), str(cs.action)
 
     return Hooks(enrich, old, score100.score_stock_100, score100.cross_sectional_rs,
-                 lambda df, sc: watchlist_rules.classify(df, sc, include_unproven=True))
+                 lambda df, sc: watchlist_rules.classify(df, sc, include_unproven=True),
+                 score100.sector_rs)
 
 
 # --------------------------------------------------------------------- prices
@@ -144,15 +147,13 @@ def replay_year(year: int, dates: pd.DatetimeIndex, prices: Dict[str, pd.DataFra
     jpos = bidx.get_indexer(dates)
     pos = {tk: df.index.get_indexer(dates) for tk, df in prices.items()}
 
-    # Phase A: cross-sectional RS per date (needs all tickers, closes only).
+    # Phase A: cross-sectional RS and industry term per date (all tickers, closes up to t only).
     rs_at, srs_at = {}, {}
     for k in range(len(dates)):
         closes = {tk: prices[tk]["Close"].iloc[: p[k] + 1]
                   for tk, p in pos.items() if p[k] >= 0 and p[k] + 1 >= MIN_BARS}
-        rs = hooks.rs(closes) if closes else {}
-        rs_at[k] = rs
-        srs_at[k] = (pd.Series(rs).groupby(lambda x: sectors.get(x, "Other")).mean()
-                     .rank(pct=True).mul(100.0).to_dict()) if rs else {}
+        rs_at[k] = hooks.rs(closes) if closes else {}
+        srs_at[k] = hooks.sector_rs(closes, sectors) if closes and hooks.sector_rs else {}
 
     # forward returns of the equal-weight universe and of Nifty (percent)
     bc = bench["Close"].astype(float)
@@ -179,7 +180,7 @@ def replay_year(year: int, dates: pd.DatetimeIndex, prices: Dict[str, pd.DataFra
                 fails["old"] += 1
                 o_score, o_action = np.nan, ""
             try:
-                nsc = hooks.new(sl, rs_at[k].get(tk), srs_at[k].get(sector))
+                nsc = hooks.new(sl, rs_at[k].get(tk), srs_at[k].get(tk))
                 bks = [b["bucket"] for b in (hooks.classify(sl, nsc) or [])]
             except Exception:
                 fails["new"] += 1
@@ -190,6 +191,7 @@ def replay_year(year: int, dates: pd.DatetimeIndex, prices: Dict[str, pd.DataFra
                    "new_score": float(nsc["total"]), "new_action": nsc.get("action", ""),
                    "new_stage": nsc.get("stage", ""), "buckets": "|".join(bks),
                    "rs_pct": rs_at[k].get(tk, np.nan),
+                   "sector_rs_pct": srs_at[k].get(tk, np.nan),
                    "nifty_above_200": tags["nifty_above_200"].iloc[j],
                    "breadth50": tags["breadth50"].iloc[j]}
             for h in HORIZONS:
