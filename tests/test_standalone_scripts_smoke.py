@@ -43,6 +43,7 @@ _STANDALONE_SCRIPTS = [
     ("alerts.check_alerts",                 "alerts/check_alerts.py",
      ["main", "send_telegram", "_load_state", "_save_state"]),
     ("research.score_efficacy",             "research/score_efficacy.py", ["main"]),
+    ("research.lab_replay",                 "research/lab_replay.py", ["main", "run_replay", "summarize"]),
     ("research.portfolio_fit_efficacy",     "research/portfolio_fit_efficacy.py", ["main"]),
     ("research.regime_study",               "research/regime_study.py", ["main"]),
     ("research.score_variants_momentum_vol", "research/score_variants_momentum_vol.py", ["main"]),
