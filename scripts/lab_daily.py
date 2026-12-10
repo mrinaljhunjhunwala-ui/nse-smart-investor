@@ -7,7 +7,9 @@ storage (lab_app.common.enable_lab_storage: Postgres schema ``lab`` / lab_trades
      open lab trades exit on today's bar at the stop, the target, after 20 sessions, or
      at the close when today's lab action is AVOID / SELL. A gap through the stop fills at the open.
   b. forward returns for past lab ledger calls (verdict_ledger.backfill_returns).
-  c. lab scan -> today's calls (source lab_top_picks) and the watchlist buckets
+  c. live lab scan of niftytotalmarket (~1,050 stocks, 16 parallel fetches, a few minutes),
+     saved to lab kv ``lab_scan_latest`` so the app pages show it without re-scanning
+     -> today's calls (source lab_top_picks) and the watchlist buckets
      (source lab_tomorrow_watchlist, tag tw:<bucket>) in the lab ledger; the ledger
      dedups per day.
   d. next-open orders for today's STRONG BUY / BUY, best score first, up to MAX_OPEN
@@ -229,14 +231,16 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
     if not is_trading_day(today):
         _log.info("lab_daily: %s is not a trading day, nothing to do", today)
         return dict(out, skipped=True)
-    rows = []
+    rows, scan, t0 = [], {}, _dt.datetime.now()
     try:
-        scan = (scan_fn or c.lab_scan)()
+        scan = (scan_fn or c.live_scan)()   # live: the pages read what this run saves
         rows = scan.get("rows") or []
         if scan.get("error"):
             _log.warning("lab scan: %s", scan["error"])
     except Exception as e:
         _log.warning("lab scan failed: %s", e)
+    out["scanned"] = len(rows)
+    _log.info("lab_daily scan: %d stocks in %.0fs", len(rows), (_dt.datetime.now() - t0).total_seconds())
     actions = {r["ticker"]: r["score"].get("action") for r in rows}
 
     def step(name, fn, *a):
@@ -247,6 +251,7 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
             out[name] = f"failed: {type(e).__name__}"
         _log.info("lab_daily %s: %s", name, out[name])
 
+    step("saved", c.save_scan, scan, today)
     from analysis import verdict_ledger as vl
     step("trades", fill_and_manage, today, actions, history_fn)
     step("returns", vl.backfill_returns)

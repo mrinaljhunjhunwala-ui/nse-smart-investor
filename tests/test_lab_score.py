@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from analysis.lab import classify, cross_sectional_rs, score_stock_100
+from analysis.lab import classify, cross_sectional_rs, score_stock_100, sector_rs
 
 
 def _df(closes, vols=None):
@@ -97,3 +97,30 @@ def test_cross_sectional_rs_order():
               for t, d in (("A", 0.002), ("B", 0.0), ("C", -0.002))}
     rs = cross_sectional_rs(closes)
     assert rs["A"] > rs["B"] > rs["C"] and rs["A"] == 100
+
+
+def test_sector_rs_within_and_group_rank():
+    idx = pd.bdate_range("2024-01-01", periods=300)
+    closes, sectors = {}, {}
+    for g, drift in (("Strong", 0.002), ("Weak", 0.0)):
+        for i in range(5):
+            t = f"{g}{i}"
+            closes[t] = pd.Series(100 * np.exp(np.arange(300) * (drift + 0.0001 * i)), index=idx)
+            sectors[t] = g
+    for t, sec in (("Tiny0", "Tiny"), ("Tiny1", "Tiny"), ("Unk", "Other")):
+        closes[t], sectors[t] = closes["Strong4"], sec
+    out = sector_rs(closes, sectors)
+    assert set(out) == {f"{g}{i}" for g in ("Strong", "Weak") for i in range(5)}  # <5 members / Other: none
+    # within-industry rank 20..100, industry rank 100 (Strong) or 50 (Weak), averaged
+    assert out["Strong4"] == 100 and out["Strong0"] == 60
+    assert out["Weak4"] == 75 and out["Weak0"] == 35
+    assert sector_rs({}, {}) == {}
+
+
+def test_sector_rs_blend_in_rel_strength():
+    df = _df(*_trend(300, 0.002))
+    alone = score_stock_100(df, rs_pct=80)["parts"]["rel_strength"]
+    mixed = score_stock_100(df, rs_pct=80, sector_rs_pct=40)
+    assert alone == 16 and mixed["parts"]["rel_strength"] == 14   # 0.75*80 + 0.25*40 = 70 -> 14/20
+    assert any("industry" in r for r in mixed["reasons"])
+    assert score_stock_100(df, rs_pct=80, sector_rs_pct=float("nan"))["parts"]["rel_strength"] == 16

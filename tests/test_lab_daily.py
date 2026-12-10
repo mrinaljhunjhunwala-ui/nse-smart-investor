@@ -174,3 +174,16 @@ def test_falling_market_only_strong_buys():
     out = ld.run(today=MON, history_fn=hist, scan_fn=_scan(rows))
     assert out["market_falling"] is True and out["orders"] == 1
     assert {o["ticker"] for o in _orders()} == {"SB.NS"}
+
+
+def test_scan_saved_for_the_pages(monkeypatch):
+    """The job saves its scan in lab kv; the pages read it while it is at most 4 days old."""
+    from lab_app import common
+    rows = [_row("B.NS", "BUY", 86)]
+    out = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
+    assert out["saved"] is True and out["scanned"] == 1
+    monkeypatch.setattr(common, "today_ist", lambda: MON + dt.timedelta(days=4))
+    assert common.saved_scan() == {"rows": rows, "error": None, "as_of": MON.isoformat()}
+    monkeypatch.setattr(common, "today_ist", lambda: MON + dt.timedelta(days=5))
+    assert common.saved_scan() is None
+    assert common.save_scan({"rows": []}, TUE) is False   # an empty scan never replaces a good one

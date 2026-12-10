@@ -238,7 +238,7 @@ once-a-day sending), so a run on a holiday just logs "nothing to do".
 | `nse-job-top-picks` | every 15 min 09:15-15:15 Mon-Fri | `warm-top-picks.yml` |
 | `nse-job-intraday-watchlist` | 09:20 Mon-Fri | `market-digest.yml` mode intraday-watchlist |
 | `nse-job-tomorrow-watchlist` | 15:50 Mon-Fri | `warm_tomorrow_watchlist.yml` (plus end-of-day checks and portfolio) |
-| `nse-job-lab-daily` | 16:20 Mon-Fri | none (VM only): `scripts/lab_daily.py`, the lab app's run in lab-only storage (fills/exits lab paper trades, lab ledger calls + returns, next-open orders) |
+| `nse-job-lab-daily` | 16:20 Mon-Fri | none (VM only): `scripts/lab_daily.py`, the lab app's run in lab-only storage (scans ~1,050 stocks and saves the scan for the lab pages, fills/exits lab paper trades, lab ledger calls + returns, next-open orders) |
 | `nse-job-price-store` | 18:30 Mon-Fri | `warm_price_store.yml` |
 | `nse-job-weekly-digest` | Sunday 09:00 | `market-digest.yml` mode weekly-digest |
 

@@ -14,6 +14,7 @@ scan = c.lab_scan()
 if scan["error"]:
     st.warning(scan["error"])
     st.stop()
+c.scan_note(scan)
 st.caption(ui.AUTO_NOTE)
 TABS = {
     "breakout": ("Breakout", "Stocks pushing through a recent high on strong buying. A higher score "
