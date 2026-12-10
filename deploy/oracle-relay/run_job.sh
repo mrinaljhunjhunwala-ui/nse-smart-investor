@@ -57,6 +57,7 @@ case "$JOB" in
     step timeout 5m "$PY" alerts/check_alerts.py --mode=filings
     step timeout 20m "$PY" alerts/check_alerts.py --mode=filings-enrich
     ;;
+  lab-daily)           heavy 25m "$PY" scripts/lab_daily.py ;;
   canary)              timeout 15m "$PY" scripts/provider_canary.py --telegram ;;
   notify-failed)
     # OnFailure= of nse-job@<name>: one plain Telegram line.

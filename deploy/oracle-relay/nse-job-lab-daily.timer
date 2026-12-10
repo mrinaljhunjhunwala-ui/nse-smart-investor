@@ -1,0 +1,10 @@
+[Unit]
+Description=Lab app daily run (paper fills/exits, ledger, next-open orders) at 16:20 IST Mon-Fri
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 16:20:00 Asia/Kolkata
+Unit=nse-job@lab-daily.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

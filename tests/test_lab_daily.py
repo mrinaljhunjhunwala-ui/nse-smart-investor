@@ -1,0 +1,162 @@
+"""tests/test_lab_daily.py — the lab app's daily VM job (scripts/lab_daily.py). Offline, tmp SQLite."""
+from __future__ import annotations
+
+import datetime as dt
+import socket
+import sqlite3
+
+import pandas as pd
+import pytest
+
+import trade_store
+from scripts import lab_daily as ld
+
+MON, TUE = dt.date(2026, 12, 7), dt.date(2026, 12, 8)
+
+
+@pytest.fixture(autouse=True)
+def _env(tmp_path, monkeypatch):
+    def _blocked(*a, **k):
+        raise OSError("network blocked")
+    monkeypatch.setattr(socket.socket, "connect", _blocked)
+    monkeypatch.setattr(socket, "create_connection", _blocked)
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "trades.db"))
+    monkeypatch.setattr(trade_store, "_database_url", lambda: None)
+    monkeypatch.delenv("LAB_MODE", raising=False)
+    from analysis import verdict_ledger as vl
+    monkeypatch.setattr(vl, "_regime_at_log", lambda as_of: None)
+    monkeypatch.setattr(vl, "_breadth_shadow", lambda: (None, None))
+    monkeypatch.setattr(vl, "backfill_returns", lambda **k: {"updated": 0})
+    trade_store.ensure_schema()
+    trade_store.open_trade("MAIN.NS", 100, 1, 90, 120)
+    from lab_app import common
+    common.enable_lab_storage()   # everything below writes lab storage
+    return tmp_path
+
+
+def _bars(last: dt.date, o=100.0, h=101.0, lo=99.0, c=100.0, n=30):
+    idx = pd.bdate_range(end=last, periods=n)
+    df = pd.DataFrame({"Open": 100.0, "High": 101.0, "Low": 99.0, "Close": 100.0, "Volume": 1e5}, index=idx)
+    df.iloc[-1] = [o, h, lo, c, 1e5]
+    return df
+
+
+def _row(t, action, total, buckets=()):
+    return {"ticker": t, "price": 100.0, "buckets": list(buckets),
+            "score": {"total": total, "action": action, "stage": 2, "reasons": ["x"]}}
+
+
+def _scan(rows):
+    return lambda: {"rows": rows, "error": None}
+
+
+def _orders():
+    return trade_store.kv_get(ld.ORDERS_KEY, [], user_id=ld.KV_USER) or []
+
+
+def test_orders_only_for_buys_within_cap():
+    rows = [_row(f"S{i}.NS", "BUY", 60 + i) for i in range(12)] + [
+        _row("W.NS", "WATCH", 99), _row("A.NS", "AVOID", 99)]
+    out = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
+    assert out["orders"] == 10
+    got = {o["ticker"] for o in _orders()}
+    assert got == {f"S{i}.NS" for i in range(2, 12)}   # best scores first
+    o = _orders()[0]
+    assert o["sl"] < 100 < o["tp"] and o["qty"] >= 1 and "Auto: lab app pick" in o["reason"]
+    # re-run same day: no duplicates, calls deduped by the ledger
+    again = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
+    assert again["orders"] == 0 and again["calls"] == 0 and len(_orders()) == 10
+
+
+def test_sizing_rules():
+    p = ld.size_order(100.0, 2.0)
+    assert p["sl"] == 96.0 and p["tp"] == 106.0
+    assert p["qty"] == 1000   # 10,000 risk / 4 = 2500, capped at 1,00,000 / 100
+    assert ld.size_order(1000.0, 50.0)["qty"] == 100   # 10,000 / 100
+
+
+def _place(ticker="X.NS"):
+    ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan([_row(ticker, "BUY", 80)]))
+    return _orders()[0]
+
+
+@pytest.mark.parametrize("bar,exit_px,status", [
+    ({"o": 101.0, "h": 102.0, "lo": 100.5, "c": 101.5}, None, "OPEN"),          # fill at open, hold
+    ({"o": 90.0, "h": 92.0, "lo": 89.0, "c": 91.0}, 90.0, "CLOSED"),            # gap through stop
+])
+def test_fill_at_open(bar, exit_px, status):
+    o = _place()
+    if exit_px:
+        assert exit_px <= o["sl"]
+    ld.run(today=TUE, history_fn=lambda t: _bars(TUE, **bar), scan_fn=_scan([]))
+    df = trade_store.load_by_account(ld.ACCOUNT)
+    assert len(df) == 1 and float(df["price"].iloc[0]) == bar["o"] and df["status"].iloc[0] == status
+    if exit_px:
+        assert float(df["exit_price"].iloc[0]) == exit_px
+    assert _orders() == []
+
+
+def _open_trade(days_ago=1):
+    entered = TUE - dt.timedelta(days=days_ago)
+    return trade_store.open_trade("Y.NS", 100.0, 10, 95.0, 110.0, account=ld.ACCOUNT,
+                                  strategy=ld.STRATEGY, timestamp=f"{entered.isoformat()}T09:15:00")
+
+
+@pytest.mark.parametrize("bar,action,days,price,why", [
+    ({"o": 94.0, "h": 96, "lo": 93, "c": 95.5}, "BUY", 1, 94.0, "Gapped below"),
+    ({"o": 99.0, "h": 100, "lo": 94, "c": 96}, "BUY", 1, 95.0, "Stop hit"),
+    ({"o": 104.0, "h": 111, "lo": 103, "c": 108}, "BUY", 1, 110.0, "Target hit"),
+    ({"o": 100.0, "h": 101, "lo": 99, "c": 100.5}, "BUY", 35, 100.5, "Time exit"),
+    ({"o": 100.0, "h": 101, "lo": 99, "c": 99.5}, "AVOID", 1, 99.5, "turned AVOID"),
+    ({"o": 100.0, "h": 101, "lo": 99, "c": 99.5}, "BUY", 1, None, None),
+])
+def test_exits(bar, action, days, price, why):
+    _open_trade(days)
+    ld.run(today=TUE, history_fn=lambda t: _bars(TUE, **bar), scan_fn=_scan([_row("Y.NS", action, 50)]))
+    t = trade_store.load_by_account(ld.ACCOUNT).iloc[0]
+    if price is None:
+        assert t["status"] == "OPEN"
+    else:
+        assert t["status"] == "CLOSED" and float(t["exit_price"]) == price and why in t["exit_reason"]
+
+
+def test_held_ticker_skipped_and_hand_trades_left_alone():
+    trade_store.open_trade("Y.NS", 100.0, 1, 50.0, 200.0, account=ld.ACCOUNT, strategy="Lab score")
+    ld.run(today=MON, history_fn=lambda t: _bars(MON, lo=40), scan_fn=_scan([_row("Y.NS", "AVOID", 90)]))
+    assert trade_store.load_by_account(ld.ACCOUNT)["status"].tolist() == ["OPEN"]
+    ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan([_row("Y.NS", "BUY", 90)]))
+    assert _orders() == []
+
+
+def test_watchlist_buckets_logged_and_main_untouched(_env):
+    rows = [_row("B.NS", "BUY", 80, [{"bucket": "breakout", "reason": "new high"}]),
+            _row("D.NS", "AVOID", 20, [{"bucket": "breakdown", "reason": "lost support"}])]
+    ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
+    with sqlite3.connect(str(_env / "lab_trades.db")) as con:
+        got = con.execute("SELECT v.ticker, v.source, t.tag FROM verdict_log v JOIN verdict_signal_tags t "
+                          "ON t.verdict_log_id = v.id ORDER BY v.ticker").fetchall()
+    assert got == [("B.NS", ld.WATCH_SOURCE, "tw:breakout"), ("D.NS", ld.WATCH_SOURCE, "tw:breakdown")]
+    with sqlite3.connect(str(_env / "trades.db")) as con:
+        assert [r[0] for r in con.execute("SELECT ticker FROM trades")] == ["MAIN.NS"]
+        has_log = con.execute("SELECT name FROM sqlite_master WHERE name='verdict_log'").fetchone()
+        assert not has_log or not con.execute("SELECT 1 FROM verdict_log").fetchone()
+        kv = con.execute("SELECT name FROM sqlite_master WHERE name LIKE '%kv%'").fetchone()
+        if kv:
+            assert not con.execute(f"SELECT 1 FROM {kv[0]} WHERE key = ?", (ld.ORDERS_KEY,)).fetchone()
+
+
+def test_non_trading_day_noop():
+    sat = dt.date(2026, 12, 12)
+    out = ld.run(today=sat, history_fn=lambda t: _bars(MON), scan_fn=_scan([_row("X.NS", "BUY", 90)]))
+    assert out.get("skipped") and _orders() == []
+
+
+def test_today_is_ist(monkeypatch):
+    from lab_app import common
+
+    class _Fake(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return dt.datetime(2026, 12, 10, 20, 0, tzinfo=dt.timezone.utc).astimezone(tz)
+    monkeypatch.setattr(common._dt, "datetime", _Fake)
+    assert common.today_ist() == dt.date(2026, 12, 11)
