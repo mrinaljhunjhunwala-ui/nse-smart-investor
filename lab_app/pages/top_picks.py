@@ -1,0 +1,33 @@
+"""Lab — Top Picks: 100-point lab score with its five parts and reasons."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+import streamlit as st  # noqa: E402
+
+from lab_app import common as c  # noqa: E402
+
+c.boot("Top Picks (lab score)")
+scan = c.lab_scan()
+if scan["error"]:
+    st.warning(scan["error"])
+    st.stop()
+picks = [r for r in scan["rows"] if r["score"].get("action") in ("STRONG BUY", "BUY")][:20]
+if not picks:
+    st.info("No BUY calls from the lab score today.")
+    st.stop()
+st.dataframe(c.score_table(picks), hide_index=True, use_container_width=True)
+for r in picks:
+    s = r["score"]
+    with st.expander(f"{r['ticker'].replace('.NS', '')} — {s.get('action')} · {s.get('total')}/100"):
+        st.write("Parts (each out of 20):", s.get("parts", {}))
+        for reason in s.get("reasons", []):
+            st.markdown(f"- {reason}")
+# Record the shown calls in the lab ledger once per session (deduped per day anyway).
+if not st.session_state.get("_lab_logged"):
+    st.session_state["_lab_logged"] = True
+    try:
+        c.log_lab_calls(picks)
+    except Exception:
+        pass

@@ -16,6 +16,18 @@
         "NSE_QV_MAX_WAIT_SECONDS": "3",
         "NSE_SKIP_LIVE_TOP_PICKS": "1"
       }
+    },
+    {
+      "name": "lab-app",
+      "runtimeExecutable": "py",
+      "runtimeArgs": ["-m", "streamlit", "run", "lab_app/app.py", "--server.port", "8502", "--server.headless", "true"],
+      "port": 8502,
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "PYTHONUTF8": "1",
+        "DATABASE_URL": "",
+        "PYTHONIOENCODING": "utf-8"
+      }
     }
   ]
 }
