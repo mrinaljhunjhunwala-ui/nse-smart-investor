@@ -160,3 +160,17 @@ def test_today_is_ist(monkeypatch):
             return dt.datetime(2026, 12, 10, 20, 0, tzinfo=dt.timezone.utc).astimezone(tz)
     monkeypatch.setattr(common._dt, "datetime", _Fake)
     assert common.today_ist() == dt.date(2026, 12, 11)
+
+
+def test_falling_market_only_strong_buys():
+    """Nifty below its 200-day average: only STRONG BUY gets an order (10-year replay, 11 Dec 2026)."""
+    def hist(t):
+        if t == "^NSEI":
+            idx = pd.bdate_range(end=MON, periods=250)
+            close = pd.Series(range(500, 250, -1), index=idx, dtype=float)   # steady fall
+            return pd.DataFrame({"Open": close, "High": close, "Low": close, "Close": close, "Volume": 1e5})
+        return _bars(MON)
+    rows = [_row("B.NS", "BUY", 86), _row("SB.NS", "STRONG BUY", 90)]
+    out = ld.run(today=MON, history_fn=hist, scan_fn=_scan(rows))
+    assert out["market_falling"] is True and out["orders"] == 1
+    assert {o["ticker"] for o in _orders()} == {"SB.NS"}

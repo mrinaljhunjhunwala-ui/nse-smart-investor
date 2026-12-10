@@ -10,10 +10,11 @@ import math
 import numpy as np
 import pandas as pd
 
-STRONG_BUY_MIN = 80
-BUY_MIN = 68
-WATCH_MIN = 55
-AVOID_MIN = 35
+# Cut-offs from the 10-year replay (11 Dec 2026): the edge sits in roughly the top 5-8% of scores.
+STRONG_BUY_MIN = 88
+BUY_MIN = 85
+WATCH_MIN = 70
+AVOID_MIN = 40
 MIN_BARS = 60
 NEUTRAL = 10.0
 ACTIONS = ["SELL", "AVOID", "WATCH", "BUY", "STRONG BUY"]

@@ -178,7 +178,17 @@ def log_watchlist(rows: list) -> int:
     return n
 
 
-def place_orders(rows: list, today: _dt.date, history_fn: Callable) -> int:
+def market_falling(history_fn: Callable) -> bool:
+    """Nifty below its 200-day average. In the replay buy signals barely worked then."""
+    try:
+        c = history_fn("^NSEI")["Close"].dropna()
+        return len(c) >= 200 and float(c.iloc[-1]) < float(c.iloc[-200:].mean())
+    except Exception as e:
+        _log.warning("nifty 200-day check failed, treating market as rising: %s", e)
+        return False
+
+
+def place_orders(rows: list, today: _dt.date, history_fn: Callable, falling: bool = False) -> int:
     import trade_store as store
     orders = store.kv_get(ORDERS_KEY, [], user_id=KV_USER) or []
     all_open = store.fetch_open(ACCOUNT)
@@ -190,7 +200,7 @@ def place_orders(rows: list, today: _dt.date, history_fn: Callable) -> int:
         if room <= 0:
             break
         s = r["score"]
-        if s.get("action") not in _BUY or r["ticker"] in busy:
+        if s.get("action") not in (("STRONG BUY",) if falling else _BUY) or r["ticker"] in busy:
             continue
         atr = atr14(history_fn(r["ticker"]))
         plan = size_order(float(r["price"]), atr) if atr else None
@@ -243,7 +253,9 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
     picks = [r for r in rows if r["score"].get("action") in _BUY][:20]   # what Top Picks shows
     step("calls", c.log_lab_calls, picks)
     step("watchlist", log_watchlist, rows)
-    step("orders", place_orders, rows, today, history_fn)
+    falling = market_falling(history_fn)
+    out["market_falling"] = falling
+    step("orders", place_orders, rows, today, history_fn, falling)
     return out
 
 

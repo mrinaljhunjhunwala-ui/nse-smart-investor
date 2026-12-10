@@ -20,10 +20,6 @@ TABS = {
                  "means a cleaner setup."),
     "breakdown": ("Breakdown risk", "Stocks close to falling through a support level. Read it as a "
                   "warning to avoid or be careful, not as a buy."),
-    "bounce_watch": ("Bounce watch", "Stocks that fell a lot and may be turning up. Riskier: wait for "
-                     "the bounce to show before trusting it."),
-    "top_warning": ("Top warning", "Stocks that rose a lot and show signs of tiring. A possible place "
-                    "to take profit rather than buy more."),
 }
 for tab, (key, (label, blurb)) in zip(st.tabs([v[0] for v in TABS.values()]), TABS.items()):
     with tab:
