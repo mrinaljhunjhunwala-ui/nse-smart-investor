@@ -18,6 +18,10 @@ of paper money, own account and pending-order key; "Control" is the original "La
   d. per book, next-open orders for the stocks its entry rule lets in, best first, up to its
      max open trades. Each order carries the full reason (rule, score parts, company numbers
      from the weekly cache, market state, sizing maths); the trade keeps it in its reason.
+     Study books (big-winner study: Cupid-type, Price doubled, Lab top 10 rising) buy only after
+     the close of a month's first trading day, among Nifty 500 members, ranked on 2 years of
+     prices; the monthly re-pick book also lists what to sell at the next open (kv
+     ``lab_book_sells:<key>``). Their fade exit is checked on the week's last trading day.
   e. each book's equity after charges (before tax), and the average Nifty 500 stock, for the
      Experiments page (analysis/lab/book_stats.py).
   f. a one-word review of each closed book trade (analysis/lab/review.py: right, wrong, sold
@@ -50,9 +54,65 @@ WATCH_SOURCE = "lab_tomorrow_watchlist"
 _BUY = B.BUYS
 
 
+SELLS_KEY = "lab_book_sells:"   # + book key: {"date", "sell": {ticker: why}} for the next open
+
+
 def _fetch(ticker: str):
     from data.fetcher import fetch_single
     return fetch_single(ticker, period="1y", interval="1d")
+
+
+def _fetch_long(ticker: str):
+    from data.fetcher import fetch_single
+    return fetch_single(ticker, period="2y", interval="1d")
+
+
+def month_start(day: _dt.date) -> bool:
+    """The month's first trading day: study books buy after its close."""
+    from utils.nse_holidays import is_trading_day
+    return is_trading_day(day) and not any(is_trading_day(day.replace(day=d)) for d in range(1, day.day))
+
+
+def week_end(day: _dt.date) -> bool:
+    """The week's last trading day: study books check their fade exit then."""
+    from utils.nse_holidays import is_trading_day
+    nxt = next((day + _dt.timedelta(days=i) for i in range(1, 11) if is_trading_day(day + _dt.timedelta(days=i))),
+               day + _dt.timedelta(days=7))
+    return nxt.isocalendar()[:2] != day.isocalendar()[:2]
+
+
+def nifty500() -> set:
+    try:
+        from data.universe import get_universe
+        return set(get_universe("nifty500"))
+    except Exception:
+        return set()
+
+
+def study_features(tickers: list, fetch: Optional[Callable] = None) -> dict:
+    """ticker -> {"rs_pct", "ret_252"} for the study books: strength rank among these Nifty 500 stocks
+    (score100.cross_sectional_rs: 0.4 x 63-day + 0.3 x 126-day + 0.3 x 252-day return) and the 1-year
+    price change in %. Uses 2 years of prices: the scan's 1 year is too short for a 252-day return."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from analysis.lab.score100 import cross_sectional_rs
+    fetch = fetch or _fetch_long
+
+    def one(t):
+        try:
+            df = fetch(t)
+            return None if df is None or len(df) == 0 else df["Close"].dropna()
+        except Exception:
+            return None
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        closes = {t: c for t, c in zip(tickers, ex.map(one, tickers)) if c is not None and len(c)}
+    rs = cross_sectional_rs(closes)
+    out = {}
+    for t, c in closes.items():
+        ret = (c.iloc[-1] / c.iloc[-253] - 1) * 100 if len(c) > 252 and c.iloc[-253] > 0 else None
+        out[t] = {"rs_pct": round(rs[t], 1) if t in rs else None,
+                  "ret_252": None if ret is None else round(float(ret), 1)}
+    return out
 
 
 def _bar_on(bars, day: _dt.date):
@@ -122,9 +182,34 @@ def _reason(o: dict, fill: dict, sl, tp) -> str:
     return "Auto: " + json.dumps(why, separators=(",", ":"), default=str)
 
 
-def _manage_book(book, today, scores, bars, store) -> dict:
+def _repick_sells(book, today, bars, store) -> int:
+    """Monthly re-pick book: sell at today's open what the last signal day dropped."""
+    due = store.kv_get(SELLS_KEY + book.key, None, user_id=KV_USER) or {}
+    if not due.get("sell") or due.get("date", "") >= today.isoformat():
+        return 0
+    left, n = {}, 0
+    for t in _book_open(store, book):
+        why = due["sell"].get(t["ticker"])
+        if not why:
+            continue
+        b = bars(t["ticker"])
+        bar = _bar_on(b, today)
+        if bar is None or _locked(b, today) == "down":   # no price or no buyers today: try again tomorrow
+            left[t["ticker"]] = why
+            continue
+        o = round(float(bar["Open"]), 2)
+        store.close_trade(int(t["id"]), o, f"Monthly re-pick: {why}, sold at the open ₹{o:,.2f}",
+                          exit_time=f"{today.isoformat()}T09:15:00")
+        n += 1
+    store.kv_set(SELLS_KEY + book.key, dict(due, sell=left), user_id=KV_USER)
+    return n
+
+
+def _manage_book(book, today, scores, bars, store, week_end_: bool = True, members: Optional[set] = None) -> dict:
     from trading.watchlist_at_open import fill_order
     counts = {"filled": 0, "closed": 0, "pending": 0, "lapsed": 0}
+    if book.repick:
+        counts["closed"] += _repick_sells(book, today, bars, store)
     orders = store.kv_get(book.orders_key, [], user_id=KV_USER) or []
     keep = []
     for o in orders:
@@ -163,15 +248,18 @@ def _manage_book(book, today, scores, bars, store) -> dict:
         if bar is None or _locked(b, today) == "down":   # no buyers at the lower limit: try again tomorrow
             continue
         hit = B.exit_on_bar(book, t, bar, today, scores.get(t["ticker"]),
-                            _high_since(b, t, today) if book.trail_pct else None)
+                            _high_since(b, t, today) if book.trail_pct else None,
+                            week_end=week_end_, member=not members or t["ticker"] in members)
         if hit:
             store.close_trade(int(t["id"]), round(hit[0], 2), hit[1], exit_time=f"{today.isoformat()}T15:30:00")
             counts["closed"] += 1
     return counts
 
 
-def fill_and_manage(today: _dt.date, scores: dict, history_fn: Callable, books=B.BOOKS) -> dict:
-    """Per book: fill pending orders at today's open, then exit open trades on today's bar."""
+def fill_and_manage(today: _dt.date, scores: dict, history_fn: Callable, books=B.BOOKS,
+                    week_end_: bool = True, members: Optional[set] = None) -> dict:
+    """Per book: fill pending orders at today's open, then exit open trades on today's bar.
+    week_end_ / members: the study books' weekly fade check and the Nifty 500 list."""
     import trade_store as store
     cache: dict = {}
 
@@ -182,7 +270,7 @@ def fill_and_manage(today: _dt.date, scores: dict, history_fn: Callable, books=B
     out = {}
     for book in books:
         try:
-            out[book.key] = _manage_book(book, today, scores, bars, store)
+            out[book.key] = _manage_book(book, today, scores, bars, store, week_end_, members)
         except Exception as e:   # one broken book must not stop the others
             _log.warning("lab book %s trades failed: %s: %s", book.key, type(e).__name__, e)
             out[book.key] = f"failed: {type(e).__name__}"
@@ -234,27 +322,47 @@ def _place_book(book, rows, today, history_fn, falling, fund, store) -> int:
     all_open = store.fetch_open(book.account)
     held = set() if all_open is None or all_open.empty else set(all_open["ticker"])
     busy = held | {o["ticker"] for o in orders}
-    room = book.max_open - len(_book_open(store, book)) - len(orders)
+    mine = _book_open(store, book)
+    ranked = [(r, rule) for r in sorted(rows, key=lambda r: B.rank(book, r), reverse=True)
+              if (rule := B.entry_rule(book, r, fund.get(r["ticker"]), falling, today))]
+    sells = {}
+    if book.repick:   # keep what is still in the top max_open; sell the rest at the next open
+        ranked = ranked[:book.max_open]
+        want, scanned = {r["ticker"] for r, _ in ranked}, {r["ticker"] for r in rows}
+        why = ("the market is falling (Nifty under its 200-day average)" if falling and book.rising_only
+               else f"no longer among the top {book.max_open}")
+        sells = {t["ticker"]: why for t in mine if t["ticker"] in scanned and t["ticker"] not in want}
+        store.kv_set(SELLS_KEY + book.key, {"date": today.isoformat(), "sell": sells}, user_id=KV_USER)
+    room = book.max_open - len(mine) + len(sells) - len(orders)
+    cands = [(r, rule) for r, rule in ranked if r["ticker"] not in busy]
+    n_new = min(max(0, room), len(cands))   # the study splits the cash over this many buys
+    value = cash = None
+    if book.study and n_new:   # slot = book value / N, and never more than the cash left
+        from analysis.lab import book_stats as bs
+        trades, prices = _book_trades(store, book), {r["ticker"]: float(r["price"]) for r in rows}
+        value = bs.equity(trades, prices)
+        cash = (bs.cash(trades) + sum(prices.get(t["ticker"], 0.0) * int(t["quantity"]) for t in mine
+                                      if t["ticker"] in sells)
+                - sum(float(o["ref_close"]) * int(o["qty"]) for o in orders))
     placed = 0
-    for r in sorted(rows, key=lambda r: B.rank(book, r), reverse=True):
-        if room <= 0:
+    for r, rule in cands:
+        if placed >= room:
             break
-        if r["ticker"] in busy:
-            continue
         f = fund.get(r["ticker"])
-        rule = B.entry_rule(book, r, f, falling)
-        if not rule:
-            continue
-        plan = B.size(book, float(r["price"]), atr14(history_fn(r["ticker"])) if book.stop_atr else None)
+        if book.study:
+            plan = B.size(book, float(r["price"]), capital=value, cash=max(0.0, cash) / (n_new - placed))
+        else:
+            plan = B.size(book, float(r["price"]), atr14(history_fn(r["ticker"])) if book.stop_atr else None)
         if not plan:
             continue
+        if cash is not None:
+            cash -= plan["qty"] * float(r["price"])
         s = r["score"]
         orders.append({"ticker": r["ticker"], "logged_date": today.isoformat(), "ref_close": plan["ref_close"],
                        "qty": plan["qty"], "sl": plan.get("sl"), "tp": plan.get("tp"),
                        "reason": f"Auto: {book.name} (score {s.get('total')}, stage {s.get('stage')})",
                        "why": B.entry_why(book, r, rule, plan, f, falling, today)})
         busy.add(r["ticker"])
-        room -= 1
         placed += 1
     if placed and not store.kv_set(book.orders_key, orders, user_id=KV_USER):
         _log.error("lab book %s orders not saved", book.key)
@@ -264,7 +372,8 @@ def _place_book(book, rows, today, history_fn, falling, fund, store) -> int:
 
 def place_orders(rows: list, today: _dt.date, history_fn: Callable, falling: bool = False,
                  fund: Optional[dict] = None, books=B.BOOKS) -> dict:
-    """Per book: next-open orders for the stocks its entry rule lets in. {book_key: placed}."""
+    """Per book: next-open orders for the stocks its entry rule lets in. {book_key: placed}.
+    Study books only get rows marked with n500 / study (run() does that on a month's first trading day)."""
     import trade_store as store
     out = {}
     for book in books:
@@ -359,12 +468,21 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
     out["market_falling"] = falling
     step("saved", c.save_scan, dict(scan, market_falling=falling), today)
     from analysis import verdict_ledger as vl
-    step("trades", fill_and_manage, today, scores, history_fn)
+    n500, signal = nifty500(), month_start(today)
+    step("trades", fill_and_manage, today, scores, history_fn, B.BOOKS, week_end(today), n500)
     step("returns", vl.backfill_returns)
     picks = [r for r in rows if r["score"].get("action") in _BUY][:20]   # what Top Picks shows
     step("calls", c.log_lab_calls, picks)
     step("watchlist", log_watchlist, rows)
-    step("orders", place_orders, rows, today, history_fn, falling, load_fundamentals())
+    books = [b for b in B.BOOKS if not b.study]
+    if signal and rows and n500:   # study books: Nifty 500 members, ranked on 2 years of prices
+        step("study_features", lambda: study_features([r["ticker"] for r in rows if r["ticker"] in n500],
+                                                      None if history_fn is _fetch else history_fn))
+        feats = out["study_features"] if isinstance(out["study_features"], dict) else {}
+        out["study_features"] = len(feats)
+        rows = [dict(r, n500=r["ticker"] in n500, study=feats.get(r["ticker"])) for r in rows]
+        books = list(B.BOOKS)
+    step("orders", place_orders, rows, today, history_fn, falling, load_fundamentals(), books)
     step("equity", record_equity, today, rows)
     step("review", review_trades, today, history_fn)   # after the exits and today's average-stock level
     return out

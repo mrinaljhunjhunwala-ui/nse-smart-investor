@@ -7,11 +7,9 @@ ROCE or debt/equity (CLAUDE.md rule 3, routed through analysis.sector_classifica
 from __future__ import annotations
 
 FUND_KEY = "lab_fundamentals"
-
-# Quality momentum book, placeholder rule (11 Dec 2026). The big-winner study will deliver the
-# real thresholds in D:/Kashti Claude/_offline_docs/studies/big_winner_rules.json: copy them here.
-QUALITY = {"roe_min": 15.0, "sales_growth_min": 15.0, "op_growth_min": 15.0,
-           "fin_roe_min": 12.0, "fin_pb_max": 4.0}
+# Big-winner study (data/big_winner_rules.json "common.fundamentals"): annual figures count from
+# the financial-year end + 90 days and are treated as missing once more than 575 days old.
+USABLE_FROM, USABLE_TO = 90, 575
 
 
 def yoy(cf, attr: str):
@@ -24,12 +22,25 @@ def yoy(cf, attr: str):
     return (pts[-1][1] / pts[-2][1] - 1) * 100
 
 
-def _margin(cf, attr: str):
-    inc = max((s for s in cf.income_statements if s.period and s.period.period_end),
-              key=lambda s: s.period.period_end, default=None)
+def _annual(cf) -> list:
+    """Income statements, latest first."""
+    return sorted((s for s in cf.income_statements if s.period and s.period.period_end),
+                  key=lambda s: s.period.period_end, reverse=True)
+
+
+def _margin(inc, attr: str):
     if inc is None or not inc.revenue or getattr(inc, attr) is None:
         return None
     return getattr(inc, attr) / inc.revenue * 100
+
+
+def margin_change(cf, attr: str = "operating_income"):
+    """Operating margin this year minus last year, in % points; None when not comparable."""
+    inc = _annual(cf)[:2]
+    if len(inc) < 2 or not 270 <= (inc[0].period.period_end - inc[1].period.period_end).days <= 460:
+        return None
+    now, before = _margin(inc[0], attr), _margin(inc[1], attr)
+    return None if now is None or before is None else now - before
 
 
 def snapshot(cf, sector) -> dict | None:
@@ -41,12 +52,26 @@ def snapshot(cf, sector) -> dict | None:
     fin = not shows_roce_and_leverage(classify_sector(sector, name=cf.company_name))
     r = cf.ratios
     out = {"roe": an.roe(cf).value, "pb": r.pb if r else None, "pe": r.pe if r else None}
+    latest = (_annual(cf) or [None])[0]
     if not fin:
         out.update(sales_yoy=yoy(cf, "revenue"), op_yoy=yoy(cf, "operating_income"),
-                   np_yoy=yoy(cf, "net_income"), op_margin=_margin(cf, "operating_income"),
-                   net_margin=_margin(cf, "net_income"), de=an.debt_to_equity(cf).value)
+                   np_yoy=yoy(cf, "net_income"), op_margin=_margin(latest, "operating_income"),
+                   op_margin_chg=margin_change(cf), net_margin=_margin(latest, "net_income"),
+                   de=an.debt_to_equity(cf).value)
     out = {k: round(float(v), 2) for k, v in out.items() if v is not None}
+    if out and latest is not None:
+        out["fy_end"] = latest.period.period_end.isoformat()
     return dict(out, financial=fin) if out else None
+
+
+def usable(f: dict | None, day) -> bool:
+    """The annual figures are recent enough for the study rules (FY end + 90 to + 575 days)."""
+    import datetime as _dt
+    try:
+        age = (day - _dt.date.fromisoformat(str(f["fy_end"])[:10])).days
+    except (KeyError, TypeError, ValueError):
+        return False
+    return USABLE_FROM <= age <= USABLE_TO
 
 
 def describe(f: dict | None) -> str:
@@ -55,25 +80,8 @@ def describe(f: dict | None) -> str:
         return "No company numbers in the weekly cache"
     bits = [("ROE", "roe", "{:.0f}%"), ("Sales", "sales_yoy", "{:+.0f}%"),
             ("Operating profit", "op_yoy", "{:+.0f}%"), ("Net profit", "np_yoy", "{:+.0f}%"),
-            ("Operating margin", "op_margin", "{:.0f}%"), ("Debt/Equity", "de", "{:.1f}"),
+            ("Operating margin", "op_margin", "{:.0f}%"),
+            ("margin change", "op_margin_chg", "{:+.1f} pts"), ("Debt/Equity", "de", "{:.1f}"),
             ("P/E", "pe", "{:.0f}"), ("P/B", "pb", "{:.1f}")]
     line = " · ".join(f"{lab} {fmt.format(f[k])}" for lab, k, fmt in bits if f.get(k) is not None)
     return ("Bank / NBFC / insurer: " if f.get("financial") else "") + (line or "no usable numbers")
-
-
-def quality_check(f: dict | None, rules: dict = QUALITY) -> tuple[bool, str]:
-    """(passes, plain reason) for the Quality momentum book."""
-    if not f:
-        return False, "no company numbers yet"
-    def ge(k, lo, label):
-        v = f.get(k)
-        return (v is not None and v >= lo), f"{label} {'n/a' if v is None else f'{v:.0f}%'} (need {lo:.0f}%+)"
-    if f.get("financial"):
-        pb = f.get("pb")
-        checks = [ge("roe", rules["fin_roe_min"], "ROE"),
-                  (pb is not None and 0 < pb <= rules["fin_pb_max"],
-                   f"P/B {'n/a' if pb is None else f'{pb:.1f}'} (need {rules['fin_pb_max']:.0f} or less)")]
-    else:
-        checks = [ge("roe", rules["roe_min"], "ROE"), ge("sales_yoy", rules["sales_growth_min"], "sales growth"),
-                  ge("op_yoy", rules["op_growth_min"], "operating profit growth")]
-    return all(ok for ok, _ in checks), ", ".join(t for _, t in checks)

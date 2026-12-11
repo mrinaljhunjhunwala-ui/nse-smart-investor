@@ -3,6 +3,7 @@ leaderboard maths (analysis/lab/books.py, costs.py, fundamentals.py, book_stats.
 from __future__ import annotations
 
 import datetime as dt
+import os
 from datetime import date
 
 import pandas as pd
@@ -24,6 +25,13 @@ def _row(action="BUY", total=88, stage=2, momentum=None, buckets=()):
 
 
 GOOD = {"roe": 22.0, "sales_yoy": 20.0, "op_yoy": 25.0, "financial": False}
+CUPID = {"roe": 22.0, "sales_yoy": 25.0, "op_yoy": 30.0, "op_margin_chg": 1.0, "financial": False,
+         "fy_end": "2026-03-31"}
+
+
+def _srow(action="BUY", total=80, stage=2, rs=95.0, ret=None, n500=True):
+    """A scan row as run() marks it for the study books on a month's first trading day."""
+    return dict(_row(action, total, stage), n500=n500, study={"rs_pct": rs, "ret_252": ret})
 
 
 # ── costs ─────────────────────────────────────────────────────────────────────
@@ -60,11 +68,22 @@ def test_costs_loss_pays_no_tax_and_small_orders_cheaper_brokerage():
     ("lock10", _row("WATCH", 84), None, False, False),
     ("fade15", _row("WATCH", 84, stage=3), None, False, False),
     ("fade", _row("STRONG BUY", 92), None, False, True),
-    ("quality", _row("WATCH", 72), GOOD, False, True),
-    ("quality", _row("WATCH", 72), None, False, False),         # no company numbers yet
-    ("quality", _row("WATCH", 72), dict(GOOD, op_yoy=5.0), False, False),
-    ("quality", _row("WATCH", 72, stage=3), GOOD, False, False),
-    ("quality", _row("AVOID", 65), GOOD, False, False),
+    ("quality", _srow("WATCH", 55), CUPID, True, True),          # any action or score, no market filter
+    ("quality", _srow(rs=85.0), CUPID, False, False),             # strength rank under 90
+    ("quality", _srow(), dict(CUPID, op_margin_chg=-0.5), False, False),   # margin fell
+    ("quality", _srow(), dict(CUPID, sales_yoy=19.0), False, False),
+    ("quality", _srow(), dict(CUPID, roe=14.0), False, False),
+    ("quality", _srow(stage=3), CUPID, False, False),
+    ("quality", _srow(), dict(CUPID, financial=True), False, False),        # banks cannot pass
+    ("quality", _srow(), None, False, False),                     # no company numbers yet
+    ("quality", _srow(n500=False), CUPID, False, False),          # not a Nifty 500 member
+    ("quality", _row("BUY", 80), CUPID, False, False),            # not marked by run(): not a buying day
+    ("growth", _srow(stage=3, ret=120.0), {"op_yoy": 25.0, "financial": False}, False, True),   # no stage rule
+    ("growth", _srow(ret=95.0), CUPID, False, False),             # price not doubled
+    ("growth", _srow(ret=150.0), dict(CUPID, op_yoy=15.0), False, False),
+    ("rising", _srow("WATCH", 86, stage=3, rs=None), None, False, True),
+    ("rising", _srow("BUY", 86), None, True, False),              # falling market: no buys
+    ("rising", _srow("BUY", 84), None, False, False),
     ("hunter", _row("WATCH", 75, momentum=17), None, False, True),
     ("hunter", _row("WATCH", 75, momentum=12), None, False, False),
     ("hunter", _row("WATCH", 75, momentum=12, buckets=[{"bucket": "breakout", "reason": "new high"}]),
@@ -78,9 +97,45 @@ def test_entry_rules(book, row, f, falling, ok):
         assert "lab score" in rule
 
 
-def test_quality_rule_text_and_hunter_rank():
-    rule = B.entry_rule(BOOK["quality"], _row("WATCH", 72), GOOD)
-    assert "ROE 22%" in rule and "sales growth 20%" in rule
+def test_study_rule_text_and_ranks():
+    rule = B.entry_rule(BOOK["quality"], _srow(rs=96.0), CUPID)
+    assert "sales growth +25% (needs +20% or more)" in rule and "ROE 22% (needs 15% or more)" in rule
+    assert "operating margin change +1.0 points (needs +0.0 points or more)" in rule
+    assert "strength rank among Nifty 500 stocks 96/100 (needs 90/100 or more)" in rule
+    assert "1-year price change +120%" in B.entry_rule(BOOK["growth"], _srow(ret=120.0), CUPID)
+    assert B.rank(BOOK["quality"], _srow(total=60, rs=99.0)) > B.rank(BOOK["quality"], _srow(total=95, rs=91.0))
+    assert B.rank(BOOK["rising"], _srow(total=95, rs=91.0)) > B.rank(BOOK["rising"], _srow(total=88, rs=99.0))
+
+
+def test_study_needs_recent_company_numbers():
+    assert B.entry_rule(BOOK["quality"], _srow(), CUPID, day=dt.date(2026, 12, 1))
+    assert B.entry_rule(BOOK["quality"], _srow(), CUPID, day=dt.date(2026, 6, 1)) is None    # FY end + 62 days
+    assert B.entry_rule(BOOK["quality"], _srow(), CUPID, day=dt.date(2027, 11, 1)) is None   # 580 days: stale
+    assert B.entry_rule(BOOK["quality"], _srow(), dict(CUPID, fy_end=None), day=dt.date(2026, 12, 1)) is None
+
+
+def test_study_books_match_the_study_file():
+    """Thresholds copied by hand from data/big_winner_rules.json: they must not drift."""
+    import json
+    with open(os.path.join(os.path.dirname(B.__file__), "data", "big_winner_rules.json"), encoding="utf-8") as f:
+        rules = {r["id"]: r for r in json.load(f)["rules"]}
+    names = {"sales_growth_pct_min": "sales_yoy", "op_profit_growth_pct_min": "op_yoy", "roe_pct_min": "roe",
+             "margin_change_pts_min": "op_margin_chg", "rs_pct_min": "rs_pct", "return_252d_pct_min": "ret_252"}
+    study = [b for b in B.BOOKS if b.study]
+    assert {b.study for b in study} == set(rules)
+    for b in study:
+        r, cond = rules[b.study], rules[b.study]["entry_conditions"]
+        assert b.max_open == r["N"] and b.stop_pct is None and b.target_pct is None and b.trail_pct is None
+        assert dict(b.needs) == {names[k]: v for k, v in cond.items() if k in names}
+        assert b.non_financial is bool(cond.get("non_financial")) and b.stage2 is (cond.get("stage") == 2)
+        assert b.min_score == cond.get("lab_score_min", 0) and b.rising_only is bool(cond.get("nifty50_above_200dma"))
+        assert b.rank_by == ("rs_pct" if r["rank_by"].startswith("rs_pct") else "score")
+        fades = r["exit"].startswith("fade_exit")
+        assert (b.fade_below == 40 and b.exit_stage4 and b.max_sessions == 120) if fades else (
+            b.repick and b.fade_below is None and b.max_sessions is None)
+
+
+def test_hunter_rank():
     brk = _row("WATCH", 71, momentum=10, buckets=[{"bucket": "breakout"}])
     mom = _row("WATCH", 99, momentum=19)
     assert B.rank(BOOK["hunter"], brk) > B.rank(BOOK["hunter"], mom)   # breakouts first
@@ -92,7 +147,8 @@ def test_books_have_their_own_storage():
     for i in range(3):
         assert len({k[i] for k in keys}) == len(B.BOOKS)
     assert B.CONTROL.account == "Lab" and B.CONTROL.orders_key == "lab_auto_orders"
-    assert all(b.max_open == 20 for b in B.BOOKS)
+    assert all(b.max_open == 20 for b in B.BOOKS if not b.study)
+    assert BOOK["quality"].account == "Lab: Quality momentum"   # kept from the placeholder version
 
 
 # ── sizing and levels ─────────────────────────────────────────────────────────
@@ -107,6 +163,23 @@ def test_sizing():
     nostop = B.size(BOOK["fade"], 300.0)
     assert nostop["qty"] == 166 and nostop["risk_rs"] is None and "No stop" in nostop["how"]
     assert B.size(BOOK["fade"], 60_000.0) is None              # one share is more than a slot
+
+
+def test_study_sizing_book_value_over_n_and_cash():
+    p = B.size(BOOK["quality"], 100.0, capital=1_200_000.0)
+    assert p["qty"] == 2400 and "book value ₹1,200,000 ÷ 5 = ₹240,000" in p["how"]
+    p = B.size(BOOK["quality"], 100.0, capital=1_200_000.0, cash=150_000.0)
+    assert p["qty"] == 1500 and "only ₹150,000 of cash is left" in p["how"]
+    assert B.size(BOOK["rising"], 100.0)["qty"] == 1000            # ₹10 lakh ÷ 10
+
+
+def test_cash_left_in_a_book():
+    trades = pd.DataFrame([
+        {"ticker": "A.NS", "status": "CLOSED", "price": 100.0, "quantity": 500, "exit_price": 110.0},
+        {"ticker": "B.NS", "status": "OPEN", "price": 200.0, "quantity": 100, "exit_price": None}])
+    buy = sum(costs._side(20_000.0, True).values())
+    assert bs.cash(trades) == pytest.approx(1_000_000 + costs.trade_result(100, 110, 500)["net"] - 20_000 - buy)
+    assert bs.cash(trades.iloc[:0]) == 1_000_000
 
 
 def test_sizing_risk_binds_when_stop_is_wide():
@@ -175,6 +248,21 @@ def test_lock_in_after_10():
         88.0, "Gapped below the stop ₹90.00: sold at the open ₹88.00")   # the hard stop works all along
 
 
+def test_study_exits_weekly_and_nifty500():
+    book, t = BOOK["quality"], dict(_trade(), price=100.0)
+    faded = {"total": 30, "stage": 2}
+    assert B.exit_on_bar(book, t, _bar(), TUE, faded, week_end=False) is None       # mid-week: wait
+    assert B.exit_on_bar(book, t, _bar(), TUE, faded)[1].startswith("Score faded to 30")
+    assert B.exit_on_bar(book, t, _bar(), TUE, {"total": 70, "stage": 4})[1].startswith("Trend turned")
+    assert B.exit_on_bar(book, t, _bar(), TUE, {"total": 70, "stage": 2}, member=False) == (
+        100.0, "Left the Nifty 500 list: sold at the close")
+    assert B.exit_on_bar(book, t, _bar(), TUE, {"total": 70, "stage": 2}, week_end=False, member=False) is None
+    old = dict(t, timestamp="2026-05-01T09:15:00")                                   # 120 sessions: any day
+    assert B.exit_on_bar(book, old, _bar(), TUE, None, week_end=False)[1].startswith("Time exit: held 120")
+    assert B.exit_on_bar(book, t, _bar(50, 51, 40, 45), TUE) is None                # no stop at all
+    assert B.exit_on_bar(BOOK["rising"], t, _bar(), TUE, faded, member=False) is None   # sold by the re-pick
+
+
 def test_trailing_stop():
     trail = B.Book("t", "t", "", "a", "s", "o", stop_pct=0.15, trail_pct=0.10)
     t = _trade(85.0)
@@ -185,9 +273,11 @@ def test_trailing_stop():
 
 def test_entry_why_has_everything():
     plan = B.size(BOOK["quality"], 100.0)
-    w = B.entry_why(BOOK["quality"], _row("WATCH", 72), "rule", plan, GOOD, True, TUE)
-    assert w["book"] == "Quality momentum" and w["score"]["total"] == 72 and w["fundamentals"] == GOOD
+    w = B.entry_why(BOOK["quality"], _srow("WATCH", 72, ret=40.0), "rule", plan, CUPID, True, TUE)
+    assert w["book"] == "Quality momentum (Cupid-type)" and w["score"]["total"] == 72 and w["fundamentals"] == CUPID
     assert "falling" in w["market"] and w["sizing"]["qty"] == plan["qty"] and w["logged"] == "2026-12-08"
+    assert w["study"] == {"rs_pct": 95.0, "ret_252": 40.0, "rule": "cupid_type_v1"}
+    assert "study" not in B.entry_why(BOOK["fade"], _row(), "rule", plan, None, False, TUE)
 
 
 # ── fundamentals ──────────────────────────────────────────────────────────────
@@ -210,24 +300,19 @@ def _cf(**ratio):
 def test_snapshot_and_banks_never_get_roce_or_leverage():
     it = fund.snapshot(_cf(), "IT")
     assert it == {"roe": 24.0, "pb": 2.5, "pe": 30.0, "sales_yoy": 20.0, "op_yoy": 50.0, "np_yoy": 20.0,
-                  "op_margin": 25.0, "net_margin": 20.0, "de": 0.5, "financial": False}
+                  "op_margin": 25.0, "op_margin_chg": 5.0, "net_margin": 20.0, "de": 0.5,
+                  "fy_end": "2026-03-31", "financial": False}
     bank = fund.snapshot(_cf(), "Banking")
-    assert bank == {"roe": 24.0, "pb": 2.5, "pe": 30.0, "financial": True}
+    assert bank == {"roe": 24.0, "pb": 2.5, "pe": 30.0, "fy_end": "2026-03-31", "financial": True}
     assert "Debt" not in fund.describe(bank) and "Bank" in fund.describe(bank)
     assert fund.snapshot(None, "IT") is None
 
 
-@pytest.mark.parametrize("f,ok", [
-    (GOOD, True),
-    (dict(GOOD, roe=14.0), False),
-    (dict(GOOD, sales_yoy=None), False),
-    ({"roe": 13.0, "pb": 2.0, "financial": True}, True),        # bank: ROE + P/B only
-    ({"roe": 13.0, "pb": 5.0, "financial": True}, False),
-    ({"roe": 11.0, "pb": 2.0, "financial": True}, False),
-    (None, False),
-])
-def test_quality_check(f, ok):
-    assert fund.quality_check(f)[0] is ok
+@pytest.mark.parametrize("day,ok", [(date(2026, 6, 29), True), (date(2026, 6, 28), False),
+                                    (date(2027, 10, 27), True), (date(2027, 10, 28), False)])
+def test_company_numbers_usable_90_to_575_days(day, ok):
+    assert fund.usable({"fy_end": "2026-03-31"}, day) is ok
+    assert fund.usable({}, day) is False and fund.usable(None, day) is False
 
 
 # ── leaderboard maths ─────────────────────────────────────────────────────────
