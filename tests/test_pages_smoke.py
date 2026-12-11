@@ -238,6 +238,20 @@ def test_watchlist_journal_renders_both_tabs():
 
 
 @pytest.mark.smoke
+def test_intraday_trader_hides_unproven_signal_tabs():
+    """ORB Setup and Live Intraday Signals stay hidden (they lost money after costs
+    in the 11 Dec 2026 two-year backtest); the other five tabs are unchanged."""
+    at = AppTest.from_file(os.path.join(_PAGES_DIR, "13_trading_tools.py"), default_timeout=240)
+    at.session_state["tt_view"] = "⚡ Intraday Trader"
+    at.run()
+    assert not at.exception, at.exception
+    labels = [t.label for t in at.tabs]
+    assert "⚡ ORB Setup" not in labels and "🎯 Live Intraday Signals" not in labels
+    assert labels[:5] == ["📊 Pre-Market Gap Scanner", "📈 Intraday Chart", "📊 Options Strategy",
+                          "🔢 Max Pain Calculator", "📈 PCR Zone Reference"]
+
+
+@pytest.mark.smoke
 def test_open_view_flag_selects_view():
     """nav.request_view's one-shot flag (used by legacy _goto_page names and
     the command bar) opens the requested view and is consumed."""
