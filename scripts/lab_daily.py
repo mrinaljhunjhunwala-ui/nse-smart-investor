@@ -18,9 +18,11 @@ of paper money, own account and pending-order key; "Control" is the original "La
   d. per book, next-open orders for the stocks its entry rule lets in, best first, up to its
      max open trades. Each order carries the full reason (rule, score parts, company numbers
      from the weekly cache, market state, sizing maths); the trade keeps it in its reason.
-  e. each book's equity after charges and tax, and the average Nifty 500 stock, for the
+  e. each book's equity after charges (before tax), and the average Nifty 500 stock, for the
      Experiments page (analysis/lab/book_stats.py).
-  f. nothing on a non-trading day (IST). Re-running the same day is harmless.
+  f. a one-word review of each closed book trade (analysis/lab/review.py: right, wrong, sold
+     too early, ...), kept in lab kv ``lab_reviews``.
+  g. nothing on a non-trading day (IST). Re-running the same day is harmless.
 Every step is best-effort and logged; exit code is always 0 unless setup fails.
 """
 from __future__ import annotations
@@ -296,6 +298,32 @@ def record_equity(today: _dt.date, rows: list, books=B.BOOKS) -> dict:
     return eq
 
 
+def review_trades(today: _dt.date, history_fn: Callable, books=B.BOOKS) -> dict:
+    """Label closed book trades not yet reviewed (or still pending). {label: count} of this run."""
+    import trade_store as store
+    from analysis.lab import book_stats as bs
+    from analysis.lab import explain, review
+    reviews = store.kv_get(review.REVIEW_KEY, {}, user_id=KV_USER) or {}
+    daily = store.kv_get(bs.DAILY_KEY, {}, user_id=KV_USER) or {}
+    cache, counts = {}, {}
+    for book in books:
+        df = _book_trades(store, book)
+        if df is None or df.empty:
+            continue
+        for t in df[df["status"] == "CLOSED"].to_dict("records"):
+            key = str(t["id"])
+            if reviews.get(key, {}).get("label") not in (None, review.PENDING):
+                continue
+            if t["ticker"] not in cache:
+                cache[t["ticker"]] = history_fn(t["ticker"])
+            rec = review.with_call(review.review(t, cache[t["ticker"]], daily), explain.parse_why(t["reason"]))
+            reviews[key] = dict(rec, book=book.key, ticker=t["ticker"])
+            counts[rec["label"]] = counts.get(rec["label"], 0) + 1
+    if counts and not store.kv_set(review.REVIEW_KEY, reviews, user_id=KV_USER, compact=True):
+        _log.error("lab reviews not saved")
+    return counts
+
+
 def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
         scan_fn: Optional[Callable] = None) -> dict:
     from lab_app import common as c
@@ -327,17 +355,18 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
             out[name] = f"failed: {type(e).__name__}"
         _log.info("lab_daily %s: %s", name, out[name])
 
-    step("saved", c.save_scan, scan, today)
+    falling = market_falling(history_fn)
+    out["market_falling"] = falling
+    step("saved", c.save_scan, dict(scan, market_falling=falling), today)
     from analysis import verdict_ledger as vl
     step("trades", fill_and_manage, today, scores, history_fn)
     step("returns", vl.backfill_returns)
     picks = [r for r in rows if r["score"].get("action") in _BUY][:20]   # what Top Picks shows
     step("calls", c.log_lab_calls, picks)
     step("watchlist", log_watchlist, rows)
-    falling = market_falling(history_fn)
-    out["market_falling"] = falling
     step("orders", place_orders, rows, today, history_fn, falling, load_fundamentals())
     step("equity", record_equity, today, rows)
+    step("review", review_trades, today, history_fn)   # after the exits and today's average-stock level
     return out
 
 

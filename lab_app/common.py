@@ -173,7 +173,8 @@ def save_scan(scan: dict, day: _dt.date) -> bool:
     """Keep the job's scan so the pages show it instead of re-scanning ~1,050 stocks."""
     if not scan.get("rows"):
         return False
-    return _store.kv_set(SCAN_KEY, {"date": day.isoformat(), "rows": scan["rows"]},
+    return _store.kv_set(SCAN_KEY, {"date": day.isoformat(), "rows": scan["rows"],
+                                    "market_falling": scan.get("market_falling")},
                          user_id=SCAN_USER, compact=True)
 
 
@@ -186,7 +187,8 @@ def saved_scan() -> dict | None:
         return None
     if not snap.get("rows") or (today_ist() - day).days > SCAN_MAX_AGE_DAYS:
         return None
-    return {"rows": snap["rows"], "error": None, "as_of": day.isoformat()}
+    return {"rows": snap["rows"], "error": None, "as_of": day.isoformat(),
+            "market_falling": snap.get("market_falling")}   # Nifty under its 200-day average (None: unknown)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)

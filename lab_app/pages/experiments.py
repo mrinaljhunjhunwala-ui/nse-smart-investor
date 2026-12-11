@@ -1,5 +1,4 @@
 """Lab — Experiments: the ghost-trading books side by side, after charges, before tax."""
-import json
 import os
 import sys
 
@@ -16,7 +15,8 @@ try:
     from analysis.lab import book_stats as bs
     from analysis.lab import books as B
     from analysis.lab import costs
-    from analysis.lab import fundamentals as fund
+    from analysis.lab import explain as ex
+    from analysis.lab import review as rv_
 except Exception:
     st.warning("The experiments need the lab engine (analysis/lab), which is not available here.")
     st.stop()
@@ -48,6 +48,15 @@ each), so the books can be compared fairly. Each trade keeps its reasons: open "
   **Estimated tax** (shown apart, not taken off the numbers): 20% short-term capital-gains tax plus 4%
   cess on each winning trade's profit (a losing trade gets no refund in this estimate).
 
+**Review of each finished trade** (shown under each book, worked out from prices):
+- **right**: made money after charges and beat the average stock over the same days;
+- **lagged**: made money, but less than the average stock;
+- **wrong market**: lost, but the average stock fell about as much or more;
+- **wrong**: lost, and did worse than the average stock;
+- **sold too early**: sold at a stop or target, then within 10 sessions the price went 5%+ above the sale price
+  ("pending review" until those 10 sessions have passed);
+- **sold too late**: was 10%+ up at its best close, but sold with under +3%.
+
 **The books**
 """ + "\n".join(f"- **{b.name}**: {b.about}" for b in B.BOOKS)
 
@@ -68,36 +77,25 @@ def _load(book):
     return df if df is None or df.empty else df[df["strategy"] == book.strategy]
 
 
-def _why(t: dict) -> str:
-    """The stored reasons of one trade (a row of book_stats.results) in plain words."""
-    reason = str(t.get("reason") or "")
-    w = None
-    if reason.startswith("Auto: {"):
-        try:
-            w = json.loads(reason[len("Auto: "):])
-        except ValueError:
-            w = None
-    out = []
+def _why(t: dict, book) -> str:
+    """One trade (a row of book_stats.results): the five-question explanation, then what happened."""
+    w = ex.parse_why(t.get("reason"))
+    out = [f"**Rule that fired:** {w.get('rule')}" if w
+           else f"**Why bought:** {t.get('reason') or 'no reason recorded'}"]
+    out.append(ex.to_markdown(ex.explain(book, (w or {}).get("score"), float(t["price"]), t.get("sl"), t.get("tp"),
+                                         t.get("quantity"), (w or {}).get("fundamentals"), ex.market_of(w),
+                                         reviews.values())))
     if w:
-        s, z, fl = w.get("score") or {}, w.get("sizing") or {}, w.get("filled") or {}
-        parts = s.get("parts") or {}
-        out.append(f"**Rule that fired:** {w.get('rule')}")
-        out.append(f"**Lab score {s.get('total')}/100** ({s.get('action')}, stage {s.get('stage')}): "
-                   + " · ".join(f"{lab} {parts[k]:.0f}/20" for k, lab in ui.PARTS if parts.get(k) is not None))
-        out += [f"- {r}" for r in s.get("reasons") or []]
-        out.append(f"**Company numbers:** {fund.describe(w.get('fundamentals'))}")
-        out.append(f"**Market:** {w.get('market')}")
-        out.append(f"**Size:** {z.get('how')}. Stop {_rs(z.get('sl')) if z.get('sl') else 'none'}, "
-                   f"target {_rs(z.get('tp')) if z.get('tp') else 'none'}.")
+        fl = w.get("filled") or {}
         out.append(f"**Bought** at the open on {fl.get('date')} for {_rs(fl.get('price'))} "
-                   f"(ordered after the {w.get('logged')} close).")
-    else:
-        out.append(f"**Why bought:** {reason or 'no reason recorded'}")
+                   f"(ordered after the {w.get('logged')} close). Sizing: {(w.get('sizing') or {}).get('how')}.")
     money = (f"gross {_rs(t['gross'])}, charges {_rs(t['charges'])}, "
              f"**P&L after charges {_rs(t['net'])} ({t['net_pct']:+.2f}%)** "
              f"(estimated tax if sold: {_rs(t['tax'])})")
     if t.get("status") == "CLOSED":
         out.append(f"**Why it closed:** {t.get('exit_reason')} on {str(t.get('exit_time'))[:10]}. {money}.")
+        rv = reviews.get(str(t.get("id")))
+        out.append(f"**Review:** {rv['text']}" if rv else "**Review:** not reviewed yet (the daily job does it).")
     else:
         out.append(f"**Still open.** If sold at the last close: {money}.")
     return "\n\n".join(out)
@@ -112,6 +110,7 @@ today = c.today_ist()
 scan = c.saved_scan() or {}
 prices = {r["ticker"]: float(r["price"]) for r in scan.get("rows") or [] if r.get("price")}
 daily = store.kv_get(bs.DAILY_KEY, {}, user_id=c.SCAN_USER) or {}
+reviews = store.kv_get(rv_.REVIEW_KEY, {}, user_id=c.SCAN_USER) or {}
 trades = {b.key: _load(b) for b in B.BOOKS}
 
 board, tax_est = [], []
@@ -147,16 +146,22 @@ for tab, b in zip(st.tabs([b.name for b in B.BOOKS]), B.BOOKS):
             st.info("No trades yet. The daily job places this book's orders after the close.")
             continue
         r = bs.results(df, prices)
+        labels = [(reviews.get(str(i)) or {}).get("label") for i in r["id"]]
+        done = [x for x in labels if x]
+        if done:
+            ui.chips([(lab, done.count(lab)) for lab in (*rv_.LABELS, rv_.PENDING) if done.count(lab)])
+        st.markdown("**What this suggests:** " + " ".join(rv_.suggest(labels)))
         view = pd.DataFrame({
             "Stock": r["ticker"].map(ui.name), "Status": r["status"], "Bought": r["timestamp"].astype(str).str[:10],
             "Entry ₹": r["price"], "Qty": r["quantity"], "Stop ₹": r["sl"], "Target ₹": r["tp"],
             "Exit ₹": r["exit_price"], "Sold": r["exit_time"].fillna("").astype(str).str[:10],
-            "P&L ₹ (after charges)": r["net"], "P&L %": r["net_pct"], "Why it closed": r["exit_reason"]})
+            "P&L ₹ (after charges)": r["net"], "P&L %": r["net_pct"], "Why it closed": r["exit_reason"],
+            "Review": [x or "" for x in labels]})
         st.dataframe(view, hide_index=True, use_container_width=True)
         for t in r.head(25).to_dict("records"):
             label = f"Why: {ui.name(t['ticker'])}, bought {str(t['timestamp'])[:10]} ({t['status'].lower()})"
             with st.expander(label):
-                st.markdown(_why(t))
+                st.markdown(_why(t, b))
 st.caption(f"Charges as of Dec 2026 (analysis/lab/costs.py); tax estimate {costs.TAX_RATE:.1%} on gains, "
            "shown apart. "
            + ui.DISCLAIMER)

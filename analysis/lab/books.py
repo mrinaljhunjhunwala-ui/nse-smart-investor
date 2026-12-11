@@ -138,8 +138,8 @@ def rank(book: Book, row: dict) -> tuple:
     return (s.get("total") or 0,)
 
 
-def size(book: Book, price: float, atr: float | None = None) -> dict | None:
-    """Shares to buy: risk_pct of ₹10 lakh over the stop distance, at most one slot (₹10 lakh / max_open)."""
+def size(book: Book, price: float, atr: float | None = None, capital: float = CAPITAL) -> dict | None:
+    """Shares to buy: risk_pct of the capital over the stop distance, at most one slot (capital / max_open)."""
     if book.stop_atr:
         if not atr:
             return None
@@ -148,13 +148,13 @@ def size(book: Book, price: float, atr: float | None = None) -> dict | None:
         dist = book.stop_pct * price if book.stop_pct else None
     if price <= 0 or (dist and price - dist <= 0):
         return None
-    risk, slot = CAPITAL * book.risk_pct, CAPITAL / book.max_open
+    risk, slot = capital * book.risk_pct, capital / book.max_open
     by_risk, by_slot = (risk / dist if dist else float("inf")), slot / price
     qty = int(min(by_risk, by_slot))
     if qty < 1:
         return None
     if dist:
-        how = (f"Risk ₹{risk:,.0f} ({book.risk_pct:.0%} of ₹10 lakh) ÷ ₹{dist:,.2f} to the stop = "
+        how = (f"Risk ₹{risk:,.0f} ({book.risk_pct:.0%} of ₹{capital / 1e5:g} lakh) ÷ ₹{dist:,.2f} to the stop = "
                f"{by_risk:,.0f} shares; one slot is at most ₹{slot:,.0f} = {by_slot:,.0f} shares; "
                f"bought the smaller: {qty}")
     else:
