@@ -59,12 +59,9 @@ SELLS_KEY = "lab_book_sells:"   # + book key: {"date", "sell": {ticker: why}} fo
 
 def _fetch(ticker: str):
     from data.fetcher import fetch_single
-    return fetch_single(ticker, period="1y", interval="1d")
-
-
-def _fetch_long(ticker: str):
-    from data.fetcher import fetch_single
+    # 2y, not 1y: the score's 12-month strength term needs 253+ bars (a year is ~248)
     return fetch_single(ticker, period="2y", interval="1d")
+
 
 
 def month_start(day: _dt.date) -> bool:
@@ -92,11 +89,11 @@ def nifty500() -> set:
 def study_features(tickers: list, fetch: Optional[Callable] = None) -> dict:
     """ticker -> {"rs_pct", "ret_252"} for the study books: strength rank among these Nifty 500 stocks
     (score100.cross_sectional_rs: 0.4 x 63-day + 0.3 x 126-day + 0.3 x 252-day return) and the 1-year
-    price change in %. Uses 2 years of prices: the scan's 1 year is too short for a 252-day return."""
+    price change in %. Uses 2 years of prices: a 252-day return needs 253+ bars."""
     from concurrent.futures import ThreadPoolExecutor
 
     from analysis.lab.score100 import cross_sectional_rs
-    fetch = fetch or _fetch_long
+    fetch = fetch or _fetch
 
     def one(t):
         try:
