@@ -5,6 +5,18 @@ unchanged apart from being wrapped in render() and st.stop() becoming return.
 
 Intraday Trader - NSE Smart Investor (multipage page; body verbatim from app.py)."""
 
+# 2-year backtest, 11 Dec 2026: ORB/VWAP/Supertrend signals lose after costs
+SHOW_UNPROVEN_INTRADAY = False
+_UNPROVEN_TABS = ("⚡ ORB Setup", "🎯 Live Intraday Signals")
+
+
+def _in_tab(tab):
+    """Run a `for _ in _in_tab(t):` body once inside tab t, or skip it when t is None
+    (hidden). Stands in for `with t:` so the hidden tabs' code keeps its indentation."""
+    if tab is not None:
+        with tab:
+            yield
+
 
 def render() -> None:
     """Render the Intraday Trader view (body moved verbatim from its old page)."""
@@ -40,8 +52,8 @@ def render() -> None:
     st.markdown('<h1 class="page-title-serif">Intraday <em>Trader</em></h1>', unsafe_allow_html=True)
 
     st.markdown(
-        "Real-time intraday tools — Gap Scanner, CPR Levels, ORB Setup, "
-        "live Supertrend/VWAP signals on 5m/15m charts, and Options strategy/OI tools.  \n"
+        "Real-time intraday tools — Gap Scanner, an Intraday Chart with CPR levels "
+        "on 5m/15m bars, and Options strategy/OI tools.  \n"
         "⚠️ *Data is 15-min delayed via Yahoo Finance free API.*"
     )
 
@@ -57,7 +69,7 @@ def render() -> None:
             st.markdown(
                 _it_empty(
                     f"{_ms.get('label', 'Market Closed')} — {_ms.get('sublabel', '')}",
-                    hint=(f"{_ms.get('next_event', '')}. Live gap / ORB / signal tabs "
+                    hint=(f"{_ms.get('next_event', '')}. The Gap Scanner and Intraday Chart "
                           "show last-session data or stay empty until the open; "
                           "Options reference tabs work any time."),
                     icon="🕒",
@@ -82,14 +94,11 @@ def render() -> None:
                 "⚡ ORB Setup", "🎯 Live Intraday Signals",
                 "📊 Options Strategy", "🔢 Max Pain Calculator", "📈 PCR Zone Reference"]
 
-    _tab_objs   = st.tabs(_it_tabs)
-    tab_gap     = _tab_objs[0]
-    tab_chart   = _tab_objs[1]
-    tab_orb     = _tab_objs[2]
-    tab_sigs    = _tab_objs[3]
-    tab_options = _tab_objs[4]
-    tab_maxpain = _tab_objs[5]
-    tab_pcr     = _tab_objs[6]
+    _shown = [t for t in _it_tabs if SHOW_UNPROVEN_INTRADAY or t not in _UNPROVEN_TABS]
+    _tab_by_name = dict(zip(_shown, st.tabs(_shown)))
+    # a hidden tab comes back as None, and _in_tab(None) skips its block
+    tab_gap, tab_chart, tab_orb, tab_sigs, tab_options, tab_maxpain, tab_pcr = (
+        _tab_by_name.get(t) for t in _it_tabs)
 
     # ── TAB 1: GAP SCANNER ────────────────────────────────────────────────────
     with tab_gap:
@@ -591,8 +600,8 @@ def render() -> None:
                 unsafe_allow_html=True,
             )
 
-    # ── TAB 3: ORB SETUP ─────────────────────────────────────────────────────
-    with tab_orb:
+    # ── TAB 3: ORB SETUP (hidden unless SHOW_UNPROVEN_INTRADAY) ──────────────
+    for _ in _in_tab(tab_orb):
         st.markdown(
             '<div class="t-h2" style="margin:14px 0 6px 0">'
             '⚡ Opening Range Breakout (ORB) — How to Trade It</div>',
@@ -668,8 +677,8 @@ def render() -> None:
             if _orb_rows:
                 st.dataframe(pd.DataFrame(_orb_rows), hide_index=True, width="stretch")
 
-    # ── TAB 4: LIVE INTRADAY SIGNALS ─────────────────────────────────────────
-    with tab_sigs:
+    # ── TAB 4: LIVE INTRADAY SIGNALS (hidden unless SHOW_UNPROVEN_INTRADAY) ──
+    for _ in _in_tab(tab_sigs):
         st.markdown(
             '<div class="t-h2" style="margin:14px 0 6px 0">'
             '🎯 Live Intraday Signals — scan a list (ORB + VWAP + Supertrend)</div>',
