@@ -298,3 +298,18 @@ def _clear_snapshot_read_cache():
     except Exception:
         pass
     yield
+
+
+@pytest.fixture(autouse=True)
+def _price_clocks_before_open(monkeypatch):
+    """data.fetcher flags a frame with no bar from today as "behind" once today's
+    session has begun, and upstox_fetcher then asks for today's candles. Both
+    clocks read 08:00 IST on the real date, so no test depends on the hour CI
+    runs; tests about market hours pin data.fetcher._ist_now / upstox _now_ist."""
+    import data.fetcher as _f
+    import utils.snapshot_time as _st
+    monkeypatch.setattr(_f, "_ist_now",
+                        lambda: _st.ist_now().replace(hour=8, minute=0, second=0, microsecond=0))
+    monkeypatch.setattr(_upstox, "_now_ist",
+                        lambda: _st.ist_now().replace(hour=8, minute=0, second=0, microsecond=0))
+    yield

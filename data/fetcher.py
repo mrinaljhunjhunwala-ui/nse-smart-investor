@@ -298,15 +298,19 @@ UI_PERIOD_MAP = {
 }
 
 
+def _ist_now() -> datetime.datetime:
+    """Current time in IST (aware). The single clock of this module: tests pin it."""
+    try:
+        from utils.snapshot_time import ist_now
+        return ist_now()
+    except Exception:                                           # noqa: BLE001
+        return datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30)))
+
+
 def _ist_today() -> datetime.date:
     """Today's date in IST. date.today() is UTC on GitHub runners, a day behind
     IST until 05:30, which cut the latest session off the requested range."""
-    try:
-        from utils.snapshot_time import ist_now
-        return ist_now().date()
-    except Exception:                                           # noqa: BLE001
-        return (datetime.datetime.now(datetime.timezone.utc)
-                + datetime.timedelta(hours=5, minutes=30)).date()
+    return _ist_now().date()
 
 
 def _period_to_dates(period: str):
@@ -809,20 +813,30 @@ def _missed_sessions(last_bar: datetime.date, today: datetime.date) -> int:
     return n
 
 
-def _coverage_problem(df: pd.DataFrame, period: str) -> Optional[str]:
-    """"short" / "stale" when a daily frame clearly is not what was requested."""
+_TODAY_BAR_DUE = datetime.time(9, 20)   # first 5-min bar of the session has closed
+
+
+def _coverage_problem(df: pd.DataFrame, period: str, interval: str = "1d") -> Optional[str]:
+    """"short" / "stale" when a daily frame clearly is not what was requested;
+    "behind" when today's session has begun but a daily or intraday frame has
+    no bar from today (Upstox's history service stops at yesterday)."""
     bounds = _frame_bounds(df)
-    if bounds is None:
+    if bounds is None or interval in ("1wk", "1mo"):
         return None
     first, last = bounds
     today = _ist_today()
-    span = _requested_span_days(period)
-    if span:
-        late_by = (first - (today - datetime.timedelta(days=span))).days
-        if late_by > max(_SHORT_MIN_GAP_DAYS, _SHORT_MISSING_FRAC * span):
-            return "short"
-    if _missed_sessions(last, today) >= _STALE_SESSIONS:
-        return "stale"
+    if interval == "1d":
+        span = _requested_span_days(period)
+        if span:
+            late_by = (first - (today - datetime.timedelta(days=span))).days
+            if late_by > max(_SHORT_MIN_GAP_DAYS, _SHORT_MISSING_FRAC * span):
+                return "short"
+        if _missed_sessions(last, today) >= _STALE_SESSIONS:
+            return "stale"
+    if last < today and _ist_now().time() >= _TODAY_BAR_DUE:
+        from dashboard.shared.market_hours import is_trading_day   # pure; includes special sessions
+        if is_trading_day(today):
+            return "behind"
     return None
 
 
@@ -884,12 +898,16 @@ def _patch_stale_from_bhavcopy(df: pd.DataFrame, ticker: str, period: str) -> pd
         return df
 
 
-def _later_tier_wins(held: pd.DataFrame, new: pd.DataFrame, period: str) -> bool:
+def _later_tier_wins(held: pd.DataFrame, new: pd.DataFrame, period: str, interval: str = "1d") -> bool:
     """True when `new` (a later tier) should replace `held` (an earlier tier's
     frame that failed the coverage gate)."""
     hb, nb = _frame_bounds(held), _frame_bounds(new)
     if hb is None or nb is None:
         return hb is None and nb is not None
+    if interval != "1d":
+        # Intraday is only ever held for lacking today's bars: today's session
+        # beats a longer history that stops at yesterday (Upstox ~3 weeks vs Yahoo 5 days).
+        return nb[1] > hb[1]
     span = _requested_span_days(period) or max((hb[1] - hb[0]).days, 1)
     longer = (hb[0] - nb[0]).days >= max(5, _LONGER_FRAC * span)
     fresher = nb[1] > hb[1]
@@ -929,11 +947,9 @@ def fetch_single(ticker: str, period: str = "2y", interval: str = "1d") -> pd.Da
     held: list = []      # [(frame, provider, problem)] — FIX TIER-COVERAGE
 
     def _hold_if_suspect(frame, provider):
-        """Park a daily frame that fails the coverage gate so later tiers still
+        """Park a frame that fails the coverage gate so later tiers still
         run; returns None then (the tier chain continues), else the frame."""
-        if interval != "1d":
-            return frame
-        problem = _coverage_problem(frame, period)
+        problem = _coverage_problem(frame, period, interval)
         if problem is None:
             return frame
         _log.warning("data fallback: provider=%s symbol=%s returned a %s frame "
@@ -941,7 +957,7 @@ def fetch_single(ticker: str, period: str = "2y", interval: str = "1d") -> pd.Da
                      provider, ticker, problem, len(frame), _frame_bounds(frame), period)
         _record_provider_diagnostic(provider, ok=False, symbol=ticker,
                                     reason=f"{problem} frame ({len(frame)} bars) for {period}")
-        if not held or _later_tier_wins(held[0][0], frame, period):
+        if not held or _later_tier_wins(held[0][0], frame, period, interval):
             held[:] = [(frame, provider, problem)]
         return None
 
@@ -1070,7 +1086,7 @@ def fetch_single(ticker: str, period: str = "2y", interval: str = "1d") -> pd.Da
             df, served = h_df, h_provider
             _log.warning("data served: symbol=%s provider=%s %s frame kept (%d bars) — "
                          "no later provider answered", ticker, h_provider, h_problem, len(h_df))
-        elif _later_tier_wins(h_df, df, period):
+        elif _later_tier_wins(h_df, df, period, interval):
             _log.info("data served: symbol=%s provider=%s replaces %s's %s frame "
                       "(%d bars vs %d)", ticker, served, h_provider, h_problem, len(df), len(h_df))
         else:
