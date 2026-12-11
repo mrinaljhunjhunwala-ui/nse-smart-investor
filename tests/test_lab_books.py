@@ -32,8 +32,8 @@ def test_costs_by_hand():
     r = costs.trade_result(100.0, 110.0, 500)
     # buy ₹50,000: brokerage 20 + STT 50 + exchange 1.535 + SEBI 0.05 + stamp 7.5 + GST 18% of 21.585
     buy = 20 + 50 + 1.535 + 0.05 + 7.5 + 0.18 * 21.585
-    # sell ₹55,000: brokerage 20 + STT 55 + exchange 1.6885 + SEBI 0.055 + DP 13.5 + GST 18% of 35.2435
-    sell = 20 + 55 + 1.6885 + 0.055 + 13.5 + 0.18 * 35.2435
+    # sell ₹55,000: brokerage 20 + STT 55 + exchange 1.6885 + SEBI 0.055 + DP 20 + GST 18% of 41.7435
+    sell = 20 + 55 + 1.6885 + 0.055 + 20 + 0.18 * 41.7435
     assert r["charges"] == pytest.approx(buy + sell, abs=0.01)
     assert r["tax"] == pytest.approx(0.208 * (5000 - buy - sell), abs=0.01)
     assert r["net"] == pytest.approx(5000 - buy - sell - r["tax"], abs=0.02)
@@ -42,8 +42,9 @@ def test_costs_by_hand():
 def test_costs_loss_pays_no_tax_and_small_orders_cheaper_brokerage():
     r = costs.trade_result(100.0, 90.0, 500)
     assert r["tax"] == 0 and r["net"] < r["gross"] == -5000
-    assert costs._side(1_000.0, True)["brokerage"] == 1.0      # ₹1,000 order: 0.1%, not ₹20
-    assert costs._side(1_000.0, False)["dp"] == 13.5 and costs._side(1_000.0, True)["dp"] == 0
+    assert costs._side(1_000.0, True)["brokerage"] == 5.0      # ₹1,000 order: 0.1% = ₹1, minimum ₹5
+    assert costs._side(10_000.0, True)["brokerage"] == 10.0    # 0.1%, under the ₹20 cap
+    assert costs._side(1_000.0, False)["dp"] == 20.0 and costs._side(1_000.0, True)["dp"] == 0
 
 
 # ── entry rules ───────────────────────────────────────────────────────────────

@@ -42,9 +42,10 @@ each), so the books can be compared fairly. Each trade keeps its reasons: open "
   +1.8%), so this measures how close each idea gets.
 - **Average stock**: what holding every Nifty 500 stock in equal amounts did over the same days. A book
   that cannot beat it is not adding anything.
-- **Charges counted**: brokerage (₹20 or 0.1% an order), STT 0.1% on buy and sell, exchange and SEBI fees,
-  stamp duty 0.015% on the buy, GST, and the ₹13.5 DP charge on each sale. **Tax**: 20% short-term
-  capital-gains tax plus 4% cess on each winning trade's profit (a losing trade gets no refund here).
+- **Charges counted**: brokerage (₹20 or 0.1% an order, at least ₹5), STT 0.1% on buy and sell, exchange
+  and SEBI fees, stamp duty 0.015% on the buy, GST, and the ₹20 DP charge on each sale (Groww's rates).
+  **Tax**: 20% short-term capital-gains tax plus 4% cess on each winning trade's profit (a losing trade
+  gets no refund here).
 
 **The books**
 """ + "\n".join(f"- **{b.name}**: {b.about}" for b in B.BOOKS)

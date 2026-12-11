@@ -7,7 +7,8 @@ of paper money, own account and pending-order key; "Control" is the original "La
   a. per book, pending paper orders fill at today's open (trading.watchlist_at_open.fill_order;
      no limit, so they buy at the Open). Open trades exit on today's bar by the book's rules
      (stop, target, trailing stop, time, score fade, stage 4, lab action). A gap through the
-     stop fills at the open.
+     stop fills at the open. A stock stuck at its price limit all day (High == Low) cannot be
+     bought when it is up or sold when it is down: the order lapses / the exit waits a day.
   b. forward returns for past lab ledger calls (verdict_ledger.backfill_returns).
   c. live lab scan of niftytotalmarket (~1,050 stocks, 16 parallel fetches, a few minutes),
      saved to lab kv ``lab_scan_latest`` so the app pages show it without re-scanning
@@ -58,6 +59,22 @@ def _bar_on(bars, day: _dt.date):
     import pandas as pd
     hit = [i for i, ix in enumerate(bars.index) if pd.Timestamp(ix).date() == day]
     return bars.iloc[hit[0]] if hit else None
+
+
+def _locked(bars, day: _dt.date) -> Optional[str]:
+    """"up" / "down" when the stock traded at one price all day (High == Low) above / below the
+    previous close: stuck at its price limit (circuit), so nobody could buy ("up") or sell ("down")."""
+    import pandas as pd
+    if bars is None or len(bars) < 2:
+        return None
+    hit = [i for i, ix in enumerate(bars.index) if pd.Timestamp(ix).date() == day]
+    if not hit or hit[0] == 0:
+        return None
+    bar, prev = bars.iloc[hit[0]], float(bars["Close"].iloc[hit[0] - 1])
+    if float(bar["High"]) != float(bar["Low"]):
+        return None
+    c = float(bar["Close"])
+    return "up" if c > prev else "down" if c < prev else None
 
 
 def _high_since(bars, trade: dict, day: _dt.date) -> Optional[float]:
@@ -119,6 +136,8 @@ def _manage_book(book, today, scores, bars, store) -> dict:
             keep.append(o)
             counts["pending"] += 1
             continue
+        if r["status"] == "filled" and _locked(bars(o["ticker"]), r["fill_date"]) == "up":
+            r = {"status": "lapsed", "why": "stuck at its upper price limit all day, a real buy would not fill"}
         if r["status"] == "lapsed":
             _log.info("%s order %s lapsed: %s", book.key, o["ticker"], r["why"])
             counts["lapsed"] += 1
@@ -139,7 +158,7 @@ def _manage_book(book, today, scores, bars, store) -> dict:
     for t in _book_open(store, book):
         b = bars(t["ticker"])
         bar = _bar_on(b, today)
-        if bar is None:
+        if bar is None or _locked(b, today) == "down":   # no buyers at the lower limit: try again tomorrow
             continue
         hit = B.exit_on_bar(book, t, bar, today, scores.get(t["ticker"]),
                             _high_since(b, t, today) if book.trail_pct else None)

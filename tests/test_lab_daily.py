@@ -295,3 +295,18 @@ def test_weekly_fundamentals_job():
     assert rows()["AAA.NS"]["as_of"] == MON.isoformat()   # a failed stock keeps last week's numbers
     out = lf.run(tickers=[f"Z{i}.NS" for i in range(15)], service=Svc(bad="all"), today=TUE)
     assert out["stopped_early"] and out["tried"] == lf.MAX_EMPTY_RUN and out["stored"] == 2
+
+
+def test_price_limit_lock_blocks_buy_up_and_sell_down():
+    """A day at one price (High == Low) above the previous close: no buy; below it: no sale."""
+    ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan([_row("X.NS", "BUY", 90)]))
+    out = ld.run(today=TUE, history_fn=lambda t: _bars(TUE, o=105, h=105, lo=105, c=105), scan_fn=_scan([]))
+    assert out["trades"]["control"]["lapsed"] == 1 and trade_store.load_by_account(ld.ACCOUNT).empty
+
+    _open_trade()   # stop 95: a lower-limit day at 90 would be a stop, but nobody can sell
+    ld.run(today=TUE, history_fn=lambda t: _bars(TUE, o=90, h=90, lo=90, c=90), scan_fn=_scan([]))
+    assert trade_store.load_by_account(ld.ACCOUNT)["status"].tolist() == ["OPEN"]
+    nxt = dt.date(2026, 12, 9)   # next day it trades again and gaps through the stop: out at the open
+    ld.run(today=nxt, history_fn=lambda t: _bars(nxt, o=88, h=92, lo=87, c=91), scan_fn=_scan([]))
+    t = trade_store.load_by_account(ld.ACCOUNT).iloc[0]
+    assert t["status"] == "CLOSED" and t["exit_price"] == 88.0 and "Gapped below" in t["exit_reason"]
