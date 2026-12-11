@@ -80,7 +80,13 @@ def test_empty_breakout_logs_the_funnel(run_scan, caplog):
     assert "momentum>=8=2 → volume>=5=1 → above 20-day high (score>=52)=0" in caplog.text
 
 
-def test_each_logged_pick_carries_its_bucket(run_scan):
+def test_each_logged_pick_carries_its_bucket(run_scan, monkeypatch):
+    import datetime as dt
+
+    from analysis import verdict_ledger as vl
+    # The ledger refuses to log mid-session, so pin "now" after Friday 25 Sep 2026's close.
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    monkeypatch.setattr(vl, "_now_ist", lambda: dt.datetime(2026, 9, 25, 16, 0, tzinfo=ist))
     out = run_scan(_FIXTURE)
     assert [p["ticker"] for p in out["breakdown_watch"]] == ["EXIT.NS"]
     cache_mod.get_tw_ledger.clear()
