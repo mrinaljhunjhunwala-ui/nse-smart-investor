@@ -1,25 +1,31 @@
 """scripts/lab_daily.py — the lab app's daily run on the Oracle VM (nse-job-lab-daily.timer).
 
 Nobody opens the lab app, so this does what its pages would, after the close, in lab-only
-storage (lab_app.common.enable_lab_storage: Postgres schema ``lab`` / lab_trades.db):
-  a. pending lab paper orders fill at today's open (trading.watchlist_at_open.fill_order;
-     no limit, so they buy at the Open; an open past the stop / target exits there);
-     open lab trades exit on today's bar at the stop, the target, after 20 sessions, or
-     at the close when today's lab action is AVOID / SELL. A gap through the stop fills at the open.
+storage (lab_app.common.enable_lab_storage: Postgres schema ``lab`` / lab_trades.db). It runs
+several ghost-trading books side by side (analysis/lab/books.py: each its own rules, ₹10 lakh
+of paper money, own account and pending-order key; "Control" is the original "Lab" account):
+  a. per book, pending paper orders fill at today's open (trading.watchlist_at_open.fill_order;
+     no limit, so they buy at the Open). Open trades exit on today's bar by the book's rules
+     (stop, target, trailing stop, time, score fade, stage 4, lab action). A gap through the
+     stop fills at the open.
   b. forward returns for past lab ledger calls (verdict_ledger.backfill_returns).
   c. live lab scan of niftytotalmarket (~1,050 stocks, 16 parallel fetches, a few minutes),
      saved to lab kv ``lab_scan_latest`` so the app pages show it without re-scanning
      -> today's calls (source lab_top_picks) and the watchlist buckets
      (source lab_tomorrow_watchlist, tag tw:<bucket>) in the lab ledger; the ledger
      dedups per day.
-  d. next-open orders for today's STRONG BUY / BUY, best score first, up to MAX_OPEN
-     trades held or pending. Risk 1% of ₹10,00,000 per trade, stop 2×ATR14, target 3×ATR14.
-  e. nothing on a non-trading day (IST). Re-running the same day is harmless.
+  d. per book, next-open orders for the stocks its entry rule lets in, best first, up to its
+     max open trades. Each order carries the full reason (rule, score parts, company numbers
+     from the weekly cache, market state, sizing maths); the trade keeps it in its reason.
+  e. each book's equity after charges and tax, and the average Nifty 500 stock, for the
+     Experiments page (analysis/lab/book_stats.py).
+  f. nothing on a non-trading day (IST). Re-running the same day is harmless.
 Every step is best-effort and logged; exit code is always 0 unless setup fails.
 """
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import logging
 import os
 import sys
@@ -29,18 +35,16 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+from analysis.lab import books as B  # noqa: E402
+
 _log = logging.getLogger("lab_daily")
 
-ACCOUNT = "Lab"
-STRATEGY = "Lab app auto"
-ORDERS_KEY = "lab_auto_orders"
+ACCOUNT = B.CONTROL.account
+STRATEGY = B.CONTROL.strategy
+ORDERS_KEY = B.CONTROL.orders_key
 KV_USER = "_system"
-CAPITAL = 1_000_000.0
-RISK_PCT = 0.01
-MAX_OPEN = 10
-MAX_SESSIONS = 20
 WATCH_SOURCE = "lab_tomorrow_watchlist"
-_BUY = ("STRONG BUY", "BUY")
+_BUY = B.BUYS
 
 
 def _fetch(ticker: str):
@@ -56,6 +60,17 @@ def _bar_on(bars, day: _dt.date):
     return bars.iloc[hit[0]] if hit else None
 
 
+def _high_since(bars, trade: dict, day: _dt.date) -> Optional[float]:
+    """Highest close from the entry day up to yesterday (for a trailing stop)."""
+    import pandas as pd
+    if bars is None or len(bars) == 0:
+        return None
+    entered = _dt.date.fromisoformat(str(trade["timestamp"])[:10])
+    d = pd.Series([pd.Timestamp(i).date() for i in bars.index], index=bars.index)
+    c = bars["Close"][(d >= entered) & (d < day)].dropna()
+    return float(c.max()) if len(c) else None
+
+
 def atr14(bars) -> Optional[float]:
     from utils.indicators import add_atr
     try:
@@ -65,63 +80,39 @@ def atr14(bars) -> Optional[float]:
     return v if v > 0 else None
 
 
-def size_order(price: float, atr: float) -> Optional[dict]:
-    """1% risk on a 2×ATR stop, at most a tenth of the capital in one trade."""
-    stop, target = price - 2 * atr, price + 3 * atr
-    if stop <= 0:
-        return None
-    qty = int(min(CAPITAL * RISK_PCT / (2 * atr), CAPITAL / MAX_OPEN / price))
-    if qty < 1:
-        return None
-    return {"qty": qty, "sl": round(stop, 2), "tp": round(target, 2)}
-
-
-def exit_on_bar(trade: dict, bar, today: _dt.date, action: Optional[str]):
-    """(price, reason) to close `trade` on today's bar, or None to hold."""
-    from analysis.verdict_ledger import horizon_target_date
-    o, h, lo, c = (float(bar[k]) for k in ("Open", "High", "Low", "Close"))
-    sl, tp = float(trade.get("sl") or 0), float(trade.get("tp") or 0)
-    if sl and o <= sl:
-        return o, "Gapped below the stop: sold at the open"
-    if sl and lo <= sl:
-        return sl, "Stop hit"
-    if tp and o >= tp:
-        return o, "Gapped above the target: sold at the open"
-    if tp and h >= tp:
-        return tp, "Target hit"
-    entered = _dt.date.fromisoformat(str(trade["timestamp"])[:10])
-    if horizon_target_date(entered, MAX_SESSIONS) <= today:
-        return c, f"Time exit: {MAX_SESSIONS} sessions"
-    if action in ("AVOID", "SELL"):
-        return c, f"Lab action turned {action}: sold at the close"
-    return None
-
-
-def _auto_open(store):
-    """This job's open trades as dicts (hand-made lab trades are left alone)."""
-    df = store.fetch_open(ACCOUNT)
+def _book_open(store, book) -> list:
+    """This book's open auto trades as dicts (hand-made lab trades are left alone)."""
+    df = store.fetch_open(book.account)
     if df is None or df.empty or "strategy" not in df.columns:
         return []
-    return df[df["strategy"] == STRATEGY].to_dict("records")
+    return df[df["strategy"] == book.strategy].to_dict("records")
 
 
-def fill_and_manage(today: _dt.date, actions: dict, history_fn: Callable) -> dict:
-    import trade_store as store
+def _book_trades(store, book):
+    df = store.load_by_account(book.account)
+    return df if df is None or df.empty else df[df["strategy"] == book.strategy]
+
+
+def _reason(o: dict, fill: dict, sl, tp) -> str:
+    """The order's reason record plus how it filled, as the trade's reason ("Auto: {json}")."""
+    why = o.get("why")
+    if not why:   # an order from before the books existed
+        return o.get("reason") or "Auto"
+    why = dict(why, filled={"date": fill["fill_date"].isoformat(), "price": fill["fill_price"]},
+               sizing=dict(why.get("sizing") or {}, sl=sl, tp=tp))
+    return "Auto: " + json.dumps(why, separators=(",", ":"), default=str)
+
+
+def _manage_book(book, today, scores, bars, store) -> dict:
     from trading.watchlist_at_open import fill_order
     counts = {"filled": 0, "closed": 0, "pending": 0, "lapsed": 0}
-    orders = store.kv_get(ORDERS_KEY, [], user_id=KV_USER) or []
-    keep, bars_cache = [], {}
-
-    def bars(t):
-        if t not in bars_cache:
-            bars_cache[t] = history_fn(t)
-        return bars_cache[t]
-
+    orders = store.kv_get(book.orders_key, [], user_id=KV_USER) or []
+    keep = []
     for o in orders:
         try:
             r = fill_order(o, bars(o["ticker"]), today)
         except Exception as e:
-            _log.warning("lab order %s kept: %s", o.get("ticker"), e)
+            _log.warning("%s order %s kept: %s", book.key, o.get("ticker"), e)
             keep.append(o)
             continue
         if r["status"] == "pending":
@@ -129,32 +120,52 @@ def fill_and_manage(today: _dt.date, actions: dict, history_fn: Callable) -> dic
             counts["pending"] += 1
             continue
         if r["status"] == "lapsed":
-            _log.info("lab order %s lapsed: %s", o["ticker"], r["why"])
+            _log.info("%s order %s lapsed: %s", book.key, o["ticker"], r["why"])
             counts["lapsed"] += 1
             continue
-        ts = f"{r['fill_date'].isoformat()}T09:15:00"
+        ts, px = f"{r['fill_date'].isoformat()}T09:15:00", r["fill_price"]
+        sl, tp = B.levels(book, px, o)
+        kw = dict(reason=_reason(o, r, sl, tp), account=book.account, strategy=book.strategy, timestamp=ts)
         if r["exit_reason"]:   # opened past the stop / target: in and out at the open
-            tid = store.open_trade(o["ticker"], r["fill_price"], int(o["qty"]), None, None,
-                                   reason=o["reason"], account=ACCOUNT, strategy=STRATEGY, timestamp=ts)
-            store.close_trade(tid, r["fill_price"], r["exit_reason"], exit_time=ts)
+            tid = store.open_trade(o["ticker"], px, int(o["qty"]), None, None, **kw)
+            store.close_trade(tid, px, r["exit_reason"], exit_time=ts)
             counts["closed"] += 1
         else:
-            store.open_trade(o["ticker"], r["fill_price"], int(o["qty"]), o["sl"], o["tp"],
-                             reason=o["reason"], account=ACCOUNT, strategy=STRATEGY, timestamp=ts)
+            store.open_trade(o["ticker"], px, int(o["qty"]), sl, tp, **kw)
         counts["filled"] += 1
     if len(keep) != len(orders):
-        store.kv_set(ORDERS_KEY, keep, user_id=KV_USER)
+        store.kv_set(book.orders_key, keep, user_id=KV_USER)
 
-    for t in _auto_open(store):
-        bar = _bar_on(bars(t["ticker"]), today)
+    for t in _book_open(store, book):
+        b = bars(t["ticker"])
+        bar = _bar_on(b, today)
         if bar is None:
             continue
-        hit = exit_on_bar(t, bar, today, actions.get(t["ticker"]))
+        hit = B.exit_on_bar(book, t, bar, today, scores.get(t["ticker"]),
+                            _high_since(b, t, today) if book.trail_pct else None)
         if hit:
-            store.close_trade(int(t["id"]), round(hit[0], 2), hit[1],
-                              exit_time=f"{today.isoformat()}T15:30:00")
+            store.close_trade(int(t["id"]), round(hit[0], 2), hit[1], exit_time=f"{today.isoformat()}T15:30:00")
             counts["closed"] += 1
     return counts
+
+
+def fill_and_manage(today: _dt.date, scores: dict, history_fn: Callable, books=B.BOOKS) -> dict:
+    """Per book: fill pending orders at today's open, then exit open trades on today's bar."""
+    import trade_store as store
+    cache: dict = {}
+
+    def bars(t):
+        if t not in cache:
+            cache[t] = history_fn(t)
+        return cache[t]
+    out = {}
+    for book in books:
+        try:
+            out[book.key] = _manage_book(book, today, scores, bars, store)
+        except Exception as e:   # one broken book must not stop the others
+            _log.warning("lab book %s trades failed: %s: %s", book.key, type(e).__name__, e)
+            out[book.key] = f"failed: {type(e).__name__}"
+    return out
 
 
 def log_watchlist(rows: list) -> int:
@@ -190,34 +201,80 @@ def market_falling(history_fn: Callable) -> bool:
         return False
 
 
-def place_orders(rows: list, today: _dt.date, history_fn: Callable, falling: bool = False) -> int:
+def load_fundamentals() -> dict:
+    """ticker -> company numbers from the weekly job (scripts/lab_fundamentals.py); {} if none yet."""
     import trade_store as store
-    orders = store.kv_get(ORDERS_KEY, [], user_id=KV_USER) or []
-    all_open = store.fetch_open(ACCOUNT)
+    from analysis.lab.fundamentals import FUND_KEY
+    return (store.kv_get(FUND_KEY, {}, user_id=KV_USER) or {}).get("rows") or {}
+
+
+def _place_book(book, rows, today, history_fn, falling, fund, store) -> int:
+    orders = store.kv_get(book.orders_key, [], user_id=KV_USER) or []
+    all_open = store.fetch_open(book.account)
     held = set() if all_open is None or all_open.empty else set(all_open["ticker"])
     busy = held | {o["ticker"] for o in orders}
-    room = MAX_OPEN - len(_auto_open(store)) - len(orders)
+    room = book.max_open - len(_book_open(store, book)) - len(orders)
     placed = 0
-    for r in sorted(rows, key=lambda r: r["score"].get("total") or 0, reverse=True):
+    for r in sorted(rows, key=lambda r: B.rank(book, r), reverse=True):
         if room <= 0:
             break
-        s = r["score"]
-        if s.get("action") not in (("STRONG BUY",) if falling else _BUY) or r["ticker"] in busy:
+        if r["ticker"] in busy:
             continue
-        atr = atr14(history_fn(r["ticker"]))
-        plan = size_order(float(r["price"]), atr) if atr else None
+        f = fund.get(r["ticker"])
+        rule = B.entry_rule(book, r, f, falling)
+        if not rule:
+            continue
+        plan = B.size(book, float(r["price"]), atr14(history_fn(r["ticker"])) if book.stop_atr else None)
         if not plan:
             continue
-        orders.append(dict(plan, ticker=r["ticker"], logged_date=today.isoformat(),
-                           ref_close=round(float(r["price"]), 2),
-                           reason=f"Auto: lab app pick (score {s.get('total')}, stage {s.get('stage')})"))
+        s = r["score"]
+        orders.append({"ticker": r["ticker"], "logged_date": today.isoformat(), "ref_close": plan["ref_close"],
+                       "qty": plan["qty"], "sl": plan.get("sl"), "tp": plan.get("tp"),
+                       "reason": f"Auto: {book.name} (score {s.get('total')}, stage {s.get('stage')})",
+                       "why": B.entry_why(book, r, rule, plan, f, falling, today)})
         busy.add(r["ticker"])
         room -= 1
         placed += 1
-    if placed and not store.kv_set(ORDERS_KEY, orders, user_id=KV_USER):
-        _log.error("lab orders not saved")
+    if placed and not store.kv_set(book.orders_key, orders, user_id=KV_USER):
+        _log.error("lab book %s orders not saved", book.key)
         return 0
     return placed
+
+
+def place_orders(rows: list, today: _dt.date, history_fn: Callable, falling: bool = False,
+                 fund: Optional[dict] = None, books=B.BOOKS) -> dict:
+    """Per book: next-open orders for the stocks its entry rule lets in. {book_key: placed}."""
+    import trade_store as store
+    out = {}
+    for book in books:
+        try:
+            out[book.key] = _place_book(book, rows, today, history_fn, falling, fund or {}, store)
+        except Exception as e:
+            _log.warning("lab book %s orders failed: %s: %s", book.key, type(e).__name__, e)
+            out[book.key] = f"failed: {type(e).__name__}"
+    return out
+
+
+def record_equity(today: _dt.date, rows: list, books=B.BOOKS) -> dict:
+    """Each book's equity after charges and tax at today's close, plus the average Nifty 500 stock."""
+    import trade_store as store
+    from analysis.lab import book_stats as bs
+    prices = {r["ticker"]: float(r["price"]) for r in rows if r.get("price")}
+    if not prices:   # no scan today: nothing to mark the books to
+        return {}
+    eq = {b.key: round(bs.equity(_book_trades(store, b), prices), 2) for b in books}
+    try:
+        from data.universe import get_universe
+        n500 = set(get_universe("nifty500"))
+    except Exception:
+        n500 = set()
+    basket = {t: p for t, p in prices.items() if t in n500} or prices
+    state = bs.avg_stock_step(store.kv_get(bs.AVG_KEY, None, user_id=KV_USER), basket, today)
+    store.kv_set(bs.AVG_KEY, state, user_id=KV_USER, compact=True)
+    daily = store.kv_get(bs.DAILY_KEY, {}, user_id=KV_USER) or {}
+    daily[today.isoformat()] = {"books": eq, "avg_stock": state["level"]}
+    store.kv_set(bs.DAILY_KEY, daily, user_id=KV_USER, compact=True)
+    return eq
 
 
 def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
@@ -241,7 +298,7 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
         _log.warning("lab scan failed: %s", e)
     out["scanned"] = len(rows)
     _log.info("lab_daily scan: %d stocks in %.0fs", len(rows), (_dt.datetime.now() - t0).total_seconds())
-    actions = {r["ticker"]: r["score"].get("action") for r in rows}
+    scores = {r["ticker"]: r["score"] for r in rows}
 
     def step(name, fn, *a):
         try:
@@ -253,14 +310,15 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
 
     step("saved", c.save_scan, scan, today)
     from analysis import verdict_ledger as vl
-    step("trades", fill_and_manage, today, actions, history_fn)
+    step("trades", fill_and_manage, today, scores, history_fn)
     step("returns", vl.backfill_returns)
     picks = [r for r in rows if r["score"].get("action") in _BUY][:20]   # what Top Picks shows
     step("calls", c.log_lab_calls, picks)
     step("watchlist", log_watchlist, rows)
     falling = market_falling(history_fn)
     out["market_falling"] = falling
-    step("orders", place_orders, rows, today, history_fn, falling)
+    step("orders", place_orders, rows, today, history_fn, falling, load_fundamentals())
+    step("equity", record_equity, today, rows)
     return out
 
 

@@ -1,0 +1,10 @@
+[Unit]
+Description=Lab books: weekly company numbers from Screener.in (one page every 3 s) Saturday 06:00 IST
+
+[Timer]
+OnCalendar=Sat *-*-* 06:00:00 Asia/Kolkata
+Unit=nse-job@lab-fundamentals.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

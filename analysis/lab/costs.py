@@ -1,0 +1,53 @@
+"""Net result of one delivery (buy today, sell another day) NSE trade after charges and tax. Pure.
+
+Rates checked 11 Dec 2026:
+  * STT 0.1% on the buy and on the sell. Budget 2026 raised STT on futures and options only
+    (from 1 Apr 2026); delivery stayed at 0.1% each side.
+  * NSE transaction charge ₹306.99 + NSE IPFT ₹0.01 = ₹307 per crore of traded value, each side,
+    from 1 Mar 2026 (NSE circular NSE/FA/73061, 27 Feb 2026).
+  * SEBI turnover fee ₹10 per crore, each side.
+  * Stamp duty 0.015% on the buy side only (Indian Stamp Act as amended from 1 Jul 2020).
+  * Brokerage ₹20 or 0.1% per order, whichever is lower (Groww / Angel One delivery plans;
+    a zero-brokerage broker would make trades slightly cheaper than shown).
+  * DP charge ₹13.5 per stock per day it is sold (CDSL ₹3.5 + broker), plus GST.
+  * GST 18% on brokerage + exchange charge + SEBI fee + DP charge (not on STT or stamp duty).
+  * Short-term capital gains (listed shares held 12 months or less): 20% for sales on or after
+    23 Jul 2024 (Income Tax Department, "Sale of shares", section 111A), plus 4% health and
+    education cess. Every lab book sells well inside 12 months, so long-term tax never applies.
+Tax is charged on each winning trade's profit after charges; a losing trade gets no refund here.
+In real life a loss can cut the tax on other gains in the same year, so this is slightly strict.
+"""
+from __future__ import annotations
+
+BROKERAGE_MAX = 20.0
+BROKERAGE_PCT = 0.001
+STT = 0.001
+EXCHANGE = 307 / 1e7
+SEBI_FEE = 10 / 1e7
+STAMP_BUY = 0.00015
+DP_CHARGE = 13.5
+GST = 0.18
+STCG = 0.20
+CESS = 0.04
+TAX_RATE = STCG * (1 + CESS)   # 20.8%
+
+
+def _side(value: float, buy: bool) -> dict:
+    brokerage = min(BROKERAGE_MAX, BROKERAGE_PCT * value)
+    exch, sebi = EXCHANGE * value, SEBI_FEE * value
+    dp = 0.0 if buy else DP_CHARGE
+    return {"brokerage": brokerage, "stt": STT * value, "exchange": exch, "sebi": sebi,
+            "stamp": STAMP_BUY * value if buy else 0.0, "dp": dp,
+            "gst": GST * (brokerage + exch + sebi + dp)}
+
+
+def trade_result(entry: float, exit_: float, qty: int) -> dict:
+    """Gross P&L, charges, tax and net P&L (₹) of buying qty at entry and selling at exit_."""
+    buy, sell = float(entry) * qty, float(exit_) * qty
+    sides = [_side(buy, True), _side(sell, False)]
+    charges = sum(sum(s.values()) for s in sides)
+    gross = sell - buy
+    tax = TAX_RATE * max(0.0, gross - charges)
+    net = gross - charges - tax
+    return {"gross": round(gross, 2), "charges": round(charges, 2), "tax": round(tax, 2),
+            "net": round(net, 2), "net_pct": round(net / buy * 100, 3) if buy else 0.0}

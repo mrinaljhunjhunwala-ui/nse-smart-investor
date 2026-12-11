@@ -55,24 +55,18 @@ def _orders():
 
 
 def test_orders_only_for_buys_within_cap():
-    rows = [_row(f"S{i}.NS", "BUY", 60 + i) for i in range(12)] + [
+    rows = [_row(f"S{i}.NS", "BUY", 60 + i) for i in range(24)] + [
         _row("W.NS", "WATCH", 99), _row("A.NS", "AVOID", 99)]
     out = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
-    assert out["orders"] == 10
+    assert out["orders"] == {"control": 20, "fade15": 0, "fade": 0, "quality": 0, "hunter": 0}
     got = {o["ticker"] for o in _orders()}
-    assert got == {f"S{i}.NS" for i in range(2, 12)}   # best scores first
+    assert got == {f"S{i}.NS" for i in range(4, 24)}   # best scores first, 20 at most
     o = _orders()[0]
-    assert o["sl"] < 100 < o["tp"] and o["qty"] >= 1 and "Auto: lab app pick" in o["reason"]
+    assert o["sl"] < 100 < o["tp"] and o["qty"] >= 1 and o["reason"].startswith("Auto: Control")
+    assert "action BUY" in o["why"]["rule"] and o["why"]["sizing"]["qty"] == o["qty"]
     # re-run same day: no duplicates, calls deduped by the ledger
     again = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
-    assert again["orders"] == 0 and again["calls"] == 0 and len(_orders()) == 10
-
-
-def test_sizing_rules():
-    p = ld.size_order(100.0, 2.0)
-    assert p["sl"] == 96.0 and p["tp"] == 106.0
-    assert p["qty"] == 1000   # 10,000 risk / 4 = 2500, capped at 1,00,000 / 100
-    assert ld.size_order(1000.0, 50.0)["qty"] == 100   # 10,000 / 100
+    assert again["orders"]["control"] == 0 and again["calls"] == 0 and len(_orders()) == 20
 
 
 def _place(ticker="X.NS"):
@@ -172,8 +166,9 @@ def test_falling_market_only_strong_buys():
         return _bars(MON)
     rows = [_row("B.NS", "BUY", 86), _row("SB.NS", "STRONG BUY", 90)]
     out = ld.run(today=MON, history_fn=hist, scan_fn=_scan(rows))
-    assert out["market_falling"] is True and out["orders"] == 1
+    assert out["market_falling"] is True and out["orders"]["control"] == 1
     assert {o["ticker"] for o in _orders()} == {"SB.NS"}
+    assert out["orders"]["fade15"] == 2   # the hold-till-fade books have no market filter
 
 
 def test_scan_saved_for_the_pages(monkeypatch):
@@ -187,3 +182,116 @@ def test_scan_saved_for_the_pages(monkeypatch):
     monkeypatch.setattr(common, "today_ist", lambda: MON + dt.timedelta(days=5))
     assert common.saved_scan() is None
     assert common.save_scan({"rows": []}, TUE) is False   # an empty scan never replaces a good one
+
+
+# ── ghost-trading books (analysis/lab/books.py) ───────────────────────────────
+
+GOOD = {"roe": 22.0, "sales_yoy": 20.0, "op_yoy": 25.0, "financial": False}
+
+
+def _brow(t, action, total, momentum):
+    r = _row(t, action, total)
+    r["score"]["parts"] = {"momentum": momentum, "trend_stage": 18.0}
+    return r
+
+
+def _book_trades(key):
+    from analysis.lab.books import BOOKS
+    b = next(b for b in BOOKS if b.key == key)
+    df = trade_store.load_by_account(b.account)
+    assert set(df["strategy"]) <= {b.strategy}
+    return df
+
+
+def test_books_run_side_by_side():
+    import json
+
+    from analysis.lab import book_stats as bs
+    from analysis.lab.fundamentals import FUND_KEY
+    trade_store.kv_set(FUND_KEY, {"as_of": "2026-12-05", "rows": {"Q.NS": GOOD}}, user_id=ld.KV_USER)
+    rows = [_brow("F.NS", "STRONG BUY", 92, 10.0), _brow("Q.NS", "WATCH", 75, 17.0)]
+    out = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
+    assert out["orders"] == {"control": 1, "fade15": 1, "fade": 1, "quality": 1, "hunter": 1}
+
+    ld.run(today=TUE, history_fn=lambda t: _bars(TUE), scan_fn=_scan(rows))   # all fill at the 100 open
+    got = {k: _book_trades(k) for k in ("control", "fade15", "fade", "quality", "hunter")}
+    assert {k: (df["ticker"].tolist(), df["sl"].tolist(), df["tp"].tolist()) for k, df in got.items()} == {
+        "control": (["F.NS"], [96.0], [106.0]),        # 2×ATR / 3×ATR from the logged close
+        "fade15": (["F.NS"], [85.0], [None]),          # 15% under the actual fill
+        "fade": (["F.NS"], [None], [None]),
+        "quality": (["Q.NS"], [85.0], [None]),
+        "hunter": (["Q.NS"], [96.0], [107.0]),
+    }
+    why = json.loads(got["quality"]["reason"].iloc[0][len("Auto: "):])
+    assert why["book"] == "Quality momentum" and "ROE 22%" in why["rule"] and why["fundamentals"] == GOOD
+    assert why["filled"] == {"date": TUE.isoformat(), "price": 100.0} and why["sizing"]["sl"] == 85.0
+    assert why["score"]["parts"]["momentum"] == 17.0 and "rising market" in why["market"]
+    assert "shares" in why["sizing"]["how"] and why["logged"] == MON.isoformat()
+
+    daily = trade_store.kv_get(bs.DAILY_KEY, {}, user_id=ld.KV_USER)
+    assert set(daily) == {MON.isoformat(), TUE.isoformat()}
+    eq = daily[TUE.isoformat()]["books"]
+    assert set(eq) == {"control", "fade15", "fade", "quality", "hunter"}
+    assert all(990_000 < v < 1_000_000 for v in eq.values())   # flat prices: down by the charges only
+    assert daily[TUE.isoformat()]["avg_stock"] == 100.0
+
+
+def test_fade_exit_only_in_its_book():
+    """Score 38: the hold-till-fade books sell, Control holds (its rule is the lab action)."""
+    rows = [_brow("F.NS", "STRONG BUY", 92, 10.0)]
+    ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
+    ld.run(today=TUE, history_fn=lambda t: _bars(TUE), scan_fn=_scan([_brow("F.NS", "WATCH", 38, 5.0)]))
+    assert _book_trades("control")["status"].tolist() == ["OPEN"]
+    for k in ("fade15", "fade"):
+        t = _book_trades(k).iloc[0]
+        assert t["status"] == "CLOSED" and "Score faded to 38" in t["exit_reason"] and t["exit_price"] == 100.0
+
+
+def test_old_order_without_reasons_still_fills():
+    trade_store.kv_set(ld.ORDERS_KEY, [{"ticker": "OLD.NS", "logged_date": MON.isoformat(), "ref_close": 100.0,
+                                        "qty": 5, "sl": 96.0, "tp": 106.0,
+                                        "reason": "Auto: lab app pick (score 80, stage 2)"}], user_id=ld.KV_USER)
+    ld.run(today=TUE, history_fn=lambda t: _bars(TUE), scan_fn=_scan([]))
+    t = trade_store.load_by_account(ld.ACCOUNT).iloc[0]
+    assert t["reason"] == "Auto: lab app pick (score 80, stage 2)" and t["status"] == "OPEN"
+
+
+def test_no_scan_leaves_equity_alone():
+    from analysis.lab import book_stats as bs
+    assert ld.record_equity(MON, []) == {}
+    assert trade_store.kv_get(bs.DAILY_KEY, None, user_id=ld.KV_USER) is None
+
+
+def _cf():
+    from analysis.fundamentals.models import (BalanceSheet, CompanyFundamentals, FiscalPeriod,
+                                              IncomeStatement)
+
+    def per(y):
+        return FiscalPeriod(period_end=dt.date(y, 3, 31), fiscal_year=y, period_type="annual")
+    return CompanyFundamentals(
+        symbol="X.NS", income_statements=[IncomeStatement(period=per(2026), revenue=120.0, net_income=24.0),
+                                          IncomeStatement(period=per(2025), revenue=100.0, net_income=20.0)],
+        balance_sheets=[BalanceSheet(period=per(2026), total_equity=100.0)])
+
+
+def test_weekly_fundamentals_job():
+    from analysis.lab.fundamentals import FUND_KEY
+    from scripts import lab_fundamentals as lf
+
+    class Svc:
+        def __init__(self, bad=()):
+            self.bad = bad
+
+        def get_fundamentals(self, t):
+            if self.bad == "all" or t in self.bad:
+                raise RuntimeError("blocked")
+            return _cf()
+
+    def rows():
+        return trade_store.kv_get(FUND_KEY, {}, user_id=lf.KV_USER)["rows"]
+    assert lf.run(tickers=["AAA.NS", "BBB.NS"], service=Svc(), today=MON)["updated"] == 2
+    assert rows()["AAA.NS"]["roe"] == 24.0 and rows()["AAA.NS"]["as_of"] == MON.isoformat()
+    lf.run(tickers=["AAA.NS"], service=Svc(bad={"AAA.NS"}), today=TUE)
+    assert rows()["AAA.NS"]["as_of"] == MON.isoformat()   # a failed stock keeps last week's numbers
+    out = lf.run(tickers=[f"Z{i}.NS" for i in range(15)], service=Svc(bad="all"), today=TUE)
+    assert out["stopped_early"] and out["tried"] == lf.MAX_EMPTY_RUN and out["stored"] == 2

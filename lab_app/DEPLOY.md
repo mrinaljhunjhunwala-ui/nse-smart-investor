@@ -1,8 +1,8 @@
 # NSE Lab — how to put it online (second app)
 
 The Lab is a small, separate copy of the app that tries out the new 100-point
-score. It has only five pages: Today, Top Picks, Tomorrow's Watchlist,
-Verdict Calibration and Paper Trades. Your main app does not change.
+score. It has only six pages: Today, Top Picks, Tomorrow's Watchlist,
+Verdict Calibration, Paper Trades and Experiments (the ghost-trading books). Your main app does not change.
 
 ## Steps (about 5 minutes)
 
