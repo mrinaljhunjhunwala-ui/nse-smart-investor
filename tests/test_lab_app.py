@@ -61,9 +61,9 @@ def _fake_lab(monkeypatch):
     monkeypatch.setattr(data.universe, "get_universe", lambda level="nifty50": ["AAA.NS", "BBB.NS"])
 
 
-def test_lab_has_exactly_five_pages():
+def test_lab_has_exactly_six_pages():
     from lab_app.common import PAGES
-    assert len(PAGES) == 5 and len(_PAGES) == 5
+    assert len(PAGES) == 6 and len(_PAGES) == 6
 
 
 @pytest.mark.parametrize("with_lab", [False, True], ids=["no_lab_module", "fake_lab_module"])
@@ -176,3 +176,36 @@ def test_basics_line_banks_get_roe_and_pb_only():
     bank = basics_line(cf, "Banking")
     assert bank == "ROE 24% · P/B 2.5" and "Debt" not in bank
     assert basics_line(None, "IT") == "No company data"
+
+
+def test_experiments_page_shows_books_and_reasons(tmp_path, monkeypatch):
+    """Experiments page with real book trades in a tmp lab store: leaderboard + plain-words Why."""
+    import json
+
+    from analysis.lab import book_stats as bs
+    from analysis.lab.books import BOOKS
+    from lab_app import common
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "trades.db"))
+    common.enable_lab_storage()
+    fade = BOOKS[1]
+    why = {"book": fade.name, "rule": "lab score 90 (needs 85+); action BUY; stage 2 uptrend", "logged": "2026-12-07",
+           "score": {"total": 90, "action": "BUY", "stage": 2, "parts": {"momentum": 18.0}, "reasons": ["Uptrend"]},
+           "fundamentals": {"roe": 30.0, "financial": False}, "market": "Nifty above its 200-day average",
+           "sizing": {"how": "one slot", "sl": 85.0, "tp": None}, "filled": {"date": "2026-12-08", "price": 100.0}}
+    tid = trade_store.open_trade("AAA.NS", 100.0, 500, 85.0, None, reason="Auto: " + json.dumps(why),
+                                 account=fade.account, strategy=fade.strategy, timestamp="2026-12-08T09:15:00")
+    trade_store.close_trade(tid, 120.0, "Score faded to 38/100 (below 40): sold at the close",
+                            exit_time="2026-12-10T15:30:00")
+    trade_store.open_trade("BBB.NS", 50.0, 100, 46.0, 55.0, reason="Auto: lab app pick (score 88, stage 2)",
+                           account=BOOKS[0].account, strategy=BOOKS[0].strategy)
+    today = common.today_ist().isoformat()
+    trade_store.kv_set(bs.DAILY_KEY, {"2026-11-30": {"books": {"fade15": 1_000_000.0}, "avg_stock": 100.0},
+                                      today: {"books": {"fade15": 1_009_000.0}, "avg_stock": 101.0}},
+                       user_id=common.SCAN_USER)
+    at = AppTest.from_file(os.path.join(_ROOT, "lab_app", "pages", "experiments.py"), default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    text = " ".join(m.value for m in at.markdown)
+    assert "Rule that fired" in text and "Score faded to 38" in text and "ROE 30%" in text
+    assert "Why bought:** Auto: lab app pick" in text           # an old trade without the reason record
+    assert len(at.dataframe) == 1 + 2                            # leaderboard + two books with trades

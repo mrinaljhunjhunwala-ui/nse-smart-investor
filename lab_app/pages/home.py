@@ -38,6 +38,10 @@ open_txt = "—" if n_open is None else n_open
 st.markdown(f"**Lab picked {n_buy} stocks to buy today; {open_txt} paper trades are open; "
             f"lab results so far vs Nifty: {result}.**")
 st.caption(ui.AUTO_NOTE)
+try:
+    st.page_link("pages/experiments.py", label="Experiments: how each ghost-trading book is doing", icon="🧫")
+except Exception:   # page run standalone (tests) has no nav registry
+    st.caption("🧫 Experiments: how each ghost-trading book is doing")
 
 ui.chips([(a, acts.count(a)) for a in ("STRONG BUY", "BUY", "WATCH", "AVOID", "SELL")])
 st.subheader("Top 5 today")

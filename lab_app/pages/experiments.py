@@ -1,0 +1,156 @@
+"""Lab — Experiments: the ghost-trading books side by side, after charges and tax."""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+import pandas as pd  # noqa: E402
+import streamlit as st  # noqa: E402
+
+from lab_app import common as c  # noqa: E402
+from lab_app import ui  # noqa: E402
+
+c.boot("Experiments")
+try:
+    from analysis.lab import book_stats as bs
+    from analysis.lab import books as B
+    from analysis.lab import costs
+    from analysis.lab import fundamentals as fund
+except Exception:
+    st.warning("The experiments need the lab engine (analysis/lab), which is not available here.")
+    st.stop()
+import trade_store as store  # noqa: E402
+
+EXPLAINER = f"""
+**What is a book?** A pretend trading account with ₹10 lakh. Each book follows one fixed set of rules,
+written down before any trade happens. Every weekday after the market closes, the lab's computer:
+1. scores about 1,050 NSE stocks from 0 to 100,
+2. for each book, picks the stocks that book's rules allow and orders them at the next morning's opening price,
+3. sells when the book's rules say so (for example a *stop*: sell if the price falls a set amount below
+   what was paid; a *target*: sell once it rises a set amount).
+
+No real money moves. Every book gets the same ₹10 lakh and at most 20 stocks at a time (about ₹50,000
+each), so the books can be compared fairly. Each trade keeps its reasons: open "Why" under a book.
+
+**What the numbers mean**
+- **Equity**: what the book would be worth if it sold everything at the last close, after charges and tax.
+- **Win rate**: the share of finished trades that made money after charges and tax.
+- **Avg net per trade**: the average finished trade's result after charges and tax.
+- **This month**: how much the book grew this calendar month. Your goal is **+{bs.GOAL_MONTH_PCT:.0f}% a month**.
+  Ten years of data say a basket of the lab's top 10 picks never had a +30% month (best +23%, average
+  +1.8%), so this measures how close each idea gets.
+- **Average stock**: what holding every Nifty 500 stock in equal amounts did over the same days. A book
+  that cannot beat it is not adding anything.
+- **Charges counted**: brokerage (₹20 or 0.1% an order, at least ₹5), STT 0.1% on buy and sell, exchange
+  and SEBI fees, stamp duty 0.015% on the buy, GST, and the ₹20 DP charge on each sale (Groww's rates).
+  **Tax**: 20% short-term capital-gains tax plus 4% cess on each winning trade's profit (a losing trade
+  gets no refund here).
+
+**The books**
+""" + "\n".join(f"- **{b.name}**: {b.about}" for b in B.BOOKS)
+
+
+def _f(x, fmt="{:+.1f}%", none="—"):
+    return none if x is None or pd.isna(x) else fmt.format(x)
+
+
+def _rs(x):
+    return _f(x, "₹{:,.2f}")
+
+
+def _load(book):
+    try:
+        df = store.load_by_account(book.account)
+    except Exception:
+        return None
+    return df if df is None or df.empty else df[df["strategy"] == book.strategy]
+
+
+def _why(t: dict) -> str:
+    """The stored reasons of one trade (a row of book_stats.results) in plain words."""
+    reason = str(t.get("reason") or "")
+    w = None
+    if reason.startswith("Auto: {"):
+        try:
+            w = json.loads(reason[len("Auto: "):])
+        except ValueError:
+            w = None
+    out = []
+    if w:
+        s, z, fl = w.get("score") or {}, w.get("sizing") or {}, w.get("filled") or {}
+        parts = s.get("parts") or {}
+        out.append(f"**Rule that fired:** {w.get('rule')}")
+        out.append(f"**Lab score {s.get('total')}/100** ({s.get('action')}, stage {s.get('stage')}): "
+                   + " · ".join(f"{lab} {parts[k]:.0f}/20" for k, lab in ui.PARTS if parts.get(k) is not None))
+        out += [f"- {r}" for r in s.get("reasons") or []]
+        out.append(f"**Company numbers:** {fund.describe(w.get('fundamentals'))}")
+        out.append(f"**Market:** {w.get('market')}")
+        out.append(f"**Size:** {z.get('how')}. Stop {_rs(z.get('sl')) if z.get('sl') else 'none'}, "
+                   f"target {_rs(z.get('tp')) if z.get('tp') else 'none'}.")
+        out.append(f"**Bought** at the open on {fl.get('date')} for {_rs(fl.get('price'))} "
+                   f"(ordered after the {w.get('logged')} close).")
+    else:
+        out.append(f"**Why bought:** {reason or 'no reason recorded'}")
+    money = (f"gross {_rs(t['gross'])}, charges {_rs(t['charges'])}, tax {_rs(t['tax'])}, "
+             f"**net {_rs(t['net'])} ({t['net_pct']:+.2f}%)**")
+    if t.get("status") == "CLOSED":
+        out.append(f"**Why it closed:** {t.get('exit_reason')} on {str(t.get('exit_time'))[:10]}. {money}.")
+    else:
+        out.append(f"**Still open.** If sold at the last close: {money}.")
+    return "\n\n".join(out)
+
+
+st.caption("Each book is one trading idea with ₹10 lakh of paper money, run by the lab every weekday "
+           "after the close. All results are after charges and tax. " + ui.AUTO_NOTE)
+with st.expander("How these books work"):
+    st.markdown(EXPLAINER)
+
+today = c.today_ist()
+scan = c.saved_scan() or {}
+prices = {r["ticker"]: float(r["price"]) for r in scan.get("rows") or [] if r.get("price")}
+daily = store.kv_get(bs.DAILY_KEY, {}, user_id=c.SCAN_USER) or {}
+trades = {b.key: _load(b) for b in B.BOOKS}
+
+board = []
+for b in B.BOOKS:
+    s = bs.summary(b.key, trades[b.key], prices, daily, today)
+    board.append({"Book": b.name, "Equity ₹": f"{s['equity']:,.0f}", "Open": s["open"], "Closed": s["closed"],
+                  "Win rate": _f(s["win_rate"], "{:.0f}%"), "Avg net / trade ₹": _f(s["avg_net"], "{:+,.0f}"),
+                  "Avg net / trade %": _f(s["avg_net_pct"], "{:+.2f}%"), "This month": _f(s["month_pct"]),
+                  f"Gap to +{bs.GOAL_MONTH_PCT:.0f}% goal": _f(None if s["month_pct"] is None
+                                                            else s["month_pct"] - bs.GOAL_MONTH_PCT),
+                  "Average stock this month": _f(s["avg_stock_month_pct"]), "Since start": _f(s["since_pct"]),
+                  "Average stock since start": _f(s["avg_stock_since_pct"]),
+                  "Per trade vs average stock": _f(s["vs_avg_per_trade"], "{:+.2f}%")})
+ui.chips([("Goal", f"+{bs.GOAL_MONTH_PCT:.0f}% a month after charges and tax"), ("Capital per book", "₹10,00,000"),
+          ("Prices as of", scan.get("as_of") or "no recent scan")])
+st.subheader("Leaderboard")
+st.dataframe(pd.DataFrame(board), hide_index=True, use_container_width=True)
+if not daily:
+    st.caption("Month and 'average stock' columns fill in once the daily job has run with the books.")
+
+st.subheader("Trades by book")
+for tab, b in zip(st.tabs([b.name for b in B.BOOKS]), B.BOOKS):
+    with tab:
+        st.caption(b.about)
+        df = trades[b.key]
+        if df is None:
+            st.warning("Trade records unavailable right now.")
+            continue
+        if df.empty:
+            st.info("No trades yet. The daily job places this book's orders after the close.")
+            continue
+        r = bs.results(df, prices)
+        view = pd.DataFrame({
+            "Stock": r["ticker"].map(ui.name), "Status": r["status"], "Bought": r["timestamp"].astype(str).str[:10],
+            "Entry ₹": r["price"], "Qty": r["quantity"], "Stop ₹": r["sl"], "Target ₹": r["tp"],
+            "Exit ₹": r["exit_price"], "Sold": r["exit_time"].fillna("").astype(str).str[:10],
+            "Net ₹ (after charges + tax)": r["net"], "Net %": r["net_pct"], "Why it closed": r["exit_reason"]})
+        st.dataframe(view, hide_index=True, use_container_width=True)
+        for t in r.head(25).to_dict("records"):
+            label = f"Why: {ui.name(t['ticker'])}, bought {str(t['timestamp'])[:10]} ({t['status'].lower()})"
+            with st.expander(label):
+                st.markdown(_why(t))
+st.caption(f"Charges and tax as of Dec 2026 (analysis/lab/costs.py; tax {costs.TAX_RATE:.1%} on gains). "
+           + ui.DISCLAIMER)

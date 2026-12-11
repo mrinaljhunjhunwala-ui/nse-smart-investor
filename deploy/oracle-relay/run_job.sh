@@ -58,6 +58,8 @@ case "$JOB" in
     step timeout 20m "$PY" alerts/check_alerts.py --mode=filings-enrich
     ;;
   lab-daily)           heavy 25m "$PY" scripts/lab_daily.py ;;
+  # Network-bound (one Screener page every 3 s, ~1 h), so it does not take the heavy lock.
+  lab-fundamentals)    timeout 150m "$PY" scripts/lab_fundamentals.py ;;
   canary)              timeout 15m "$PY" scripts/provider_canary.py --telegram ;;
   notify-failed)
     # OnFailure= of nse-job@<name>: one plain Telegram line.

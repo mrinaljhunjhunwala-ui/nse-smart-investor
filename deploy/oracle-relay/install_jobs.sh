@@ -18,7 +18,7 @@ VENV="$DIR/.venv-jobs"
 ENV_FILE=/etc/nse-price-relay.env
 SVC_USER=nserelay
 SRC="$DIR/deploy/oracle-relay"
-JOBS="update preopen market-alerts top-picks intraday-watchlist tomorrow-watchlist price-store weekly-digest day-report weekly-review canary filings lab-daily"
+JOBS="update preopen market-alerts top-picks intraday-watchlist tomorrow-watchlist price-store weekly-digest day-report weekly-review canary filings lab-daily lab-fundamentals"
 REQUIRED="DATABASE_URL TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID UPSTOX_ANALYTICS_TOKEN"
 
 [ "$(id -u)" -eq 0 ] || { echo "Please run with sudo:  sudo bash $0" >&2; exit 1; }

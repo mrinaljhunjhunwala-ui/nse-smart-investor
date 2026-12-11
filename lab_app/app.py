@@ -1,7 +1,7 @@
 """lab_app/app.py — entry for the separate experimental "NSE Lab" Streamlit app.
 
 Deploy as a second Streamlit Cloud app with main file path ``lab_app/app.py``
-(see lab_app/DEPLOY.md). Only five pages; its records live apart from the main
+(see lab_app/DEPLOY.md). Only six pages; its records live apart from the main
 app (lab_app/common.enable_lab_storage).
 """
 import os

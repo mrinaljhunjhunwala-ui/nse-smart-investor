@@ -32,6 +32,7 @@ PAGES = [
     ("pages/watchlist.py", "Tomorrow's Watchlist", "🔭"),
     ("pages/calibration.py", "Verdict Calibration", "🎯"),
     ("pages/paper_trades.py", "Paper Trades", "📒"),
+    ("pages/experiments.py", "Experiments", "🧫"),
 ]
 # Lab actions -> ledger verdict strings the calibration code already grades.
 _LEDGER_VERDICT = {"STRONG BUY": "STRONG BUY", "BUY": "BUY", "WATCH": "WATCH",
@@ -217,19 +218,10 @@ def score_table(rows: list) -> pd.DataFrame:
 
 # ── company basics (show only; the lab score does not use them) ───────────────
 
-def _yoy(cf, attr: str):
-    """Latest annual value vs the year before, in %; None when not comparable."""
-    pts = [(s.period.period_end, getattr(s, attr)) for s in cf.income_statements
-           if s.period and getattr(s, attr) is not None]
-    pts.sort()
-    if len(pts) < 2 or pts[-2][1] <= 0 or not 270 <= (pts[-1][0] - pts[-2][0]).days <= 460:
-        return None
-    return (pts[-1][1] / pts[-2][1] - 1) * 100
-
-
 def basics_line(cf, sector) -> str:
     """One plain line of company basics. Banks / NBFCs / insurers: ROE + P/B only (rule 3)."""
     from analysis.fundamentals import analytics as an
+    from analysis.lab.fundamentals import yoy as _yoy
     from analysis.sector_classification import classify_sector, shows_roce_and_leverage
     if cf is None or not cf.has_any_data():
         return "No company data"
