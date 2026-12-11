@@ -76,6 +76,7 @@ def calls(monkeypatch, tmp_path):
     up._reset_state()
     log: list = []
     routes = {"quote": _Resp(200, QUOTE_PAYLOAD), "candle": _Resp(200, CANDLE_PAYLOAD),
+              "today": _Resp(200, {"status": "success", "data": {"candles": []}}),
               "instr": _Resp(200, content=gzip.compress(json.dumps(INSTRUMENTS).encode()))}
 
     def fake_get(url, params=None, headers=None, timeout=None):
@@ -84,6 +85,8 @@ def calls(monkeypatch, tmp_path):
             return routes["instr"]
         if "/v2/market-quote" in url:
             return routes["quote"]
+        if "historical-candle/intraday" in url:
+            return routes["today"]
         if "historical-candle" in url:
             return routes["candle"]
         raise AssertionError(url)
@@ -184,6 +187,41 @@ def test_intraday_candles_keep_time(calls):
     assert any("/minutes/5/" in c["url"] for c in calls["log"])
 
 
+def _at(y, m, d, hh, mm):
+    import datetime as dt
+    return lambda: dt.datetime(y, m, d, hh, mm, tzinfo=up._IST)
+
+
+def test_todays_candles_appended_once_the_session_opened(calls, monkeypatch):
+    """The history endpoint stops at yesterday; today's bar comes from the intraday one."""
+    monkeypatch.setattr(up, "_now_ist", _at(2026, 11, 26, 13, 16))           # Thu, market open
+    calls["routes"]["today"] = _Resp(200, {"status": "success", "data": {"candles": [
+        ["2026-11-26T00:00:00+05:30", 1301, 1320, 1299, 1315, 2000000, 0]]}})
+    df = up.fetch_historical("RELIANCE.NS", period="5d", interval="1d")
+    assert len(df) == 3 and df.index[-1] == pd.Timestamp("2026-11-26")
+    assert df["Open"].iloc[-1] == 1301 and df["Close"].iloc[-2] == 1300
+    assert any(c["url"].endswith("/v3/historical-candle/intraday/NSE_EQ%7CINE002A01018/days/1")
+               for c in calls["log"])
+
+    calls["routes"]["candle"] = _Resp(200, {"status": "success", "data": {"candles": [
+        ["2026-11-25T15:25:00+05:30", 1, 2, 0.5, 1.5, 10, 0]]}})
+    calls["routes"]["today"] = _Resp(200, {"status": "success", "data": {"candles": [
+        ["2026-11-26T09:20:00+05:30", 3, 4, 2.5, 3.5, 10, 0],
+        ["2026-11-26T09:15:00+05:30", 2, 3, 1.5, 2.5, 10, 0]]}})
+    df = up.fetch_historical("RELIANCE.NS", period="5d", interval="5m")
+    assert list(df.index) == [pd.Timestamp("2026-11-25 15:25"), pd.Timestamp("2026-11-26 09:15"),
+                              pd.Timestamp("2026-11-26 09:20")]
+
+
+@pytest.mark.parametrize("now", [_at(2026, 11, 26, 8, 30),                  # trading day, pre-open
+                                 _at(2026, 11, 28, 13, 0)])                 # Saturday
+def test_no_today_call_before_the_open_or_on_a_closed_day(calls, monkeypatch, now):
+    monkeypatch.setattr(up, "_now_ist", now)
+    df = up.fetch_historical("RELIANCE.NS", period="5d", interval="1d")
+    assert df.index[-1] == pd.Timestamp("2026-11-25")
+    assert not any("/intraday/" in c["url"] for c in calls["log"])
+
+
 @pytest.mark.parametrize("status", [401, 403])
 def test_auth_error_trips_breaker_and_never_leaks_token(calls, caplog, status):
     calls["routes"]["quote"] = _Resp(status, text=f'{{"errors":"bad token {TOKEN}"}}')
@@ -250,7 +288,7 @@ def test_live_price_not_configured_never_touches_upstox(monkeypatch):
 def test_fetcher_tier_upstox_then_fallback(calls, monkeypatch):
     import data.fetcher as f
     f.clear_fetch_cache()
-    monkeypatch.setattr(f, "_coverage_problem", lambda df, period: None)
+    monkeypatch.setattr(f, "_coverage_problem", lambda df, period, interval="1d": None)
     monkeypatch.setattr(f, "_patch_stale_from_bhavcopy", lambda df, t, p: df)
     import data.angel_fetcher as af
     monkeypatch.setattr(af, "is_configured", lambda: (_ for _ in ()).throw(AssertionError("angel ran")))

@@ -236,3 +236,87 @@ def test_missed_sessions_ignores_weekend_and_today():
     assert f._missed_sessions(fri, dt.date(2026, 7, 9)) == 3
     # Tue 10 Nov 2026 is an NSE holiday: not a missed session.
     assert f._missed_sessions(dt.date(2026, 11, 6), dt.date(2026, 11, 12)) == 2
+
+
+# ── Upstox's history stops at yesterday: during a session that frame is "behind" ──
+_IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+FRI_1316 = dt.datetime(2026, 12, 11, 13, 16, tzinfo=_IST)      # the 11 Dec audit moment
+
+
+def _bars_5m(days, until="15:25"):
+    """5-min session bars on each date; the last date stops at `until`."""
+    idx = []
+    for d in days:
+        idx += list(pd.date_range(f"{d} 09:15", f"{d} {until if d == days[-1] else '15:25'}", freq="5min"))
+    return pd.DataFrame({"Open": 100.0, "High": 101.0, "Low": 99.0, "Close": 100.5, "Volume": 1000},
+                        index=pd.DatetimeIndex(idx))
+
+
+def _upstox_first(monkeypatch, up_df, yahoo, now):
+    """Upstox serves up_df, Angel/Stooq are off, Yahoo returns `yahoo` (or raises it); clock pinned."""
+    import sys
+    import types
+    import data.fetcher as f
+    import data.upstox_fetcher as up
+    calls = {"yahoo": 0}
+
+    def _yahoo(*a, **k):
+        calls["yahoo"] += 1
+        if isinstance(yahoo, Exception):
+            raise yahoo
+        return yahoo.copy()
+
+    monkeypatch.setattr(up, "is_configured", lambda: True)
+    monkeypatch.setattr(up, "fetch_historical", lambda t, period=None, interval=None: up_df.copy())
+    monkeypatch.setitem(sys.modules, "data.angel_fetcher",
+                        types.SimpleNamespace(is_configured=lambda: False, fetch_historical=None))
+    monkeypatch.setattr(f, "_stooq_enabled", lambda: False)
+    monkeypatch.setattr(f, "_fetch_yahoo_direct", _yahoo)
+    monkeypatch.setattr(f, "_price_store_split_check", lambda *a: None)
+    monkeypatch.setattr(f, "_FETCH_CACHE", {})
+    monkeypatch.setattr(f, "_ist_now", lambda: now)
+    return f, calls
+
+
+def test_intraday_without_today_falls_through_during_market_hours(monkeypatch):
+    """11 Dec 13:16: Upstox's 5-min bars ended 10 Dec 15:30; Yahoo's shorter frame has today."""
+    up_days = [d.date() for d in pd.bdate_range(end="2026-12-10", periods=12)]
+    yh_days = [d.date() for d in pd.bdate_range(end="2026-12-11", periods=5)]
+    f, calls = _upstox_first(monkeypatch, _bars_5m(up_days), _bars_5m(yh_days, until="13:10"), FRI_1316)
+    got = f.fetch_intraday("RELIANCE.NS", interval="5m", days=1)
+    assert calls["yahoo"] == 1
+    assert got.index[-1] == pd.Timestamp("2026-12-11 13:10")
+    assert f.get_last_diagnostic("Upstox")["ok"] is False
+
+
+def test_daily_without_today_falls_through_during_market_hours(monkeypatch):
+    """Gap Scanner case: yesterday's bar must not be read as today's open."""
+    f, calls = _upstox_first(monkeypatch, _daily(500, end=pd.Timestamp("2026-12-10"), price=100.0),
+                             _daily(500, end=pd.Timestamp("2026-12-11"), price=200.0), FRI_1316)
+    got = f.fetch_single("RELIANCE.NS", period="5d")
+    assert calls["yahoo"] == 1
+    assert got.index[-1] == pd.Timestamp("2026-12-11") and got["Open"].iloc[-1] == 200.0
+
+
+def test_frame_without_today_still_served_when_no_tier_has_today(monkeypatch):
+    up_days = [d.date() for d in pd.bdate_range(end="2026-12-10", periods=12)]
+    f, calls = _upstox_first(monkeypatch, _bars_5m(up_days), ValueError("Yahoo down"), FRI_1316)
+    got = f.fetch_intraday("RELIANCE.NS", interval="5m", days=1)
+    assert calls["yahoo"] == 1 and got.index[-1] == pd.Timestamp("2026-12-10 15:25")
+
+
+@pytest.mark.parametrize("now, last_day, until", [
+    (dt.datetime(2026, 12, 11, 8, 30, tzinfo=_IST), "2026-12-10", "15:25"),   # trading day, pre-open
+    (dt.datetime(2026, 12, 11, 9, 17, tzinfo=_IST), "2026-12-10", "15:25"),   # first bar not closed yet
+    (dt.datetime(2026, 12, 11, 17, 0, tzinfo=_IST), "2026-12-11", "15:25"),   # after the close, today in
+    (dt.datetime(2026, 12, 12, 11, 0, tzinfo=_IST), "2026-12-11", "15:25"),   # Saturday
+    (dt.datetime(2026, 12, 14, 8, 0, tzinfo=_IST), "2026-12-11", "15:25"),    # Monday pre-open
+])
+def test_latest_session_frame_is_accepted_outside_market_hours(monkeypatch, now, last_day, until):
+    days = [d.date() for d in pd.bdate_range(end=last_day, periods=12)]
+    f, calls = _upstox_first(monkeypatch, _bars_5m(days, until=until), ValueError("must not run"), now)
+    got = f.fetch_intraday("RELIANCE.NS", interval="5m", days=1)
+    assert calls["yahoo"] == 0 and got.index[-1].date().isoformat() == last_day
+    f, calls = _upstox_first(monkeypatch, _daily(500, end=pd.Timestamp(last_day)), ValueError("must not run"), now)
+    assert f.fetch_single("RELIANCE.NS", period="2y").index[-1] == pd.Timestamp(last_day)
+    assert calls["yahoo"] == 0

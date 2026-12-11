@@ -12,7 +12,9 @@ Endpoints (https://upstox.com/developer/api-documentation/):
   * Full market quote  GET https://api.upstox.com/v2/market-quote/quotes?instrument_key=k1,k2
     (max 500 keys per call)  .../get-full-market-quote/
   * Historical candles GET https://api.upstox.com/v3/historical-candle/{key}/{unit}/{interval}/{to}/{from}
-    .../v3/get-historical-candle-data/
+    .../v3/get-historical-candle-data/  (stops at the previous session: no bars from today)
+  * Today's candles    GET https://api.upstox.com/v3/historical-candle/intraday/{key}/{unit}/{interval}
+    .../v3/get-intra-day-candle-data/  (current trading day only; minutes/hours/days)
   * Instruments file   https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz
     .../instruments/
   Auth: ``Authorization: Bearer <analytics token>``; see .../analytics-token/.
@@ -45,6 +47,7 @@ SOURCE = "upstox"
 _API = "https://api.upstox.com"
 QUOTE_URL = f"{_API}/v2/market-quote/quotes"
 CANDLE_URL = f"{_API}/v3/historical-candle"
+INTRADAY_URL = f"{_API}/v3/historical-candle/intraday"
 INSTRUMENTS_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
 QUOTE_BATCH = 500                      # documented max keys per quote call
 
@@ -449,8 +452,19 @@ def parse_candles(payload: dict, daily: bool = True) -> pd.DataFrame:
     return df
 
 
+def _now_ist() -> datetime.datetime:
+    return datetime.datetime.now(_IST)
+
+
+def _session_started(now: datetime.datetime) -> bool:
+    """Today's NSE session has opened (09:15 IST on a trading day), so today's bars exist."""
+    from dashboard.shared.market_hours import is_trading_day   # pure; includes special sessions
+    return now.time() >= datetime.time(9, 15) and is_trading_day(now.date())
+
+
 def fetch_historical(ticker: str, period: str = "1y", interval: str = "1d") -> Optional[pd.DataFrame]:
-    """Candles in the shape data.fetcher's tiers return, or None. Never raises."""
+    """Candles in the shape data.fetcher's tiers return, or None. Never raises.
+    Once today's session has opened, today's candles (a separate endpoint) are appended."""
     if not is_configured() or breaker_open():
         return None
     spec = _INTERVALS.get(interval)
@@ -461,7 +475,8 @@ def fetch_historical(ticker: str, period: str = "1y", interval: str = "1d") -> O
         if not key:
             return None
         unit, n, max_span = spec
-        today = datetime.datetime.now(_IST).date()
+        now = _now_ist()
+        today = now.date()
         if period == "ytd":
             start = datetime.date(today.year, 1, 1)
         else:
@@ -473,6 +488,13 @@ def fetch_historical(ticker: str, period: str = "1y", interval: str = "1d") -> O
         if data is None:
             return None
         df = parse_candles(data, daily=(unit in ("days", "weeks", "months")))
+        if (unit not in ("weeks", "months") and (df.empty or df.index[-1].date() < today)
+                and _session_started(now)):
+            live = _get_json(f"{INTRADAY_URL}/{_urlquote(key, safe='')}/{unit}/{n}",
+                             f"today candles {ticker} {interval}", timeout=20)
+            add = parse_candles(live, daily=(unit == "days")) if live else pd.DataFrame()
+            if not add.empty:
+                df = pd.concat([df, add[add.index > df.index[-1]]]) if not df.empty else add
         return df if not df.empty else None
     except Exception as e:
         _log.warning("upstox: fetch_historical(%s) failed: %s: %s", ticker, type(e).__name__,
