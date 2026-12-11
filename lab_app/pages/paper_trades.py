@@ -32,17 +32,29 @@ def _prep(d: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
+def _after_charges(d: pd.DataFrame) -> pd.DataFrame:
+    """P&L after charges, before tax (owner, 11 Dec 2026); plain P&L if the lab engine is missing."""
+    try:
+        from analysis.lab.costs import trade_result
+    except Exception:
+        return d
+    if d.empty:
+        return d
+    r = [trade_result(t["price"], t["exit_price"], int(t["quantity"])) for t in d.to_dict("records")]
+    return d.assign(pnl=[x["net"] for x in r], pnl_pct=[x["net_pct"] for x in r])
+
+
 if df is not None:
     if df.empty:
         st.info("No lab paper trades yet. The daily job will place them on its own.")
     else:
         df = _prep(df)
-        closed = df[df["status"] == "CLOSED"]
+        closed = _after_charges(df[df["status"] == "CLOSED"])
         opened = df[df["status"] == "OPEN"]
         total = float(closed["pnl"].sum()) if len(closed) else 0.0
         win = f"{(closed['pnl'] > 0).mean() * 100:.0f}%" if len(closed) else "no closed trades yet"
         ui.chips([("Open", len(opened)), ("Closed", len(closed)), ("Win rate", win),
-                  ("Total P&L ₹", f"{total:+,.0f}")])
+                  ("Total P&L ₹ (after charges, before tax)", f"{total:+,.0f}")])
         base = {"Stock": "Stock", "Source": "Source", "price": "Entry ₹", "sl": "Stop ₹", "tp": "Target ₹",
                 "quantity": "Qty", "Days held": "Days held"}
         t_open, t_closed = st.tabs([f"Open ({len(opened)})", f"Closed ({len(closed)})"])
@@ -56,7 +68,7 @@ if df is not None:
             if closed.empty:
                 st.caption("No closed lab paper trades yet.")
             else:
-                ext = {**base, "exit_price": "Exit ₹", "pnl": "P&L ₹", "pnl_pct": "P&L %",
+                ext = {**base, "exit_price": "Exit ₹", "pnl": "P&L ₹ (after charges)", "pnl_pct": "P&L %",
                        "exit_reason": "Why it closed"}
                 st.dataframe(closed[list(ext)].rename(columns=ext), hide_index=True,
                              use_container_width=True)

@@ -1,8 +1,9 @@
-"""Leaderboard numbers for the lab's ghost-trading books, after charges and tax. Pure (pandas only).
+"""Leaderboard numbers for the lab's ghost-trading books, after charges, before tax. Pure (pandas only).
 
 scripts/lab_daily.py stores one row a day in lab kv DAILY_KEY:
     {"YYYY-MM-DD": {"books": {book_key: equity ₹}, "avg_stock": level}}
-equity = ₹10 lakh + net result of closed trades + open trades as if sold at that day's close.
+equity = ₹10 lakh + net result (after charges, before tax) of closed trades + open trades as if sold
+at that day's close. tax_est is the estimated tax if everything were sold, shown apart.
 avg_stock is an equal-weight index of the Nifty 500 (AVG_KEY holds its last prices): each day it
 moves by the average daily change of all its stocks, i.e. "the average stock".
 """
@@ -97,4 +98,5 @@ def summary(book_key: str, trades: pd.DataFrame, prices: dict, daily: dict, toda
             "avg_net_pct": float(closed["net_pct"].mean()) if n else None,
             "month_pct": pct(eq, start_eq), "avg_stock_month_pct": pct(lvl_now, lvl_m0),
             "since_pct": pct(eq, CAPITAL), "avg_stock_since_pct": pct(lvl_now, lvl_s0),
-            "vs_avg_per_trade": sum(vs) / len(vs) if vs else None, "since": seen[0] if seen else None}
+            "vs_avg_per_trade": sum(vs) / len(vs) if vs else None, "since": seen[0] if seen else None,
+            "tax_est": float(r["tax"].sum()) if len(r) else 0.0}

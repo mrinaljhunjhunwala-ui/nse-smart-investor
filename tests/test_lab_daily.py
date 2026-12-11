@@ -58,7 +58,8 @@ def test_orders_only_for_buys_within_cap():
     rows = [_row(f"S{i}.NS", "BUY", 60 + i) for i in range(24)] + [
         _row("W.NS", "WATCH", 99), _row("A.NS", "AVOID", 99)]
     out = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
-    assert out["orders"] == {"control": 20, "fade15": 0, "fade": 0, "quality": 0, "hunter": 0}
+    assert out["orders"] == {"control": 20, "fade15": 0, "fade": 0, "quality": 0, "hunter": 0,
+                             "tp10": 0, "lock10": 0}
     got = {o["ticker"] for o in _orders()}
     assert got == {f"S{i}.NS" for i in range(4, 24)}   # best scores first, 20 at most
     o = _orders()[0]
@@ -211,16 +212,19 @@ def test_books_run_side_by_side():
     trade_store.kv_set(FUND_KEY, {"as_of": "2026-12-05", "rows": {"Q.NS": GOOD}}, user_id=ld.KV_USER)
     rows = [_brow("F.NS", "STRONG BUY", 92, 10.0), _brow("Q.NS", "WATCH", 75, 17.0)]
     out = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
-    assert out["orders"] == {"control": 1, "fade15": 1, "fade": 1, "quality": 1, "hunter": 1}
+    assert out["orders"] == {"control": 1, "fade15": 1, "fade": 1, "quality": 1, "hunter": 1,
+                             "tp10": 1, "lock10": 1}
 
     ld.run(today=TUE, history_fn=lambda t: _bars(TUE), scan_fn=_scan(rows))   # all fill at the 100 open
-    got = {k: _book_trades(k) for k in ("control", "fade15", "fade", "quality", "hunter")}
+    got = {k: _book_trades(k) for k in ("control", "fade15", "fade", "quality", "hunter", "tp10", "lock10")}
     assert {k: (df["ticker"].tolist(), df["sl"].tolist(), df["tp"].tolist()) for k, df in got.items()} == {
         "control": (["F.NS"], [96.0], [106.0]),        # 2×ATR / 3×ATR from the logged close
         "fade15": (["F.NS"], [85.0], [None]),          # 15% under the actual fill
         "fade": (["F.NS"], [None], [None]),
         "quality": (["Q.NS"], [85.0], [None]),
         "hunter": (["Q.NS"], [96.0], [107.0]),
+        "tp10": (["F.NS"], [93.0], [110.0]),
+        "lock10": (["F.NS"], [90.0], [None]),
     }
     why = json.loads(got["quality"]["reason"].iloc[0][len("Auto: "):])
     assert why["book"] == "Quality momentum" and "ROE 22%" in why["rule"] and why["fundamentals"] == GOOD
@@ -231,7 +235,7 @@ def test_books_run_side_by_side():
     daily = trade_store.kv_get(bs.DAILY_KEY, {}, user_id=ld.KV_USER)
     assert set(daily) == {MON.isoformat(), TUE.isoformat()}
     eq = daily[TUE.isoformat()]["books"]
-    assert set(eq) == {"control", "fade15", "fade", "quality", "hunter"}
+    assert set(eq) == {"control", "fade15", "fade", "quality", "hunter", "tp10", "lock10"}
     assert all(990_000 < v < 1_000_000 for v in eq.values())   # flat prices: down by the charges only
     assert daily[TUE.isoformat()]["avg_stock"] == 100.0
 

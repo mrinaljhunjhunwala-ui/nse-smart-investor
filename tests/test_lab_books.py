@@ -36,7 +36,7 @@ def test_costs_by_hand():
     sell = 20 + 55 + 1.6885 + 0.055 + 20 + 0.18 * 41.7435
     assert r["charges"] == pytest.approx(buy + sell, abs=0.01)
     assert r["tax"] == pytest.approx(0.208 * (5000 - buy - sell), abs=0.01)
-    assert r["net"] == pytest.approx(5000 - buy - sell - r["tax"], abs=0.02)
+    assert r["net"] == pytest.approx(5000 - buy - sell, abs=0.02)   # headline: after charges, before tax
 
 
 def test_costs_loss_pays_no_tax_and_small_orders_cheaper_brokerage():
@@ -55,6 +55,9 @@ def test_costs_loss_pays_no_tax_and_small_orders_cheaper_brokerage():
     ("control", _row("STRONG BUY", 90), None, True, True),
     ("control", _row("WATCH", 80), None, False, False),
     ("fade15", _row("BUY", 86), None, True, True),             # no market filter
+    ("tp10", _row("BUY", 86), None, True, True),
+    ("lock10", _row("STRONG BUY", 90), None, False, True),
+    ("lock10", _row("WATCH", 84), None, False, False),
     ("fade15", _row("WATCH", 84, stage=3), None, False, False),
     ("fade", _row("STRONG BUY", 92), None, False, True),
     ("quality", _row("WATCH", 72), GOOD, False, True),
@@ -115,6 +118,8 @@ def test_levels_from_fill():
     assert B.levels(BOOK["fade15"], 200.0, {}) == (170.0, None)
     assert B.levels(BOOK["hunter"], 100.0, {}) == (96.0, 107.0)
     assert B.levels(BOOK["fade"], 100.0, {}) == (None, None)
+    assert B.levels(BOOK["tp10"], 100.0, {}) == (93.0, 110.0)
+    assert B.levels(BOOK["lock10"], 100.0, {}) == (90.0, None)
     assert B.levels(B.CONTROL, 101.0, {"sl": 96.0, "tp": 106.0}) == (96.0, 106.0)
 
 
@@ -148,6 +153,26 @@ def test_exit_rules(book, trade, bar, score, price, why):
         assert hit is None
     else:
         assert hit[0] == price and why in hit[1]
+
+
+def test_take_profit_at_10():
+    t = dict(_trade(93.0, 110.0), price=100.0)
+    assert B.exit_on_bar(BOOK["tp10"], t, _bar(104, 111, 103, 109), TUE) == (110.0, "Target hit at ₹110.00")
+    assert B.exit_on_bar(BOOK["tp10"], t, _bar(95, 96, 92, 94), TUE) == (93.0, "Stop hit at ₹93.00")
+    assert B.exit_on_bar(BOOK["tp10"], dict(t, timestamp="2026-09-01T09:15:00"), _bar(), TUE)[1].startswith(
+        "Time exit: held 60 sessions")
+
+
+def test_lock_in_after_10():
+    t = dict(_trade(90.0), price=100.0)
+    book = BOOK["lock10"]
+    # best close only +8%: no trailing stop yet, a 7% dip from the best is held
+    assert B.exit_on_bar(book, t, _bar(101, 102, 99, 100), TUE, {"total": 30, "stage": 4}, high_since=108.0) is None
+    # best close +15% (115): trailing stop 5% under it = 109.25
+    assert B.exit_on_bar(book, t, _bar(112, 113, 109, 110), TUE, high_since=115.0) == (
+        109.25, "Trailing stop (5% under the best close) hit at ₹109.25")
+    assert B.exit_on_bar(book, t, _bar(88, 89, 85, 86), TUE, high_since=104.0) == (
+        88.0, "Gapped below the stop ₹90.00: sold at the open ₹88.00")   # the hard stop works all along
 
 
 def test_trailing_stop():
@@ -238,6 +263,8 @@ def test_summary_numbers():
     assert s["avg_stock_month_pct"] == pytest.approx(3.0)
     assert s["since"] == "2026-11-28" and s["avg_stock_since_pct"] == pytest.approx(3.0)
     assert s["vs_avg_per_trade"] == pytest.approx(10.0 - (103 / 101 - 1) * 100)
+    tax = costs.trade_result(100, 110, 500)["tax"] + costs.trade_result(200, 210, 100)["tax"]
+    assert s["tax_est"] == pytest.approx(tax) and tax > 0   # shown apart, not taken off equity
 
 
 def test_summary_empty_book():

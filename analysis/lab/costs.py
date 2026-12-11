@@ -18,8 +18,9 @@ Rates checked 11 Dec 2026:
     23 Jul 2024 (Income Tax Department, "Sale of shares", section 111A), plus 4% health and
     education cess. Every lab book sells well inside 12 months, so long-term tax never applies.
     Surcharge (only for incomes above ₹50 lakh) is left out.
-Tax is charged on each winning trade's profit after charges; a losing trade gets no refund here.
-In real life a loss can cut the tax on other gains in the same year, so this is slightly strict.
+"net" is the headline P&L: after charges, BEFORE tax (owner decision, 11 Dec 2026). "tax" is only an
+estimate shown apart: STCG on each winning trade's profit after charges, no refund for a loss (in real
+life a loss can cut the tax on other gains in the same year, so the estimate is slightly strict).
 Cross-checked against github.com/Shubhamkumartrichy/claude-trading-skills-india (skills/trading-costs
 and indian-tax-for-traders, rates as of 31 Oct 2026): same rates and tax; its default broker DP
 charge differs by broker, and it also adds IPFT on top of the ₹307 (a few paise per lakh).
@@ -50,12 +51,13 @@ def _side(value: float, buy: bool) -> dict:
 
 
 def trade_result(entry: float, exit_: float, qty: int) -> dict:
-    """Gross P&L, charges, tax and net P&L (₹) of buying qty at entry and selling at exit_."""
+    """Gross P&L, charges, net P&L after charges (before tax) and estimated tax (₹), for buying qty at
+    entry and selling at exit_."""
     buy, sell = float(entry) * qty, float(exit_) * qty
     sides = [_side(buy, True), _side(sell, False)]
     charges = sum(sum(s.values()) for s in sides)
     gross = sell - buy
-    tax = TAX_RATE * max(0.0, gross - charges)
-    net = gross - charges - tax
+    net = gross - charges
+    tax = TAX_RATE * max(0.0, net)
     return {"gross": round(gross, 2), "charges": round(charges, 2), "tax": round(tax, 2),
             "net": round(net, 2), "net_pct": round(net / buy * 100, 3) if buy else 0.0}
