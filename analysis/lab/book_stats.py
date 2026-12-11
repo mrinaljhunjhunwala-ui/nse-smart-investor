@@ -40,6 +40,16 @@ def equity(trades: pd.DataFrame, prices: dict) -> float:
     return CAPITAL + (float(r["net"].sum()) if len(r) else 0.0)
 
 
+def cash(trades: pd.DataFrame) -> float:
+    """Money not in shares: ₹10 lakh + net result of closed trades - what open trades cost (buy charges in)."""
+    if trades is None or trades.empty:
+        return CAPITAL
+    closed, open_ = trades[trades["status"] == "CLOSED"], trades[trades["status"] != "CLOSED"]
+    spent = sum(v + sum(costs._side(v, True).values())
+                for v in open_["price"].astype(float) * open_["quantity"].astype(int))
+    return CAPITAL + float(results(closed)["net"].sum() if len(closed) else 0.0) - spent
+
+
 def avg_stock_step(state: dict | None, prices: dict, day: _dt.date) -> dict:
     """Move the average-stock index to `day`. Re-running a day recomputes it from the day before."""
     d = day.isoformat()

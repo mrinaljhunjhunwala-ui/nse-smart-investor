@@ -58,8 +58,7 @@ def test_orders_only_for_buys_within_cap():
     rows = [_row(f"S{i}.NS", "BUY", 60 + i) for i in range(24)] + [
         _row("W.NS", "WATCH", 99), _row("A.NS", "AVOID", 99)]
     out = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
-    assert out["orders"] == {"control": 20, "fade15": 0, "fade": 0, "quality": 0, "hunter": 0,
-                             "tp10": 0, "lock10": 0}
+    assert out["orders"] == {"control": 20, "fade15": 0, "fade": 0, "hunter": 0, "tp10": 0, "lock10": 0}
     got = {o["ticker"] for o in _orders()}
     assert got == {f"S{i}.NS" for i in range(4, 24)}   # best scores first, 20 at most
     o = _orders()[0]
@@ -213,31 +212,30 @@ def test_books_run_side_by_side():
     trade_store.kv_set(FUND_KEY, {"as_of": "2026-12-05", "rows": {"Q.NS": GOOD}}, user_id=ld.KV_USER)
     rows = [_brow("F.NS", "STRONG BUY", 92, 10.0), _brow("Q.NS", "WATCH", 75, 17.0)]
     out = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
-    assert out["orders"] == {"control": 1, "fade15": 1, "fade": 1, "quality": 1, "hunter": 1,
-                             "tp10": 1, "lock10": 1}
+    assert out["orders"] == {"control": 1, "fade15": 1, "fade": 1, "hunter": 1, "tp10": 1, "lock10": 1}
 
     ld.run(today=TUE, history_fn=lambda t: _bars(TUE), scan_fn=_scan(rows))   # all fill at the 100 open
-    got = {k: _book_trades(k) for k in ("control", "fade15", "fade", "quality", "hunter", "tp10", "lock10")}
+    got = {k: _book_trades(k) for k in ("control", "fade15", "fade", "hunter", "tp10", "lock10")}
     assert {k: (df["ticker"].tolist(), df["sl"].tolist(), df["tp"].tolist()) for k, df in got.items()} == {
         "control": (["F.NS"], [96.0], [106.0]),        # 2×ATR / 3×ATR from the logged close
         "fade15": (["F.NS"], [85.0], [None]),          # 15% under the actual fill
         "fade": (["F.NS"], [None], [None]),
-        "quality": (["Q.NS"], [85.0], [None]),
         "hunter": (["Q.NS"], [96.0], [107.0]),
         "tp10": (["F.NS"], [93.0], [110.0]),
         "lock10": (["F.NS"], [90.0], [None]),
     }
-    why = json.loads(got["quality"]["reason"].iloc[0][len("Auto: "):])
-    assert why["book"] == "Quality momentum" and "ROE 22%" in why["rule"] and why["fundamentals"] == GOOD
-    assert why["filled"] == {"date": TUE.isoformat(), "price": 100.0} and why["sizing"]["sl"] == 85.0
+    why = json.loads(got["hunter"]["reason"].iloc[0][len("Auto: "):])
+    assert why["book"] == "Weekly 7% hunter" and "momentum 17/20" in why["rule"] and why["fundamentals"] == GOOD
+    assert why["filled"] == {"date": TUE.isoformat(), "price": 100.0} and why["sizing"]["sl"] == 96.0
     assert why["score"]["parts"]["momentum"] == 17.0 and "rising market" in why["market"]
     assert "shares" in why["sizing"]["how"] and why["logged"] == MON.isoformat()
 
     daily = trade_store.kv_get(bs.DAILY_KEY, {}, user_id=ld.KV_USER)
     assert set(daily) == {MON.isoformat(), TUE.isoformat()}
     eq = daily[TUE.isoformat()]["books"]
-    assert set(eq) == {"control", "fade15", "fade", "quality", "hunter", "tp10", "lock10"}
-    assert all(990_000 < v < 1_000_000 for v in eq.values())   # flat prices: down by the charges only
+    assert set(eq) == {b.key for b in ld.B.BOOKS}
+    assert all(990_000 < eq[k] < 1_000_000 for k in got)   # flat prices: down by the charges only
+    assert eq["quality"] == eq["growth"] == eq["rising"] == 1_000_000   # study books: not a buying day
     assert daily[TUE.isoformat()]["avg_stock"] == 100.0
 
 
@@ -346,3 +344,88 @@ def test_history_long_enough_for_12_month_strength(monkeypatch):
     ld._fetch("X.NS")
     common._fetch_one("X.NS")
     assert seen == ["2y", "2y"]
+
+
+# ── study books (big-winner study): monthly buys, weekly fade, monthly re-pick ──
+
+DEC1, DEC2, DEC3, DEC4 = (dt.date(2026, 12, d) for d in (1, 2, 3, 4))
+CUPID = {"roe": 22.0, "sales_yoy": 25.0, "op_yoy": 30.0, "op_margin_chg": 1.0, "financial": False,
+         "fy_end": "2026-03-31"}
+ENDS = {"C.NS": 180.0, "G.NS": 250.0, "R.NS": 100.0, **{f"Z{i}.NS": 90.0 + i for i in range(10)}, "^NSEI": 120.0}
+
+
+def _ramp(t, last, n=300):
+    """n daily bars rising in a straight line from 100 to ENDS[t] (2 years: enough for the 252-day return)."""
+    import numpy as np
+    c = np.linspace(100.0, ENDS.get(t, 100.0), n)
+    return pd.DataFrame({"Open": c, "High": c * 1.01, "Low": c * 0.99, "Close": c, "Volume": 1e5},
+                        index=pd.bdate_range(end=last, periods=n))
+
+
+def _srow(t, action, total, stage=2):
+    r = _row(t, action, total)
+    r["price"], r["score"]["stage"] = ENDS[t], stage
+    return r
+
+
+def test_helpers_for_the_study_calendar():
+    assert ld.month_start(DEC1) and not ld.month_start(DEC2) and not ld.month_start(dt.date(2026, 11, 30))
+    assert ld.week_end(DEC4) and not ld.week_end(DEC3)            # Friday / Thursday
+    feats = ld.study_features(list(ENDS)[:-1], lambda t: _ramp(t, DEC1))
+    assert feats["G.NS"]["rs_pct"] == 100.0 and feats["C.NS"]["rs_pct"] >= 90 > feats["R.NS"]["rs_pct"]
+    assert feats["G.NS"]["ret_252"] >= 100 > feats["C.NS"]["ret_252"]
+    assert ld.study_features(["X.NS"], lambda t: _ramp(t, DEC1, n=200))["X.NS"]["ret_252"] is None
+
+
+def test_study_books_buy_on_the_first_trading_day_and_fade_weekly(monkeypatch):
+    import json
+
+    from analysis.lab.fundamentals import FUND_KEY
+    monkeypatch.setattr(ld, "nifty500", lambda: set(ENDS) - {"^NSEI"})
+    trade_store.kv_set(FUND_KEY, {"rows": {"C.NS": CUPID, "G.NS": {"op_yoy": 30.0, "financial": False,
+                                                                     "fy_end": "2026-03-31"}}}, user_id=ld.KV_USER)
+    rows = [_srow("C.NS", "BUY", 80), _srow("G.NS", "WATCH", 70, stage=3), _srow("R.NS", "BUY", 88)] + [
+        _srow(f"Z{i}.NS", "WATCH", 50) for i in range(10)]
+    out = ld.run(today=DEC1, history_fn=lambda t: _ramp(t, DEC1), scan_fn=_scan(rows))
+    assert out["study_features"] == 13
+    assert {k: out["orders"][k] for k in ("quality", "growth", "rising")} == {"quality": 1, "growth": 1, "rising": 1}
+    q = trade_store.kv_get("lab_book_orders:quality", [], user_id=ld.KV_USER)
+    assert [o["ticker"] for o in q] == ["C.NS"] and q[0]["qty"] == 1111          # ₹10 lakh / 5 / ₹180
+    assert "strength rank among Nifty 500 stocks" in q[0]["why"]["rule"] and q[0]["why"]["study"]["rule"] == \
+        "cupid_type_v1"
+    assert [o["ticker"] for o in trade_store.kv_get("lab_book_orders:growth", [], user_id=ld.KV_USER)] == ["G.NS"]
+
+    out = ld.run(today=DEC2, history_fn=lambda t: _ramp(t, DEC2), scan_fn=_scan(rows))   # fills; no new buys
+    assert "quality" not in out["orders"] and out["trades"]["quality"]["filled"] == 1
+    t = _book_trades("quality").iloc[0]
+    assert t["status"] == "OPEN" and pd.isna(t["sl"]) and json.loads(t["reason"][6:])["study"]["rs_pct"] >= 90
+
+    faded = [dict(r, score=dict(r["score"], total=30)) if r["ticker"] == "C.NS" else r for r in rows]
+    ld.run(today=DEC3, history_fn=lambda t: _ramp(t, DEC3), scan_fn=_scan(faded))      # Thursday: holds
+    assert _book_trades("quality")["status"].tolist() == ["OPEN"]
+    ld.run(today=DEC4, history_fn=lambda t: _ramp(t, DEC4), scan_fn=_scan(faded))      # Friday: sold
+    t = _book_trades("quality").iloc[0]
+    assert t["status"] == "CLOSED" and "Score faded to 30" in t["exit_reason"]
+
+
+def test_monthly_repick_sells_the_dropouts_at_the_next_open(monkeypatch):
+    monkeypatch.setattr(ld, "nifty500", lambda: set(ENDS) - {"^NSEI"})
+    ENDS2 = dict(ENDS, **{"S.NS": 100.0})
+    monkeypatch.setitem(globals(), "ENDS", ENDS2)
+    rows = [_srow("R.NS", "BUY", 88)]
+    ld.run(today=DEC1, history_fn=lambda t: _ramp(t, DEC1), scan_fn=_scan(rows))
+    ld.run(today=DEC2, history_fn=lambda t: _ramp(t, DEC2), scan_fn=_scan(rows))
+    assert _book_trades("rising")["ticker"].tolist() == ["R.NS"]
+    monkeypatch.setattr(ld, "nifty500", lambda: {"R.NS", "S.NS"})
+    monkeypatch.setattr(ld, "month_start", lambda d: d == DEC3)          # the next month's buying day
+    new = [_srow("R.NS", "BUY", 60), dict(_row("S.NS", "BUY", 90), price=100.0)]
+    out = ld.run(today=DEC3, history_fn=lambda t: _ramp(t, DEC3), scan_fn=_scan(new))
+    assert out["orders"]["rising"] == 1
+    assert trade_store.kv_get("lab_book_sells:rising", {}, user_id=ld.KV_USER)["sell"] == {
+        "R.NS": "no longer among the top 10"}
+    ld.run(today=DEC4, history_fn=lambda t: _ramp(t, DEC4), scan_fn=_scan(new))
+    df = _book_trades("rising").set_index("ticker")
+    assert df.loc["R.NS", "status"] == "CLOSED" and df.loc["R.NS", "exit_reason"].startswith(
+        "Monthly re-pick: no longer among the top 10, sold at the open")
+    assert df.loc["S.NS", "status"] == "OPEN"
+

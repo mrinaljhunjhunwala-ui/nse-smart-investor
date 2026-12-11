@@ -10,6 +10,10 @@ Use the code, do not re-derive it:
 - `analysis/lab/explain.py`: `explain(book, score, entry, sl, tp, qty, f, falling, reviews)` → five answers; `to_markdown()`.
 - `analysis/lab/review.py`: `review(trade, bars, daily)` → label + numbers; `suggest(labels)` → "what this suggests".
 - Replay odds: `analysis/lab/data/score_band_odds.json` (10-year point-in-time Nifty 500 replay, before charges).
+- Study books (`Book.study` set: Cupid-type `cupid_type_v1`, Price doubled `momentum_growth_v1`, Lab top 10 rising
+  `lab_top_rising_v1`): exact rules and their replay results in `analysis/lab/data/big_winner_rules.json` (copy of
+  the offline big-winner study). Nifty 500 only, buy after the close of a month's first trading day, slot = book
+  value ÷ N, fade checked on the week's last trading day; the re-pick book sells dropouts at the next open.
 - Stored data (lab storage, kv user `_system`): a book trade's `reason` is `"Auto: {json}"` (rule, score with 5 parts
   and reasons, fundamentals, market, sizing, fill); `lab_reviews` = {trade id: review}; `lab_books_daily` = daily
   equity per book + the average-stock level; `lab_fundamentals` = weekly company numbers.
@@ -21,12 +25,14 @@ Use the code, do not re-derive it:
    ROE, P/B, P/E only, never ROCE or debt/equity.
 2. **What would prove it wrong**: the book's exit conditions with ₹ levels: the stop price and how far below the buy
    price it is, "score falls below 40", "trend turns down (stage 4)", the trailing stop, the time limit.
-3. **How much to risk**: shares and ₹ on ₹1 lakh and on the book's ₹10 lakh (1% risk, at most capital ÷ 20 per stock),
-   and the ₹ lost if the stop is hit, after charges.
+3. **How much to risk**: shares and ₹ on ₹1 lakh and on the book's ₹10 lakh (1% risk, at most capital ÷ max open per
+   stock: 20, or the study book's 5 / 10), and the ₹ lost if the stop is hit, after charges.
 4. **How sure the model is**: the replay entry for the score band (90+, 85-89, 80-84, 70-79, 40-69, below 40) and
    market (falling = Nifty under its 200-day average): share of such picks that beat the average stock over 10 days
    ("about half" for 45-55%) and their average lead at 5/10/20/60 days. Once the lab has 20+ reviewed trades in that
-   band and market, add their own record (after charges).
+   band and market, add their own record (after charges). Study books instead quote their own rule's replay result
+   (yearly return before tax, 2018-22 / 2023-26, worst month, largest fall, how the rule was chosen) and, from 20
+   reviewed trades, the book's own record.
 5. **When to sell**: the book's exit plan, then: "This is a model's output, not a guarantee."
 
 ## Review labels (one per closed trade, first that applies)

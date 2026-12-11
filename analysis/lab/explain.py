@@ -3,7 +3,8 @@
   1. Why now                     the 2-3 strongest score parts in words, plus the company numbers
   2. What would prove it wrong   the book's exit conditions with ₹ levels
   3. How much to risk            shares and the ₹ lost at the stop (after charges), on ₹1 lakh and ₹10 lakh
-  4. How sure the model is       the 10-year replay odds for the score band and market (data/score_band_odds.json),
+  4. How sure the model is       the 10-year replay odds for the score band and market (data/score_band_odds.json);
+                                 study books quote their own rule's replay result (data/big_winner_rules.json);
                                  plus the lab's own record once 20+ such trades have closed
   5. When to sell                the book's exit plan, and a reminder that this is model output
 The same wording is described for agents in .claude/skills/lab-explain-review/SKILL.md.
@@ -19,7 +20,13 @@ from analysis.lab import books as B
 from analysis.lab import costs
 from analysis.lab import fundamentals as fund
 
-ODDS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "score_band_odds.json")
+_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+ODDS_FILE = os.path.join(_DATA, "score_band_odds.json")
+RULES_FILE = os.path.join(_DATA, "big_winner_rules.json")   # copy of the offline big-winner study's rules
+CHOSEN = {"cupid_type_v1": "set in advance from your own description, not picked from past data",
+          "momentum_growth_v1": "the best of 6,592 rules tried on 2017-22 and then checked on 2023-26, "
+                                "so expect less live",
+          "lab_top_rising_v1": "the lab's own rule plus 'no new buys while the market is falling'"}
 SMALL_CAPITAL = 100_000.0
 LIVE_MIN = 20
 HORIZONS = (5, 10, 20, 60)
@@ -64,6 +71,34 @@ def odds(total, falling: bool) -> dict | None:
     return _odds().get((band(total), "falling" if falling else "rising"))
 
 
+@lru_cache(maxsize=1)
+def study() -> dict:
+    """The big-winner study file: {"rules": {id: rule}, "avg_stock": yardstick}."""
+    with open(RULES_FILE, encoding="utf-8") as f:
+        d = json.load(f)
+    return {"rules": {r["id"]: r for r in d["rules"]},
+            "avg_stock": d["yardsticks_same_period"]["average_nifty500_stock"]}
+
+
+def study_result(rule_id: str) -> str | None:
+    """One plain line with the rule's own 10-year replay result, or None for an unknown rule."""
+    rule = study()["rules"].get(rule_id)
+    if not rule:
+        return None
+    key = next(k for k in rule if k.startswith("replay_book_"))
+    r, avg = rule[key], study()["avg_stock"]
+    how = (f"a {rule['N']}-stock book picked again each month" if key.endswith("monthly")
+           else f"a {rule['N']}-stock book held till the trend fades")
+    return (f"In the 10-year replay (2018-2026, after charges, before tax) this exact rule, run as {how}, "
+            f"made about {r['yearly_before_tax_pct']:+.1f}% a year ({r['fit_2018_22']:+.1f}% in 2018-22, "
+            f"{r['test_2023_26']:+.1f}% in 2023-26) against {avg['yearly_pct']:+.1f}% for the average Nifty 500 "
+            f"stock. Its average month was {r['avg_month_pct']:+.1f}% (half the months did better than "
+            f"{r['median_month_pct']:+.1f}%); "
+            f"its worst month {r['worst_month_pct']:.1f}%, and it fell up to {-r['max_fall_from_peak_pct']:.0f}% "
+            f"from a peak. The rule was {CHOSEN.get(rule_id, rule.get('chosen_how', ''))}. "
+            "Past results, not a promise.")
+
+
 def _find(reasons, needle):
     return next((r for r in reasons if needle in str(r)), "")
 
@@ -94,13 +129,17 @@ def _part_phrase(key: str, reasons: list) -> str:
     return key
 
 
-def why_now(score: dict, f: dict | None = None) -> list[str]:
+def why_now(score: dict, f: dict | None = None, feats: dict | None = None) -> list[str]:
     parts = {k: float(v) for k, v in (score.get("parts") or {}).items() if v is not None}
     top = sorted(parts.items(), key=lambda kv: -kv[1])[:3]
     top = top[:2] + [kv for kv in top[2:] if kv[1] >= 12]   # a weak third part is not a reason
     out = [f"{_part_phrase(k, score.get('reasons') or [])} ({v:.0f}/20)" for k, v in top]
     if not out:
         out = ["no score parts recorded"]
+    bits = [f"{B.NEED_WORDS[k][0]} {B.NEED_WORDS[k][1].format(v)}" for k, v in (feats or {}).items()
+            if k in B.NEED_WORDS and v is not None]
+    if bits:
+        out.append(", ".join(bits))
     if f:
         out.append("company numbers: " + fund.describe(f))
     return out
@@ -117,6 +156,7 @@ def _trail_text(book) -> str:
 
 def wrong_if(book, entry: float, sl) -> list[str]:
     out = []
+    weekly = " (checked on the week's last trading day)" if book.study else ""
     if sl:
         out.append(f"the price falls to ₹{sl:,.2f}, {-_pct(sl, entry):.0f}% below the buy price ₹{entry:,.2f}: "
                    f"the stop sells it")
@@ -125,9 +165,15 @@ def wrong_if(book, entry: float, sl) -> list[str]:
     if book.trail_pct:
         out.append(_trail_text(book))
     if book.fade_below is not None:
-        out.append(f"the lab score falls below {book.fade_below:.0f}")
+        out.append(f"the lab score falls below {book.fade_below:.0f}{weekly}")
     if book.exit_stage4:
-        out.append("the trend turns down (stage 4)")
+        out.append("the trend turns down (stage 4" + (", checked on the week's last trading day)" if weekly else ")"))
+    if book.study and book.fade_below is not None:
+        out.append(f"it leaves the Nifty 500 list{weekly}")
+    if book.repick:
+        out.append(f"on the next month's first trading day it is no longer among the top {book.max_open}"
+                   + (", or Nifty is under its 200-day average" if book.rising_only else "")
+                   + ": sold at the next open")
     if book.exit_actions:
         out.append(f"the lab action turns {' or '.join(book.exit_actions)}")
     if book.max_sessions:
@@ -154,18 +200,28 @@ def risk(book, entry: float, sl, qty=None) -> list[str]:
     return out
 
 
-def live_record(reviews, total, falling) -> dict | None:
-    """The lab's own finished trades in this score band and market, once there are LIVE_MIN of them."""
+def live_record(reviews, total, falling, book=None) -> dict | None:
+    """The lab's own finished trades in this score band and market (study books: in this book), once
+    there are LIVE_MIN of them."""
     b, m = band(total), "falling" if falling else "rising"
-    done = [r for r in reviews or [] if r.get("band") == b and r.get("market") == m
-            and r.get("avg_pct") is not None and r.get("label") != "pending review"]
+    like = ((lambda r: r.get("book") == book.key) if book is not None and book.study
+            else (lambda r: r.get("band") == b and r.get("market") == m))
+    done = [r for r in reviews or [] if like(r) and r.get("avg_pct") is not None
+            and r.get("label") != "pending review"]
     if len(done) < LIVE_MIN:
         return None
     ex = [r["net_pct"] - r["avg_pct"] for r in done]
     return {"n": len(done), "beat_pct": sum(e > 0 for e in ex) / len(ex) * 100, "avg_excess": sum(ex) / len(ex)}
 
 
-def sure(total, falling, reviews=None) -> list[str]:
+def sure(total, falling, reviews=None, book=None) -> list[str]:
+    if book is not None and book.study:
+        out = [study_result(book.study) or f"no replay result for {book.study}"]
+        live = live_record(reviews, total, falling, book)
+        if live:
+            out.append(f"The book's own {live['n']} finished trades: {live['beat_pct']:.0f}% beat the average "
+                       f"stock, average lead {live['avg_excess']:+.1f}% (after charges).")
+        return out
     if total is None:
         return ["no score recorded, so no replay odds"]
     out = []
@@ -195,7 +251,11 @@ def sell(book, entry: float, sl, tp) -> list[str]:
     if sl:
         plan.append(f"cut the loss at ₹{sl:,.2f}")
     if book.fade_below is not None or book.exit_stage4:
-        plan.append("otherwise hold while the trend lasts: sell when the score fades or the trend turns down")
+        plan.append("otherwise hold while the trend lasts: sell when the score fades or the trend turns down"
+                    + (" (checked weekly)" if book.study else ""))
+    if book.repick:
+        plan.append(f"picked again each month: sold at the next open once it drops out of the top {book.max_open}"
+                    + (" or the market turns down" if book.rising_only else ""))
     if book.exit_actions:
         plan.append(f"sell when the lab action turns {' or '.join(book.exit_actions)}")
     if book.max_sessions:
@@ -204,12 +264,14 @@ def sell(book, entry: float, sl, tp) -> list[str]:
 
 
 def explain(book, score: dict | None, entry: float, sl=None, tp=None, qty=None, f: dict | None = None,
-            falling: bool | None = None, reviews=None) -> dict:
-    """The five answers for one call. entry: buy price (or today's close for a pick not yet bought)."""
+            falling: bool | None = None, reviews=None, feats: dict | None = None) -> dict:
+    """The five answers for one call. entry: buy price (or today's close for a pick not yet bought).
+    feats: a study book's stored row["study"] (strength rank, 1-year price change)."""
     score = score or {}
     sl, tp = (float(x) if x is not None and x == x and x > 0 else None for x in (sl, tp))   # x == x: not NaN
-    return {"why_now": why_now(score, f), "wrong_if": wrong_if(book, entry, sl), "risk": risk(book, entry, sl, qty),
-            "sure": sure(score.get("total"), falling, reviews), "sell": sell(book, entry, sl, tp)}
+    return {"why_now": why_now(score, f, feats), "wrong_if": wrong_if(book, entry, sl),
+            "risk": risk(book, entry, sl, qty), "sure": sure(score.get("total"), falling, reviews, book),
+            "sell": sell(book, entry, sl, tp)}
 
 
 def to_markdown(ex: dict) -> str:
