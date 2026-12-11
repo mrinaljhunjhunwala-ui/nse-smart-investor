@@ -179,7 +179,8 @@ def test_scan_saved_for_the_pages(monkeypatch):
     out = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
     assert out["saved"] is True and out["scanned"] == 1
     monkeypatch.setattr(common, "today_ist", lambda: MON + dt.timedelta(days=4))
-    assert common.saved_scan() == {"rows": rows, "error": None, "as_of": MON.isoformat()}
+    assert common.saved_scan() == {"rows": rows, "error": None, "as_of": MON.isoformat(),
+                                   "market_falling": ld.market_falling(lambda t: _bars(MON))}
     monkeypatch.setattr(common, "today_ist", lambda: MON + dt.timedelta(days=5))
     assert common.saved_scan() is None
     assert common.save_scan({"rows": []}, TUE) is False   # an empty scan never replaces a good one
@@ -314,3 +315,22 @@ def test_price_limit_lock_blocks_buy_up_and_sell_down():
     ld.run(today=nxt, history_fn=lambda t: _bars(nxt, o=88, h=92, lo=87, c=91), scan_fn=_scan([]))
     t = trade_store.load_by_account(ld.ACCOUNT).iloc[0]
     assert t["status"] == "CLOSED" and t["exit_price"] == 88.0 and "Gapped below" in t["exit_reason"]
+
+
+def test_review_labels_closed_book_trades_once():
+    """The daily job labels each closed book trade, keeps the call's band and market, and skips it next time."""
+    import json
+
+    from analysis.lab import books as B
+    from analysis.lab import review as rv
+    book = next(b for b in B.BOOKS if b.key == "fade15")
+    why = {"score": {"total": 91}, "market": "Nifty below its 200-day average (falling market)"}
+    tid = trade_store.open_trade("R.NS", 100.0, 100, 85.0, None, reason="Auto: " + json.dumps(why),
+                                 account=book.account, strategy=book.strategy, timestamp="2026-12-07T09:15:00")
+    trade_store.close_trade(tid, 110.0, "Score faded to 38/100 (below 40): sold at the close",
+                            exit_time="2026-12-08T15:30:00")
+    assert ld.review_trades(TUE, lambda t: _bars(TUE)) == {"right": 1}
+    rec = trade_store.kv_get(rv.REVIEW_KEY, {}, user_id=ld.KV_USER)[str(tid)]
+    assert (rec["label"], rec["band"], rec["market"], rec["book"], rec["ticker"]) == (
+        "right", "90+", "falling", "fade15", "R.NS")
+    assert ld.review_trades(TUE, lambda t: _bars(TUE)) == {}       # a final label is not redone

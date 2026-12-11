@@ -202,10 +202,31 @@ def test_experiments_page_shows_books_and_reasons(tmp_path, monkeypatch):
     trade_store.kv_set(bs.DAILY_KEY, {"2026-11-30": {"books": {"fade15": 1_000_000.0}, "avg_stock": 100.0},
                                       today: {"books": {"fade15": 1_009_000.0}, "avg_stock": 101.0}},
                        user_id=common.SCAN_USER)
+    from analysis.lab import review as rv
+    trade_store.kv_set(rv.REVIEW_KEY, {str(tid): {"label": "right", "text": "Right: made +19.6% after charges"}},
+                       user_id=common.SCAN_USER)
     at = AppTest.from_file(os.path.join(_ROOT, "lab_app", "pages", "experiments.py"), default_timeout=120)
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     text = " ".join(m.value for m in at.markdown)
     assert "Rule that fired" in text and "Score faded to 38" in text and "ROE 30%" in text
+    assert "**Why now**" in text and "**When to sell**" in text      # the five-question card
+    assert "**Review:** Right: made +19.6%" in text and "**What this suggests:**" in text
     assert "Why bought:** Auto: lab app pick" in text           # an old trade without the reason record
     assert len(at.dataframe) == 1 + 2                            # leaderboard + two books with trades
+
+
+def test_top_picks_explains_each_call(tmp_path, monkeypatch):
+    """Top Picks with the real lab engine: each pick gets the five-question card."""
+    from lab_app import common
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "trades.db"))
+    common.enable_lab_storage()
+    score = {"total": 88, "action": "BUY", "stage": 2, "reasons": ["Stage 2: price above its 200-day average"],
+             "parts": {"trend_stage": 18.0, "rel_strength": 16.0, "high_tight": 15.0, "volume": 8.0, "momentum": 9.0}}
+    common.save_scan({"rows": [{"ticker": "AAA.NS", "price": 200.0, "buckets": [], "score": score}],
+                      "market_falling": False}, common.today_ist())
+    at = AppTest.from_file(os.path.join(_ROOT, "lab_app", "pages", "top_picks.py"), default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    text = " ".join(m.value for m in at.markdown)
+    assert "**Explain this call**" in text and "₹170.00, 15% below" in text and "rising market" in text

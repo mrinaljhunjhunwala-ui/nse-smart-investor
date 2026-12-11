@@ -40,6 +40,17 @@ bar = st.column_config.ProgressColumn
 cfg = {"Score": bar("Score /100", min_value=0, max_value=100, format="%d")}
 cfg.update({lab: bar(lab, min_value=0, max_value=20, format="%d", width="small") for _, lab in ui.PARTS})
 st.dataframe(pd.DataFrame(recs), hide_index=True, use_container_width=True, column_config=cfg)
+try:   # the five-question card; the lab engine may be missing (smoke tests)
+    import trade_store as store
+    from analysis.lab import books as B
+    from analysis.lab import explain as ex
+    from analysis.lab.fundamentals import FUND_KEY
+    from analysis.lab.review import REVIEW_KEY
+    BOOK = next(b for b in B.BOOKS if b.key == "fade15")   # its entry rule is exactly "BUY in stage 2"
+    fund_rows = (store.kv_get(FUND_KEY, {}, user_id=c.SCAN_USER) or {}).get("rows") or {}
+    reviews = list((store.kv_get(REVIEW_KEY, {}, user_id=c.SCAN_USER) or {}).values())
+except Exception:
+    ex = None
 st.subheader("Full reasons")
 for r in picks:
     s = r["score"]
@@ -50,6 +61,13 @@ for r in picks:
             st.caption("Company basics: " + basics.get(r["ticker"], "No company data"))
         for reason in s.get("reasons", []) or ["No reason recorded."]:
             st.markdown(f"- {reason}")
+        if ex is not None:
+            sl, tp = B.levels(BOOK, float(r["price"]), {})
+            st.markdown(f"**Explain this call** (if bought at today's close ₹{r['price']:,.2f} by the "
+                        f"'{BOOK.name}' book)\n\n"
+                        + ex.to_markdown(ex.explain(BOOK, s, float(r["price"]), sl, tp,
+                                                    f=fund_rows.get(r["ticker"]),
+                                                    falling=scan.get("market_falling"), reviews=reviews)))
 st.caption(ui.DISCLAIMER)
 # Record the shown calls in the lab ledger once per session (deduped per day anyway).
 if not st.session_state.get("_lab_logged"):
