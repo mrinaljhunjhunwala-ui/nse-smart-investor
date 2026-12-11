@@ -41,6 +41,7 @@ class Book:
     stop_pct: float | None = None
     target_pct: float | None = None
     trail_pct: float | None = None
+    trail_after_pct: float | None = None   # the trailing stop only starts once a close is this far up
     max_sessions: int | None = None
     fade_below: float | None = None
     exit_stage4: bool = False
@@ -81,6 +82,18 @@ BOOKS = (
           "(lab score 70+, uptrend), aims for +7%, cuts at -4%, and sells after 5 sessions whatever "
           "happens.",
           min_score=70, actions=(), hunter=True, stop_pct=0.04, target_pct=0.07, max_sessions=5),
+    # The owner's own 56 paper trades: 34 were up 10%+ at some point, yet the average ended +0.85%
+    # (average best point +17%). These two test keeping that 10%.
+    _book("tp10", "Take profit at +10%",
+          "Buys a lab score of 85+ in an uptrend and sells as soon as it is 10% up. Cuts at 7% down, "
+          "and sells after 60 sessions whatever happens. Tests banking the 10% that most of your own "
+          "paper trades reached and then gave back.",
+          min_score=85, stop_pct=0.07, target_pct=0.10, max_sessions=60),
+    _book("lock10", "Lock in after +10%",
+          "Same buys. Nothing sells it until it closes 10% up; from then on it sells if it falls 5% "
+          "below its best close since buying. A hard stop 10% below the buy price and a 120-session "
+          "limit apply all along. Tests letting winners run once they have shown a 10% gain.",
+          min_score=85, stop_pct=0.10, trail_pct=0.05, trail_after_pct=0.10, max_sessions=120),
 )
 CONTROL = BOOKS[0]
 
@@ -176,11 +189,14 @@ def exit_on_bar(book: Book, trade: dict, bar, today: _dt.date, score: dict | Non
     """(price, plain reason) to close an open trade on today's daily bar, or None to hold.
 
     score: today's lab score dict for the stock (None if it was not scanned).
-    high_since: highest close from entry to yesterday (only the trailing stop uses it)."""
+    high_since: highest close from entry to yesterday (only the trailing stop uses it; with
+    trail_after_pct it starts once that close is trail_after_pct above the entry price)."""
     o, h, lo, c = (float(bar[k]) for k in ("Open", "High", "Low", "Close"))
     sl, tp = _num(trade.get("sl")), _num(trade.get("tp"))
     word = "stop"
-    if book.trail_pct and high_since:
+    entry = _num(trade.get("price"))
+    armed = not book.trail_after_pct or bool(entry and high_since and high_since >= entry * (1 + book.trail_after_pct))
+    if book.trail_pct and high_since and armed:
         trail = round(high_since * (1 - book.trail_pct), 2)
         if sl is None or trail > sl:
             sl, word = trail, f"trailing stop ({book.trail_pct:.0%} under the best close)"
