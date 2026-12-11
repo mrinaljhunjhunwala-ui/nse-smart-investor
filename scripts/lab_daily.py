@@ -52,7 +52,8 @@ _BUY = B.BUYS
 
 def _fetch(ticker: str):
     from data.fetcher import fetch_single
-    return fetch_single(ticker, period="1y", interval="1d")
+    # 2y, not 1y: the score's 12-month strength term needs 253+ bars (a year is ~248)
+    return fetch_single(ticker, period="2y", interval="1d")
 
 
 def _bar_on(bars, day: _dt.date):

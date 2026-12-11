@@ -334,3 +334,15 @@ def test_review_labels_closed_book_trades_once():
     assert (rec["label"], rec["band"], rec["market"], rec["book"], rec["ticker"]) == (
         "right", "90+", "falling", "fade15", "R.NS")
     assert ld.review_trades(TUE, lambda t: _bars(TUE)) == {}       # a final label is not redone
+
+
+def test_history_long_enough_for_12_month_strength(monkeypatch):
+    """The 10-year replay scored 3/6/12-month strength; 1y of bars (~248) silently dropped the 12-month term."""
+    import data.fetcher
+    from lab_app import common
+    seen = []
+    monkeypatch.setattr(data.fetcher, "fetch_single",
+                        lambda t, period="1y", interval="1d": seen.append(period) or _bars(MON, n=300))
+    ld._fetch("X.NS")
+    common._fetch_one("X.NS")
+    assert seen == ["2y", "2y"]

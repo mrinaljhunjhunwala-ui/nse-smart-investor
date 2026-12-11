@@ -129,7 +129,7 @@ def _histories(tickers: tuple) -> dict:
 def _fetch_one(t: str):
     from data.fetcher import fetch_single
     try:
-        df = fetch_single(t, period="1y")
+        df = fetch_single(t, period="2y")   # 12-month strength term needs 253+ bars (a year is ~248)
     except Exception:
         return None
     return df if df is not None and not df.empty and "Close" in df else None
