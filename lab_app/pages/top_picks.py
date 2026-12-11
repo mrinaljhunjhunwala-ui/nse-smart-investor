@@ -21,6 +21,10 @@ if not picks:
     st.info("No BUY calls from the lab score today.")
     st.stop()
 st.markdown(ui.LEGEND)
+show_basics = st.toggle("Show company basics (profit, sales, debt, price vs earnings)", value=False,
+                        help="Looked up from Yahoo / Screener.in; the first look can take about 30 seconds. "
+                             "Shown for information only: the lab score does not use them.")
+basics = c.company_basics(tuple(r["ticker"] for r in picks)) if show_basics else {}
 recs = []
 for r in picks:
     s = r["score"]
@@ -29,6 +33,8 @@ for r in picks:
            "Score": s.get("total"), "Price ₹": round(r["price"], 2)}
     rec.update({lab: parts.get(k) for k, lab in ui.PARTS})
     rec["Why"] = ui.one_reason(s)
+    if show_basics:
+        rec["Company basics"] = basics.get(r["ticker"], "No company data")
     recs.append(rec)
 bar = st.column_config.ProgressColumn
 cfg = {"Score": bar("Score /100", min_value=0, max_value=100, format="%d")}
@@ -40,6 +46,8 @@ for r in picks:
     with st.expander(f"{ui.name(r['ticker'])} — {s.get('action')} · {s.get('total')}/100"):
         parts = s.get("parts", {})
         st.caption(" · ".join(f"{lab} {parts.get(k, '—')}/20" for k, lab in ui.PARTS))
+        if show_basics:
+            st.caption("Company basics: " + basics.get(r["ticker"], "No company data"))
         for reason in s.get("reasons", []) or ["No reason recorded."]:
             st.markdown(f"- {reason}")
 st.caption(ui.DISCLAIMER)

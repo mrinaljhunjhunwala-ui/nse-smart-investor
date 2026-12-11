@@ -154,3 +154,25 @@ def test_main_store_unchanged_without_lab():
     # Main app never calls enable_lab_storage: default path/URL function untouched.
     assert not os.path.basename(trade_store._SQLITE_PATH).startswith("lab_")
     assert not getattr(trade_store._database_url, "_lab", False)
+
+
+def test_basics_line_banks_get_roe_and_pb_only():
+    from datetime import date
+
+    from analysis.fundamentals.models import (BalanceSheet, CompanyFundamentals, FiscalPeriod,
+                                              IncomeStatement, RatioSnapshot)
+    from lab_app.common import basics_line
+
+    def per(y):
+        return FiscalPeriod(period_end=date(y, 3, 31), fiscal_year=y, period_type="annual")
+    cf = CompanyFundamentals(
+        symbol="X.NS", company_name="X Ltd",
+        income_statements=[IncomeStatement(period=per(2026), revenue=120.0, net_income=24.0),
+                           IncomeStatement(period=per(2025), revenue=100.0, net_income=20.0)],
+        balance_sheets=[BalanceSheet(period=per(2026), total_equity=100.0, total_debt=50.0),
+                        BalanceSheet(period=per(2025), total_equity=100.0, total_debt=40.0)],
+        ratios=RatioSnapshot(pe=30.0, pb=2.5))
+    assert basics_line(cf, "IT") == "ROE 24% · Sales +20% · Profit +20% · Debt/Equity 0.5 · P/E 30"
+    bank = basics_line(cf, "Banking")
+    assert bank == "ROE 24% · P/B 2.5" and "Debt" not in bank
+    assert basics_line(None, "IT") == "No company data"

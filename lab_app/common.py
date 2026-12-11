@@ -215,6 +215,59 @@ def score_table(rows: list) -> pd.DataFrame:
     return pd.DataFrame(recs)
 
 
+# ── company basics (show only; the lab score does not use them) ───────────────
+
+def _yoy(cf, attr: str):
+    """Latest annual value vs the year before, in %; None when not comparable."""
+    pts = [(s.period.period_end, getattr(s, attr)) for s in cf.income_statements
+           if s.period and getattr(s, attr) is not None]
+    pts.sort()
+    if len(pts) < 2 or pts[-2][1] <= 0 or not 270 <= (pts[-1][0] - pts[-2][0]).days <= 460:
+        return None
+    return (pts[-1][1] / pts[-2][1] - 1) * 100
+
+
+def basics_line(cf, sector) -> str:
+    """One plain line of company basics. Banks / NBFCs / insurers: ROE + P/B only (rule 3)."""
+    from analysis.fundamentals import analytics as an
+    from analysis.sector_classification import classify_sector, shows_roce_and_leverage
+    if cf is None or not cf.has_any_data():
+        return "No company data"
+    ratios = cf.ratios
+    roe = an.roe(cf).value
+    bits = [f"ROE {roe:.0f}%" if roe is not None else None]
+    if not shows_roce_and_leverage(classify_sector(sector, name=cf.company_name)):
+        pb = ratios.pb if ratios else None
+        bits.append(f"P/B {pb:.1f}" if pb else None)
+    else:
+        sales, profit = _yoy(cf, "revenue"), _yoy(cf, "net_income")
+        de = an.debt_to_equity(cf).value
+        pe = ratios.pe if ratios else None
+        bits += [f"Sales {sales:+.0f}%" if sales is not None else None,
+                 f"Profit {profit:+.0f}%" if profit is not None else None,
+                 f"Debt/Equity {de:.1f}" if de is not None else None,
+                 f"P/E {pe:.0f}" if pe else None]
+    bits = [b for b in bits if b]
+    return " · ".join(bits) if bits else "No company data"
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def company_basics(tickers: tuple) -> dict:
+    """ticker -> basics line. Yahoo, then Screener.in (throttled), cached a day."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from analysis.fundamentals.service import default_service
+    from data.universe import get_sector
+
+    def one(t):
+        try:
+            return basics_line(default_service().get_fundamentals(t), get_sector(t))
+        except Exception:
+            return "No company data"
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        return dict(zip(tickers, ex.map(one, tickers)))
+
+
 def log_lab_calls(rows: list) -> int:
     """Record the shown picks in the (lab) ledger so Calibration can grade them."""
     from types import SimpleNamespace
