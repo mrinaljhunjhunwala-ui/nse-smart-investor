@@ -30,8 +30,11 @@ written down before any trade happens. Every weekday after the market closes, th
 3. sells when the book's rules say so (for example a *stop*: sell if the price falls a set amount below
    what was paid; a *target*: sell once it rises a set amount).
 
-No real money moves. Every book gets the same ₹10 lakh and at most 20 stocks at a time (about ₹50,000
-each), so the books can be compared fairly. Each trade keeps its reasons: open "Why" under a book.
+No real money moves. Every book gets the same ₹10 lakh, so the books can be compared fairly. Most hold
+at most 20 stocks at a time (about ₹50,000 each). The three books from the big-winner study copy that
+study's rules exactly: they hold 5 or 10 Nifty 500 stocks (the book's value split 5 or 10 ways), buy only
+after the close on the first trading day of each month, and check their "trend faded" exit once a week.
+Each trade keeps its reasons: open "Why" under a book.
 
 **What the numbers mean**
 - **Every profit and loss here is after charges, before tax.** Tax is shown apart as an estimate.
@@ -84,7 +87,7 @@ def _why(t: dict, book) -> str:
            else f"**Why bought:** {t.get('reason') or 'no reason recorded'}"]
     out.append(ex.to_markdown(ex.explain(book, (w or {}).get("score"), float(t["price"]), t.get("sl"), t.get("tp"),
                                          t.get("quantity"), (w or {}).get("fundamentals"), ex.market_of(w),
-                                         reviews.values())))
+                                         reviews.values(), (w or {}).get("study"))))
     if w:
         fl = w.get("filled") or {}
         out.append(f"**Bought** at the open on {fl.get('date')} for {_rs(fl.get('price'))} "

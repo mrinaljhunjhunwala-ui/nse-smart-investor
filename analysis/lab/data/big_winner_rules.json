@@ -1,0 +1,245 @@
+{
+  "_about": "Big-winner study (11-12 Dec 2026), report studies/BIG_WINNERS_2026-12.md. Exact rules for lab ghost books. Paper trading only. Numbers are 10-year replay results on Nifty 500 members (point-in-time), next-open entry, Indian delivery charges in, before tax. They are past results, not promises.",
+  "common": {
+    "universe": "Nifty 500 members on the signal date (point-in-time list, research/lab_replay.py --pit)",
+    "signal_time": "after the close of the first trading day of each calendar month (refill free slots); fade checks weekly",
+    "entry": "buy at the next trading day's open; skip a stock whose entry day has High == Low (locked at a price band); whole shares only",
+    "position_size": "book value / N at the time of buying; a held stock is not topped up",
+    "rs_pct": "analysis/lab/score100.cross_sectional_rs: percentile 0-100 of 0.4*63d + 0.3*126d + 0.3*252d return among the universe",
+    "stage": "analysis/lab/score100._trend_stage: 2 = close above its 200-day average and that average higher than 20 trading days ago",
+    "lab_score": "analysis/lab/score100.score_stock_100 total (0-100)",
+    "fundamentals": {
+      "source": "Screener.in company page (consolidated, else standalone); annual columns only, TTM ignored",
+      "usable_from": "annual figures: financial-year end + 90 days; treat as missing once more than FY end + 575 days old",
+      "sales_growth_pct": "(Sales this FY / Sales previous FY - 1) * 100, previous FY > 0",
+      "op_profit_growth_pct": "Screener 'Operating Profit' (sales - expenses, before other income; ~EBITDA) this FY vs previous FY, previous FY > 0",
+      "roe_pct": "Net Profit this FY / average of (Equity Capital + Reserves) at this and previous FY end * 100",
+      "margin_change_pts": "OPM % this FY - OPM % previous FY",
+      "financials": "banks / NBFCs / insurers (analysis/sector_classification.classify_sector(...).is_financial, or a balance sheet with Deposits) are NOT eligible for rules 1-2: their sales/margin/ROCE/D-E lines do not apply; judge them on P/B + ROE only"
+    },
+    "fade_exit": "on each weekly check: sell at that day's close if lab score < 40, or stage == 4, or the stock has left the Nifty 500 list",
+    "max_hold_trading_days": 120,
+    "charges_model": "STT 0.1% each side; NSE Rs 307/crore each side (NSE/FA/73061, from 1 Mar 2026); SEBI Rs 10/crore; stamp 0.015% on buys; GST 18% on brokerage+exchange+SEBI; brokerage min(Rs 20, 0.1%) per order; DP Rs 23.6 per stock per sell day",
+    "tax_note": "STCG 20% + 4% cess on each financial year's net realised gain (Income-tax Act 2025 s.196, earlier 1961 Act s.111A as amended 23 Jul 2024); not in the headline numbers"
+  },
+  "rules": [
+    {
+      "id": "cupid_type_v1",
+      "name": "Strong business + strong price (Cupid-type)",
+      "chosen_how": "stated in advance from the owner's description, not data-mined",
+      "entry_conditions": {
+        "non_financial": true,
+        "sales_growth_pct_min": 20,
+        "op_profit_growth_pct_min": 20,
+        "roe_pct_min": 15,
+        "margin_change_pts_min": 0,
+        "rs_pct_min": 90,
+        "stage": 2
+      },
+      "rank_by": "rs_pct, highest first",
+      "N": 5,
+      "exit": "fade_exit or max_hold_trading_days; no profit target",
+      "stop": "none (a -15% stop from entry cut yearly return from ~28% to ~15% in the replay)",
+      "replay_book_N5_fade": {
+        "yearly_before_tax_pct": 28.4,
+        "fit_2018_22": 27.2,
+        "test_2023_26": 30.1,
+        "avg_month_pct": 2.3,
+        "median_month_pct": 1.6,
+        "months_above_7pct": 27.1,
+        "months_above_30pct": 0.0,
+        "worst_month_pct": -19.4,
+        "max_fall_from_peak_pct": -35.5,
+        "charges_pct_of_start_per_year": 2.5
+      },
+      "per_signal_20d": {
+        "fit": "+20% in a month 9.8%, -10% 11.9%, vs average stock +1.69%",
+        "test": "+20% 8.6%, -10% 15.6%, vs average stock +0.97% (t 2.0)"
+      },
+      "picks_per_month_typical": "about 5-7 stocks pass in an average week (2023-26)"
+    },
+    {
+      "id": "momentum_growth_v1",
+      "name": "Doubled in a year + growing operating profit",
+      "chosen_how": "best family in a search of 6,592 rules on 2017-22, then checked unchanged on 2023-26",
+      "entry_conditions": {
+        "non_financial": true,
+        "rs_pct_min": 90,
+        "return_252d_pct_min": 100,
+        "op_profit_growth_pct_min": 20
+      },
+      "rank_by": "rs_pct, highest first",
+      "N": 5,
+      "exit": "fade_exit or max_hold_trading_days; no profit target",
+      "stop": "none",
+      "replay_book_N5_fade": {
+        "yearly_before_tax_pct": 26.9,
+        "fit_2018_22": 26.4,
+        "test_2023_26": 27.5,
+        "avg_month_pct": 2.3,
+        "median_month_pct": 2.9,
+        "months_above_7pct": 27.1,
+        "months_above_30pct": 0.0,
+        "worst_month_pct": -21.8,
+        "max_fall_from_peak_pct": -45.2,
+        "charges_pct_of_start_per_year": 2.4
+      },
+      "per_signal_20d": {
+        "fit": "+20% in a month 11.1%, -10% 15.7%, vs average stock +3.35%",
+        "test": "+20% 10.1%, -10% 17.7%, vs average stock +1.41% (t 3.1)"
+      },
+      "warning": "results swing with N (N=3: 30% a year but 22% in 2023-26 and 13% with monthly selling); data-mined, so expect less"
+    },
+    {
+      "id": "lab_top_rising_v1",
+      "name": "Lab score 85+ only when the market is rising (control book)",
+      "chosen_how": "existing lab rule plus the 'no new buys in falling markets' idea from the 11 Dec replay",
+      "entry_conditions": {
+        "lab_score_min": 85,
+        "nifty50_above_200dma": true
+      },
+      "rank_by": "lab_score, highest first",
+      "N": 10,
+      "exit": "monthly: sell at the next month's first open unless still in the top N; no stop, no target",
+      "replay_book_N10_monthly": {
+        "yearly_before_tax_pct": 13.4,
+        "fit_2018_22": 11.3,
+        "test_2023_26": 16.1,
+        "median_month_pct": 0.0,
+        "avg_month_pct": 1.1,
+        "worst_month_pct": -14.9,
+        "max_fall_from_peak_pct": -34.6,
+        "charges_pct_of_start_per_year": 7.1
+      },
+      "note": "about the same yearly return as plain lab top 10 (14.5%) with a smaller worst fall (-35% vs -43%); months in cash count as 0"
+    }
+  ],
+  "yardsticks_same_period": {
+    "average_nifty500_stock": {
+      "yearly_pct": 10.9,
+      "median_month_pct": 1.26,
+      "months_above_7pct": 15.9,
+      "worst_month_pct": -29.4
+    },
+    "nifty50_index": {
+      "yearly_pct": 10.8,
+      "median_month_pct": 1.1,
+      "worst_month_pct": -23.2,
+      "max_fall_from_peak_pct": -38.4
+    }
+  },
+  "exit_variants_tested": {
+    "_note": "per trade, lab top 10 / momentum_growth top 10 each week, next-open entry, Rs 20,000 per trade, charges in; avg net % per trade and per 21 trading days invested. Fill rule: stop sells at min(open, stop), target/half at max(open, level) (a resting order); trail level = highest close x (1 - trail%), set after each close; fade/120d exits at the close.",
+    "hold_till_fade": {
+      "def": "fade_exit or 120 trading days",
+      "lab": [
+        9.51,
+        1.87
+      ],
+      "momentum_growth": [
+        13.51,
+        2.81
+      ]
+    },
+    "hold_till_fade_stop15": {
+      "def": "plus stop at entry x 0.85",
+      "lab": [
+        6.48,
+        1.74
+      ],
+      "momentum_growth": [
+        9.51,
+        2.99
+      ]
+    },
+    "tp7_stop7": {
+      "def": "target entry x 1.07, stop entry x 0.93, else fade/120d",
+      "lab": [
+        -0.46,
+        -0.88
+      ],
+      "momentum_growth": [
+        -0.46,
+        -1.39
+      ]
+    },
+    "tp10_stop7": {
+      "def": "target x 1.10, stop x 0.93",
+      "lab": [
+        -0.18,
+        -0.26
+      ],
+      "momentum_growth": [
+        -0.18,
+        -0.42
+      ]
+    },
+    "tp15_stop7": {
+      "def": "target x 1.15, stop x 0.93",
+      "lab": [
+        0.34,
+        0.37
+      ],
+      "momentum_growth": [
+        0.32,
+        0.55
+      ]
+    },
+    "trail5_after10_stop7": {
+      "def": "stop x 0.93; once a close >= entry x 1.10, trail 5% below highest close",
+      "lab": [
+        0.36,
+        0.38
+      ],
+      "momentum_growth": [
+        0.51,
+        0.82
+      ]
+    },
+    "trail8_after10_stop7": {
+      "def": "as above, trail 8%",
+      "lab": [
+        0.27,
+        0.25
+      ],
+      "momentum_growth": [
+        1.34,
+        1.76
+      ]
+    },
+    "half10_trail8_stop7": {
+      "def": "stop x 0.93; sell half at entry x 1.10, then trail the rest 8% below highest close",
+      "lab": [
+        -0.07,
+        -0.07
+      ],
+      "momentum_growth": [
+        0.42,
+        0.6
+      ]
+    },
+    "trail15_after20_stop15": {
+      "def": "stop x 0.85; once a close >= entry x 1.20, trail 15% below highest close",
+      "lab": [
+        4.15,
+        1.35
+      ],
+      "momentum_growth": [
+        5.83,
+        2.53
+      ]
+    },
+    "tp10_no_stop": {
+      "def": "target x 1.10, else fade/120d",
+      "lab": [
+        2.38,
+        1.13
+      ],
+      "momentum_growth": [
+        1.52,
+        0.9
+      ]
+    },
+    "verdict": "keep hold_till_fade for the main ghost books; if a profit-taking book is wanted for comparison, use trail15_after20_stop15; avoid -7% stops"
+  }
+}

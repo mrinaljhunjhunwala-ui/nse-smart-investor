@@ -92,6 +92,30 @@ def test_live_record_after_20_trades():
     assert "The lab's own 20 finished trades like this: 100% beat" in ex.sure(87, False, [one] * 20)[1]
 
 
+def test_study_books_quote_their_own_replay_result():
+    for key, yearly in (("quality", "+28.4% a year"), ("growth", "+26.9% a year"), ("rising", "+13.4% a year")):
+        sure = ex.explain(BOOK[key], SCORE, 100.0)["sure"]
+        assert yearly in sure[0] and "against +10.9% for the average Nifty 500 stock" in sure[0]
+        assert sure[0].endswith("Past results, not a promise.") and not any("picks scoring" in x for x in sure)
+    assert "held till the trend fades" in ex.sure(87, False, None, BOOK["quality"])[0]
+    assert "picked again each month" in ex.sure(87, False, None, BOOK["rising"])[0]
+    assert "expect less live" in ex.sure(87, False, None, BOOK["growth"])[0]
+    rec = {"book": "quality", "avg_pct": 1.0, "net_pct": 4.0, "label": "right"}
+    assert "The book's own 20 finished trades: 100% beat" in ex.sure(87, False, [rec] * 20, BOOK["quality"])[1]
+    assert len(ex.sure(87, False, [dict(rec, book="growth")] * 20, BOOK["quality"])) == 1   # other book's trades
+
+
+def test_study_books_exit_wording():
+    wrong = ex.wrong_if(BOOK["quality"], 100.0, None)
+    assert "it leaves the Nifty 500 list (checked on the week's last trading day)" in wrong
+    assert "the trend turns down (stage 4, checked on the week's last trading day)" in wrong
+    assert any("no longer among the top 10, or Nifty is under its 200-day average: sold at the next open" in x
+               for x in ex.wrong_if(BOOK["rising"], 100.0, None))
+    assert "picked again each month" in ex.sell(BOOK["rising"], 100.0, None, None)[0]
+    assert ex.why_now(SCORE, None, {"rs_pct": 96.0, "ret_252": 120.0, "rule": "x"})[-1] == (
+        "strength rank among Nifty 500 stocks 96/100, 1-year price change +120%")
+
+
 def test_parse_why_and_market():
     assert ex.parse_why('Auto: {"market": "Nifty below its 200-day average (falling market)"}') == {
         "market": "Nifty below its 200-day average (falling market)"}

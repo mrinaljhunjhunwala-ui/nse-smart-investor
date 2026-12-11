@@ -29,9 +29,17 @@ class Book:
     min_score: float = 0.0
     actions: tuple = BUYS         # lab actions allowed in; () = any action
     stage2: bool = True
-    quality: bool = False         # needs strong company numbers (fundamentals.quality_check)
     hunter: bool = False          # needs a breakout today or strong momentum
     falling_strong_only: bool = False   # Nifty under its 200-day average: STRONG BUY only
+    # Study books (big-winner study, data/big_winner_rules.json): Nifty 500 members only, new buys
+    # only after the close of a month's first trading day, slot = book value / max_open, the
+    # fade exit (and leaving the Nifty 500) checked on the week's last trading day.
+    study: str | None = None      # the rule id in the study file
+    needs: tuple = ()             # ((feature, minimum), ...): company numbers or row["study"] features
+    non_financial: bool = False   # banks / NBFCs / insurers cannot pass (sales / margins do not apply)
+    rank_by: str = "score"        # "score" (lab score) or "rs_pct" (strength rank among the Nifty 500)
+    rising_only: bool = False     # no buys while Nifty is under its 200-day average
+    repick: bool = False          # monthly: what is no longer in the top max_open sells at the next open
     # sizing: risk_pct of CAPITAL on the stop distance, at most one slot (CAPITAL / max_open)
     risk_pct: float = 0.01
     max_open: int = 20
@@ -70,13 +78,33 @@ BOOKS = (
     _book("fade", "Hold till fade, no stop",
           "Same as the book above but with no 15% stop. Replay: +4.2% a trade better than the average "
           "stock, ahead in 8 of 10 years, but the worst trades fall much further.", **_FADE),
-    _book("quality", "Quality momentum",
-          "Strong company plus strong price: return on equity 15%+, sales and operating profit up 15%+ "
-          "on last year (banks / NBFCs / insurers: ROE 12%+ and price-to-book 4 or less), lab score 70+ "
-          "and an uptrend. Exits like 'Hold till fade + 15% stop'. Placeholder numbers until the "
-          "big-winner study delivers its own.",
-          min_score=70, actions=(), quality=True, stop_pct=0.15, max_sessions=120, fade_below=40,
-          exit_stage4=True),
+    # account / keys kept from the placeholder version of this book (11 Dec 2026)
+    Book("quality", "Quality momentum (Cupid-type)",
+         "The big-winner study's 'strong business + strong price' rule, set in advance from your "
+         "description: sales and operating profit up 20%+ on last year, return on equity 15%+, operating "
+         "margin not lower than last year (banks / NBFCs / insurers cannot pass), price stronger than 90% "
+         "of Nifty 500 stocks and an uptrend. Holds the 5 strongest, ₹10 lakh split 5 ways; empty slots "
+         "are filled once a month. Sells when the score fades below 40 or the trend turns down (checked "
+         "weekly), or after 120 sessions. No stop. Replay: +28% a year before tax.",
+         account="Lab: Quality momentum", strategy="Lab book: quality", orders_key="lab_book_orders:quality",
+         study="cupid_type_v1", actions=(), non_financial=True, rank_by="rs_pct", max_open=5,
+         needs=(("sales_yoy", 20), ("op_yoy", 20), ("roe", 15), ("op_margin_chg", 0), ("rs_pct", 90)),
+         max_sessions=120, fade_below=40, exit_stage4=True),
+    _book("growth", "Price doubled + profit growing",
+          "The best rule from the big-winner study's search: a price at least doubled in a year, stronger "
+          "than 90% of Nifty 500 stocks, and operating profit up 20%+ on last year (banks / NBFCs / "
+          "insurers cannot pass). Holds the 5 strongest, filled once a month; same exits as the Cupid-type "
+          "book, no stop. Replay: +27% a year before tax, but it was picked from 6,592 rules, so expect less.",
+          study="momentum_growth_v1", actions=(), stage2=False, non_financial=True, rank_by="rs_pct",
+          max_open=5, needs=(("rs_pct", 90), ("ret_252", 100), ("op_yoy", 20)),
+          max_sessions=120, fade_below=40, exit_stage4=True),
+    _book("rising", "Lab top 10, rising market only",
+          "The 10 highest lab scores of 85+ among Nifty 500 stocks, picked again on the first trading day "
+          "of each month: whatever has dropped out of the top 10 is sold at the next open. While Nifty is "
+          "under its 200-day average it buys nothing and sells everything (cash). No stop, no target. "
+          "Replay: +13% a year before tax, with a smaller worst fall than the plain lab top 10.",
+          study="lab_top_rising_v1", min_score=85, actions=(), stage2=False, rising_only=True, repick=True,
+          max_open=10),
     _book("hunter", "Weekly 7% hunter",
           "Tests the +30%-a-month goal head on: buys the day's breakouts and strongest-momentum names "
           "(lab score 70+, uptrend), aims for +7%, cuts at -4%, and sells after 5 sessions whatever "
@@ -102,18 +130,41 @@ def _breakout(row: dict):
     return next((b for b in row.get("buckets") or [] if b.get("bucket") == "breakout"), None)
 
 
-def entry_rule(book: Book, row: dict, f: dict | None = None, falling: bool = False) -> str | None:
-    """The plain-words rule that lets this scan row into the book, or None."""
+NEED_WORDS = {"sales_yoy": ("sales growth", "{:+.0f}%"), "op_yoy": ("operating profit growth", "{:+.0f}%"),
+              "roe": ("ROE", "{:.0f}%"), "op_margin_chg": ("operating margin change", "{:+.1f} points"),
+              "rs_pct": ("strength rank among Nifty 500 stocks", "{:.0f}/100"),
+              "ret_252": ("1-year price change", "{:+.0f}%")}
+
+
+def entry_rule(book: Book, row: dict, f: dict | None = None, falling: bool = False,
+               day: _dt.date | None = None) -> str | None:
+    """The plain-words rule that lets this scan row into the book, or None.
+
+    Study books also need row["n500"] (a Nifty 500 member today) and, for their needs,
+    row["study"] = {"rs_pct", "ret_252"}; day checks the company numbers are recent (fundamentals.usable)."""
     s = row["score"]
     total, action, stage = float(s.get("total") or 0), s.get("action"), s.get("stage")
     strong_only = falling and book.falling_strong_only
     allowed = ("STRONG BUY",) if strong_only else book.actions
     if (allowed and action not in allowed) or total < book.min_score or (book.stage2 and stage != 2):
         return None
+    if (book.study and not row.get("n500")) or (book.rising_only and falling):
+        return None
     bits = [f"lab score {total:.0f}" + (f" (needs {book.min_score:.0f}+)" if book.min_score else ""),
             f"action {action}", "stage 2 uptrend" if stage == 2 else f"stage {stage}"]
     if strong_only:
         bits.append("falling market, so STRONG BUY only")
+    if book.rising_only:
+        bits.append("rising market (Nifty above its 200-day average)")
+    if book.non_financial and (not f or f.get("financial") or (day and not fund.usable(f, day))):
+        return None
+    have = {**(f or {}), **(row.get("study") or {})}
+    for key, lo in book.needs:
+        v = have.get(key)
+        if v is None or v < lo:
+            return None
+        label, fmt = NEED_WORDS[key]
+        bits.append(f"{label} {fmt.format(v)} (needs {fmt.format(lo)} or more)")
     if book.hunter:
         brk, mom = _breakout(row), (s.get("parts") or {}).get("momentum")
         if brk:
@@ -122,24 +173,24 @@ def entry_rule(book: Book, row: dict, f: dict | None = None, falling: bool = Fal
             bits.append(f"momentum {mom:.0f}/20 (needs {HUNTER_MOMENTUM:.0f}+)")
         else:
             return None
-    if book.quality:
-        ok, why = fund.quality_check(f)
-        if not ok:
-            return None
-        bits.append(f"strong company numbers: {why}")
     return "; ".join(bits)
 
 
 def rank(book: Book, row: dict) -> tuple:
-    """Best first (sort descending): hunter = breakouts, then momentum; others = lab score."""
+    """Best first (sort descending): hunter = breakouts, then momentum; study rank_by rs_pct =
+    strength among the Nifty 500; others = lab score."""
     s = row["score"]
     if book.hunter:
         return (_breakout(row) is not None, (s.get("parts") or {}).get("momentum") or 0, s.get("total") or 0)
+    if book.rank_by == "rs_pct":
+        return ((row.get("study") or {}).get("rs_pct") or 0,)
     return (s.get("total") or 0,)
 
 
-def size(book: Book, price: float, atr: float | None = None, capital: float = CAPITAL) -> dict | None:
-    """Shares to buy: risk_pct of the capital over the stop distance, at most one slot (capital / max_open)."""
+def size(book: Book, price: float, atr: float | None = None, capital: float = CAPITAL,
+         cash: float | None = None) -> dict | None:
+    """Shares to buy: risk_pct of the capital over the stop distance, at most one slot (capital / max_open).
+    Study books pass capital = the book's value now and cash = what one more slot may spend."""
     if book.stop_atr:
         if not atr:
             return None
@@ -149,6 +200,8 @@ def size(book: Book, price: float, atr: float | None = None, capital: float = CA
     if price <= 0 or (dist and price - dist <= 0):
         return None
     risk, slot = capital * book.risk_pct, capital / book.max_open
+    capped = cash is not None and cash < slot
+    slot = min(slot, cash) if capped else slot
     by_risk, by_slot = (risk / dist if dist else float("inf")), slot / price
     qty = int(min(by_risk, by_slot))
     if qty < 1:
@@ -157,6 +210,10 @@ def size(book: Book, price: float, atr: float | None = None, capital: float = CA
         how = (f"Risk ₹{risk:,.0f} ({book.risk_pct:.0%} of ₹{capital / 1e5:g} lakh) ÷ ₹{dist:,.2f} to the stop = "
                f"{by_risk:,.0f} shares; one slot is at most ₹{slot:,.0f} = {by_slot:,.0f} shares; "
                f"bought the smaller: {qty}")
+    elif book.study:
+        how = (f"No stop in this book, so one slot: book value ₹{capital:,.0f} ÷ {book.max_open}"
+               + (f", but only ₹{slot:,.0f} of cash is left for it" if capped else f" = ₹{slot:,.0f}")
+               + f"; ÷ ₹{price:,.2f} = {qty} shares")
     else:
         how = f"No stop in this book, so one slot: ₹{slot:,.0f} ÷ ₹{price:,.2f} = {qty} shares"
     plan = {"qty": qty, "ref_close": round(price, 2), "risk_rs": round(risk) if dist else None,
@@ -185,12 +242,14 @@ def _num(x):
 
 
 def exit_on_bar(book: Book, trade: dict, bar, today: _dt.date, score: dict | None = None,
-                high_since: float | None = None):
+                high_since: float | None = None, week_end: bool = True, member: bool = True):
     """(price, plain reason) to close an open trade on today's daily bar, or None to hold.
 
     score: today's lab score dict for the stock (None if it was not scanned).
     high_since: highest close from entry to yesterday (only the trailing stop uses it; with
-    trail_after_pct it starts once that close is trail_after_pct above the entry price)."""
+    trail_after_pct it starts once that close is trail_after_pct above the entry price).
+    week_end / member: study books check the fade and Nifty 500 membership only on the week's
+    last trading day (member: the stock is still in the Nifty 500 list)."""
     o, h, lo, c = (float(bar[k]) for k in ("Open", "High", "Low", "Close"))
     sl, tp = _num(trade.get("sl")), _num(trade.get("tp"))
     word = "stop"
@@ -213,6 +272,10 @@ def exit_on_bar(book: Book, trade: dict, bar, today: _dt.date, score: dict | Non
         entered = _dt.date.fromisoformat(str(trade["timestamp"])[:10])
         if horizon_target_date(entered, book.max_sessions) <= today:
             return c, f"Time exit: held {book.max_sessions} sessions, sold at the close"
+    if book.study and not week_end:
+        return None
+    if book.study and book.fade_below is not None and not member:
+        return c, "Left the Nifty 500 list: sold at the close"
     s = score or {}
     if book.fade_below is not None and s.get("total") is not None and float(s["total"]) < book.fade_below:
         return c, f"Score faded to {float(s['total']):.0f}/100 (below {book.fade_below:.0f}): sold at the close"
@@ -227,9 +290,12 @@ def entry_why(book: Book, row: dict, rule: str, plan: dict, f: dict | None, fall
               day: _dt.date) -> dict:
     """Everything behind one entry, stored with the trade so the page can explain it."""
     s = row["score"]
-    return {"book": book.name, "rule": rule, "logged": day.isoformat(),
-            "score": {k: s.get(k) for k in ("total", "action", "stage", "parts", "reasons")},
-            "fundamentals": f,
-            "market": ("Nifty below its 200-day average (falling market)" if falling
-                       else "Nifty above its 200-day average (rising market)"),
-            "sizing": plan}
+    out = {"book": book.name, "rule": rule, "logged": day.isoformat(),
+           "score": {k: s.get(k) for k in ("total", "action", "stage", "parts", "reasons")},
+           "fundamentals": f,
+           "market": ("Nifty below its 200-day average (falling market)" if falling
+                      else "Nifty above its 200-day average (rising market)"),
+           "sizing": plan}
+    if book.study:
+        out["study"] = dict(row.get("study") or {}, rule=book.study)
+    return out
