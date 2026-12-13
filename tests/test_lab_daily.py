@@ -437,6 +437,24 @@ def test_monthly_repick_sells_the_dropouts_at_the_next_open(monkeypatch):
 
 
 
+def test_steady_rise_score_ranks_nifty500_members_and_feeds_its_book(monkeypatch):
+    import numpy as np
+    members = {f"N{i}.NS" for i in range(10)}
+    monkeypatch.setattr(ld, "nifty500", lambda: members)
+    rows = [dict(_row(f"N{i}.NS", "WATCH", 60), smooth=i / 10) for i in range(10)] + [
+        dict(_row("X.NS", "BUY", 99), smooth=0.99), dict(_row("N.NS", "BUY", 99), smooth=None)]
+    assert ld.add_score3([dict(r, score=dict(r["score"])) for r in rows], members) == 10
+    out = ld.run(today=FRI, history_fn=lambda t: _bars(FRI), scan_fn=_scan(rows))
+    assert out["score3"] == 10 and "score3" not in rows[10]["score"]          # X.NS: not a member
+    assert [r["score"]["score3"] for r in rows[:10]] == list(np.arange(10.0, 101.0, 10.0))
+    q = trade_store.kv_get("lab_book_orders:steady", [], user_id=ld.KV_USER)
+    assert out["orders"]["steady"] == 2 and [o["ticker"] for o in q] == ["N9.NS", "N8.NS"]   # 100 and 90
+    assert q[0]["why"]["rule"].startswith("steady-rise score 100") and q[0]["why"]["score"]["score3"] == 100.0
+    from lab_app import common
+    monkeypatch.setattr(common, "today_ist", lambda: FRI)
+    assert common.saved_scan()["rows"][9]["score"]["score3"] == 100.0           # Top Picks can show it
+
+
 # ── the main "Lab" account: the 13 Dec face-off winner, plus its winding-down old trades ──
 
 FRI = dt.date(2026, 12, 11)

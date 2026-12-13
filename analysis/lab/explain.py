@@ -137,6 +137,9 @@ def why_now(score: dict, f: dict | None = None, feats: dict | None = None) -> li
     out = [f"{_part_phrase(k, score.get('reasons') or [])} ({v:.0f}/20)" for k, v in top]
     if not out:
         out = ["no score parts recorded"]
+    if score.get("score3") is not None:
+        out.append(f"steady-rise score {float(score['score3']):.0f}/100 (how evenly it climbed over 6 months, "
+                   "ranked against the other Nifty 500 stocks)")
     bits = [f"{B.NEED_WORDS[k][0]} {B.NEED_WORDS[k][1].format(v)}" for k, v in (feats or {}).items()
             if k in B.NEED_WORDS and v is not None]
     if bits:
@@ -166,7 +169,7 @@ def wrong_if(book, entry: float, sl) -> list[str]:
     if book.trail_pct:
         out.append(_trail_text(book))
     if book.fade_below is not None:
-        out.append(f"the lab score falls below {book.fade_below:.0f}{weekly}")
+        out.append(f"the {B.SCORE_WORDS[book.score_key]} falls below {book.fade_below:.0f}{weekly}")
     if book.exit_stage4:
         out.append("the trend turns down (stage 4" + (", checked on the week's last trading day)" if weekly else ")"))
     if book.pit and book.fade_below is not None:

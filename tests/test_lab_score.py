@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from analysis.lab import classify, cross_sectional_rs, score_stock_100, sector_rs
 
@@ -124,3 +125,22 @@ def test_sector_rs_blend_in_rel_strength():
     assert alone == 16 and mixed["parts"]["rel_strength"] == 14   # 0.75*80 + 0.25*40 = 70 -> 14/20
     assert any("industry" in r for r in mixed["reasons"])
     assert score_stock_100(df, rs_pct=80, sector_rs_pct=float("nan"))["parts"]["rel_strength"] == 16
+
+
+def test_steady_rise_score_matches_the_faceoff_definition():
+    """sign(slope) x R² of a line through 126 days of log price, then a percentile among the day's stocks."""
+    from analysis.lab.score100 import smooth_trend, steady_rise_scores
+    rng = np.random.default_rng(1)
+    even = pd.Series(100 * np.exp(np.arange(200) * 0.002))
+    noisy = pd.Series(100 * np.exp(np.arange(200) * 0.002 + rng.normal(0, 0.03, 200)))
+    assert smooth_trend(even) == pytest.approx(1.0) and smooth_trend(even[::-1].reset_index(drop=True)) == \
+        pytest.approx(-1.0)
+    assert 0 < smooth_trend(noisy) < 0.9 and smooth_trend(even[:125]) is None
+    y = np.log(noisy.to_numpy()[-126:])                      # the face-off's own formula
+    x = np.arange(126.0) - 62.5
+    yc = y - y.mean()
+    assert smooth_trend(noisy) == pytest.approx(np.sign(x @ yc) * (x @ yc) ** 2 / ((x @ x) * (yc @ yc)))
+    assert smooth_trend(pd.concat([noisy, pd.Series([1e9])]).iloc[:-1]) == smooth_trend(noisy)   # no look-ahead
+    assert steady_rise_scores({"A": 0.9, "B": 0.1, "C": None, "D": -0.5}) == pytest.approx(
+        {"A": 100.0, "B": 200 / 3, "D": 100 / 3})
+    assert steady_rise_scores({}) == {}
