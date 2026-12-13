@@ -10,17 +10,17 @@ import streamlit as st  # noqa: E402
 from lab_app import common as c  # noqa: E402
 from lab_app import ui  # noqa: E402
 
-c.boot("Paper Trades (lab)")
+c.boot("Paper", "Trades", f"{c.today()} · the lab's main paper account, after charges, before tax")
 import trade_store as store  # noqa: E402
 
 ACCOUNT = "Lab"
 RULE = {"Lab main: fade15": "Hold till fade + 15% stop", "Lab app auto": "Old quick-trade rule (winding down)"}
-st.caption(ui.AUTO_NOTE + " Trades marked Auto were placed by the daily job.")
-st.markdown("**Since 14 Dec 2026 this account trades the rule that won the 13 Dec face-off:** once a week it buys "
-            "up to 10 Nifty 500 stocks with a lab score of 85+ in an uptrend, and holds each until the score "
-            "fades below 40, the trend turns down, the price falls 15% below the buy price, or 120 sessions "
-            "pass. Trades bought before then keep their old quick-trade exits until they close. The Experiments "
-            "page compares both rules side by side.")
+HOW = ("**Since 14 Dec 2026 this account trades the rule that won the 13 Dec face-off:** once a week it buys "
+       "up to 10 Nifty 500 stocks with a lab score of 85+ in an uptrend, and holds each until the score "
+       "fades below 40, the trend turns down, the price falls 15% below the buy price, or 120 sessions "
+       "pass. Trades bought before then keep their old quick-trade exits until they close. The Experiments "
+       "page compares both rules side by side.\n\n" + ui.AUTO_NOTE + " Trades marked Auto were placed by "
+       "the daily job.")
 try:
     df = store.load_by_account(ACCOUNT)
 except Exception as ex:
@@ -36,6 +36,8 @@ def _prep(d: pd.DataFrame) -> pd.DataFrame:
     d["Source"] = d["reason"].fillna("").str.startswith("Auto").map({True: "Auto", False: "Hand"})
     d["Stock"] = d["ticker"].map(ui.name)
     d["Rule"] = d["strategy"].map(RULE).fillna("By hand") if "strategy" in d else "—"
+    money = [k for k in ("price", "sl", "tp", "exit_price") if k in d]
+    d[money] = d[money].apply(pd.to_numeric, errors="coerce").round(2)
     return d
 
 
@@ -53,6 +55,7 @@ def _after_charges(d: pd.DataFrame) -> pd.DataFrame:
 
 if df is not None:
     if df.empty:
+        ui.how_it_works(HOW)
         st.info("No lab paper trades yet. The daily job will place them on its own.")
     else:
         df = _prep(df)
@@ -60,8 +63,10 @@ if df is not None:
         opened = df[df["status"] == "OPEN"]
         total = float(closed["pnl"].sum()) if len(closed) else 0.0
         win = f"{(closed['pnl'] > 0).mean() * 100:.0f}%" if len(closed) else "no closed trades yet"
-        ui.chips([("Open", len(opened)), ("Closed", len(closed)), ("Win rate", win),
-                  ("Total P&L ₹ (after charges, before tax)", f"{total:+,.0f}")])
+        ui.strip([("Open", len(opened), "trades now"), ("Closed", len(closed), "trades so far"),
+                  ("Win rate", win, "closed trades that made money"),
+                  ("Total P&L", ui.signed(total, "₹{:+,.0f}"), "closed, after charges, before tax")])
+        ui.how_it_works(HOW)
         base = {"Stock": "Stock", "Source": "Source", "Rule": "Rule", "price": "Entry ₹", "sl": "Stop ₹",
                 "tp": "Target ₹", "quantity": "Qty", "Days held": "Days held"}
         t_open, t_closed = st.tabs([f"Open ({len(opened)})", f"Closed ({len(closed)})"])

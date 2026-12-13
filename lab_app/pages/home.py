@@ -9,12 +9,12 @@ import streamlit as st  # noqa: E402
 from lab_app import common as c  # noqa: E402
 from lab_app import ui  # noqa: E402
 
-c.boot(f"Today — {c.today()}")
+c.enable_lab_storage()
 scan = c.lab_scan()
+c.boot("Lab", "Today", c.scan_line(scan))
 if scan["error"]:
     st.warning(scan["error"])
     st.stop()
-c.scan_note(scan)
 rows = scan["rows"]
 acts = [r["score"].get("action") for r in rows]
 n_buy = acts.count("STRONG BUY") + acts.count("BUY")
@@ -44,10 +44,11 @@ except Exception:   # page run standalone (tests) has no nav registry
     st.caption("🧫 Experiments: how each ghost-trading book is doing")
 
 ui.chips([(a, acts.count(a)) for a in ("STRONG BUY", "BUY", "WATCH", "AVOID", "SELL")])
-st.subheader("Top 5 today")
+ui.section("Top 5 today")
 if not rows:
     st.info("Nothing scored yet today.")
 for r in rows[:5]:
     s = r["score"]
-    ui.card(ui.name(r["ticker"]), s.get("total"), ui.one_reason(s), s.get("action"))
+    ui.card(ui.name(r["ticker"]), s.get("total"), ui.one_reason(s), s.get("action"), r.get("price"),
+            s.get("parts") or {})
 st.caption(ui.DISCLAIMER)
