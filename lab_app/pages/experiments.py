@@ -10,7 +10,8 @@ import streamlit as st  # noqa: E402
 from lab_app import common as c  # noqa: E402
 from lab_app import ui  # noqa: E402
 
-c.boot("Experiments")
+c.boot("Lab", "Experiments", f"{c.today()} · one trading idea per book, ₹10 lakh of paper money each, "
+                              "after charges, before tax")
 try:
     from analysis.lab import book_stats as bs
     from analysis.lab import books as B
@@ -107,10 +108,6 @@ def _why(t: dict, book) -> str:
     return "\n\n".join(out)
 
 
-st.caption("Each book is one trading idea with ₹10 lakh of paper money, run by the lab every weekday "
-           "after the close. All results are after charges, before tax. " + ui.AUTO_NOTE)
-with st.expander("How these books work"):
-    st.markdown(EXPLAINER)
 
 today = c.today_ist()
 scan = c.saved_scan() or {}
@@ -119,9 +116,10 @@ daily = store.kv_get(bs.DAILY_KEY, {}, user_id=c.SCAN_USER) or {}
 reviews = store.kv_get(rv_.REVIEW_KEY, {}, user_id=c.SCAN_USER) or {}
 trades = {b.key: _load(b) for b in B.BOOKS}
 
-board, tax_est = [], []
+board, tax_est, board_raw = [], [], []
 for b in B.BOOKS:
     s = bs.summary(b.key, trades[b.key], prices, daily, today)
+    board_raw.append((b, s))
     tax_est.append((b.name, s["tax_est"]))
     board.append({"Book": b.name, "Equity ₹": f"{s['equity']:,.0f}", "Open": s["open"], "Closed": s["closed"],
                   "Win rate": _f(s["win_rate"], "{:.0f}%"), "Avg P&L / trade ₹": _f(s["avg_net"], "{:+,.0f}"),
@@ -131,16 +129,24 @@ for b in B.BOOKS:
                   "Average stock this month": _f(s["avg_stock_month_pct"]), "Since start": _f(s["since_pct"]),
                   "Average stock since start": _f(s["avg_stock_since_pct"]),
                   "Per trade vs average stock": _f(s["vs_avg_per_trade"], "{:+.2f}%")})
-ui.chips([("Goal", f"+{bs.GOAL_MONTH_PCT:.0f}% a month after charges"), ("Capital per book", "₹10,00,000"),
-          ("Prices as of", scan.get("as_of") or "no recent scan")])
-st.subheader("Leaderboard")
+lead = max(board_raw, key=lambda x: x[1]["equity"]) if board_raw else None
+lead = lead if lead and lead[1]["equity"] != B.CAPITAL else None   # all level: nobody leads yet
+main_s = board_raw[0][1] if board_raw else {}
+ui.strip([("Books", len(B.BOOKS), "₹10 lakh of paper money each"),
+          ("Main account", ui.signed(main_s.get("since_pct")), "since it started"),
+          ("Average stock", ui.signed(main_s.get("avg_stock_since_pct")), "same days, Nifty 500"),
+          ("Leader", ui.esc(lead[0].name.split(":")[0].split("(")[0]) if lead else "—",
+           f"equity ₹{lead[1]['equity']:,.0f}" if lead else "no book has moved yet"),
+          ("Prices as of", c.short_day(scan.get("as_of")), f"goal +{bs.GOAL_MONTH_PCT:.0f}% a month")])
+ui.how_it_works(EXPLAINER, "ⓘ How these books work")
+ui.section("Leaderboard", "after charges, before tax")
 st.dataframe(pd.DataFrame(board), hide_index=True, use_container_width=True)
 st.caption("All P&L above is after charges, before tax. Estimated tax if each book sold everything now "
            "(not taken off above): " + " · ".join(f"{b} ₹{t:,.0f}" for b, t in tax_est))
 if not daily:
     st.caption("Month and 'average stock' columns fill in once the daily job has run with the books.")
 
-st.subheader("Trades by book")
+ui.section("Trades by book", "open a book, then a trade's Why")
 for tab, b in zip(st.tabs([b.name for b in B.BOOKS]), B.BOOKS):
     with tab:
         st.caption(b.about)

@@ -86,19 +86,35 @@ def _ensure_pg_schema(url: str) -> None:
     _schema_made.add(url)
 
 
-def boot(title: str) -> None:
+GROUPS = (("🧪 Picks", ("pages/home.py", "pages/top_picks.py", "pages/watchlist.py")),
+          ("📒 Results", ("pages/paper_trades.py", "pages/calibration.py", "pages/experiments.py")))
+
+
+def boot(title: str, em: str = "", sub: str = "") -> None:
+    """Every lab page: lab storage, the main app's theme, the sidebar, then the serif page title."""
     enable_lab_storage()
     from dashboard.shared.design import apply_design
+    from lab_app import ui
     apply_design()
-    with st.sidebar:
-        st.markdown("### 🧪 NSE Lab")
-        for path, label, icon in PAGES:
-            try:
-                st.page_link(path, label=label, icon=icon)
-            except Exception:   # page run standalone (tests) has no nav registry
-                st.caption(f"{icon} {label}")
-    st.title(title)
-    st.info(NOTE)
+    st.markdown(ui.CSS, unsafe_allow_html=True)
+    _sidebar()
+    note = f"🧪 {NOTE}."
+    ui.head(title, em, f"{sub}<br>{note}" if sub else note)
+
+
+def _sidebar() -> None:
+    st.sidebar.title("NSE Lab")
+    st.sidebar.markdown("*Experimental 100-point score: paper money only*")
+    st.sidebar.markdown("---")
+    pages = {p: (label, icon) for p, label, icon in PAGES}
+    for group, paths in GROUPS:
+        with st.sidebar.expander(group, expanded=True):
+            for path in paths:
+                label, icon = pages[path]
+                try:
+                    st.page_link(path, label=label, icon=icon, use_container_width=True)
+                except Exception:   # page run standalone (tests) has no nav registry
+                    st.caption(f"{icon} {label}")
 
 
 # ── lab scoring (analysis/lab may be absent) ──────────────────────────────────
@@ -229,10 +245,19 @@ def lab_scan(level: str = UNIVERSE) -> dict:
     return saved_scan() or live_scan(level)
 
 
-def scan_note(scan: dict) -> None:
-    if scan.get("as_of"):
-        day = _dt.date.fromisoformat(scan["as_of"]).strftime("%a %d %b")
-        st.caption(f"Scores from the daily run after the close on {day} (about 1,050 NSE stocks).")
+def short_day(iso: str | None, none: str = "no recent scan") -> str:
+    """'2026-12-11' -> 'Fri 11 Dec'."""
+    try:
+        return _dt.date.fromisoformat(str(iso)[:10]).strftime("%a %d %b")
+    except ValueError:
+        return none
+
+
+def scan_line(scan: dict) -> str:
+    """Subtitle words for where the scores come from ('' when unknown)."""
+    if not scan.get("as_of"):
+        return f"{today()} · live scores"
+    return f"{today()} · scores from the {short_day(scan['as_of'])} close, about 1,050 NSE stocks"
 
 
 def score_table(rows: list) -> pd.DataFrame:

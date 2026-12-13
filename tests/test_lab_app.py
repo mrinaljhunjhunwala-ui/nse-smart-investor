@@ -76,7 +76,8 @@ def test_lab_page_renders(page, with_lab, monkeypatch):
     at = AppTest.from_file(page, default_timeout=120)
     at.run()
     assert not at.exception, [e.value for e in at.exception]
-    assert any("Experimental lab score" in i.value for i in at.info)
+    assert any("Experimental lab score" in m.value for m in at.markdown)   # the subtitle under the title
+    assert any("page-title-serif" in m.value for m in at.markdown)          # the main app's title style
 
 
 def test_live_scan_wide_universe_and_industry_term(monkeypatch):
@@ -235,7 +236,7 @@ def test_top_picks_explains_each_call(tmp_path, monkeypatch):
     assert "**Explain this call**" in text and "₹170.00, 15% below" in text and "rising market" in text
     assert "Main account: hold till fade + 15% stop" in text and "face-off replay" in text   # the main account's rule
     assert "**How long to hold:** Stocks like this beat the average stock most when held 4 months" in text
-    assert "🔴 **Think twice: bad news:** Quarterly profit down 35%" in text and "think twice before buying" in " ".join(
-        x.value for x in at.caption)
+    assert "🔴 **Think twice: bad news:** Quarterly profit down 35%" in text
+    assert "think twice before buying" in text                   # the news note, in "How this works"
     assert at.dataframe[0].value["News"].tolist() == ["🔴"]
     assert trade_store.kv_get("news_ratings", None, user_id="_system") is None   # lab storage untouched
