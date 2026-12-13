@@ -187,7 +187,7 @@ def test_experiments_page_shows_books_and_reasons(tmp_path, monkeypatch):
     from lab_app import common
     monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "trades.db"))
     common.enable_lab_storage()
-    fade = BOOKS[1]
+    fade = next(b for b in BOOKS if b.key == "fade15")
     why = {"book": fade.name, "rule": "lab score 90 (needs 85+); action BUY; stage 2 uptrend", "logged": "2026-12-07",
            "score": {"total": 90, "action": "BUY", "stage": 2, "parts": {"momentum": 18.0}, "reasons": ["Uptrend"]},
            "fundamentals": {"roe": 30.0, "financial": False}, "market": "Nifty above its 200-day average",
@@ -230,3 +230,4 @@ def test_top_picks_explains_each_call(tmp_path, monkeypatch):
     assert not at.exception, [e.value for e in at.exception]
     text = " ".join(m.value for m in at.markdown)
     assert "**Explain this call**" in text and "₹170.00, 15% below" in text and "rising market" in text
+    assert "Main account: hold till fade + 15% stop" in text and "face-off replay" in text   # the main account's rule

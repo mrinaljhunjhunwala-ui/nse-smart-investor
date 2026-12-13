@@ -30,8 +30,11 @@ written down before any trade happens. Every weekday after the market closes, th
 3. sells when the book's rules say so (for example a *stop*: sell if the price falls a set amount below
    what was paid; a *target*: sell once it rises a set amount).
 
-No real money moves. Every book gets the same ₹10 lakh, so the books can be compared fairly. Most hold
-at most 20 stocks at a time (about ₹50,000 each). The three books from the big-winner study copy that
+No real money moves. Every book gets the same ₹10 lakh, so the books can be compared fairly. The **main
+account** (first row) runs the rule that won the 13 Dec 2026 score face-off: 10 Nifty 500 stocks (a tenth
+of the book's value each), new buys once a week after the week's last close, and the "trend faded" exit
+checked once a week, exactly as in that study. Most other books hold at most 20 stocks at a time (about
+₹50,000 each). The three books from the big-winner study copy that
 study's rules exactly: they hold 5 or 10 Nifty 500 stocks (the book's value split 5 or 10 ways), buy only
 after the close on the first trading day of each month, and check their "trend faded" exit once a week.
 Each trade keeps its reasons: open "Why" under a book.

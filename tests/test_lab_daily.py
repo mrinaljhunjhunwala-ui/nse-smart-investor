@@ -12,6 +12,9 @@ import trade_store
 from scripts import lab_daily as ld
 
 MON, TUE = dt.date(2026, 12, 7), dt.date(2026, 12, 8)
+# the old quick-trade rule (2×ATR stop / 3×ATR target / 20 sessions) now runs in its own ghost book
+QUICK = next(b for b in ld.B.BOOKS if b.key == "quick")
+ACCOUNT, STRATEGY, ORDERS_KEY = QUICK.account, QUICK.strategy, QUICK.orders_key
 
 
 @pytest.fixture(autouse=True)
@@ -51,14 +54,14 @@ def _scan(rows):
 
 
 def _orders():
-    return trade_store.kv_get(ld.ORDERS_KEY, [], user_id=ld.KV_USER) or []
+    return trade_store.kv_get(ORDERS_KEY, [], user_id=ld.KV_USER) or []
 
 
 def test_orders_only_for_buys_within_cap():
     rows = [_row(f"S{i}.NS", "BUY", 60 + i) for i in range(24)] + [
         _row("W.NS", "WATCH", 99), _row("A.NS", "AVOID", 99)]
     out = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
-    assert out["orders"] == {"control": 20, "fade15": 0, "fade": 0, "hunter": 0, "tp10": 0, "lock10": 0}
+    assert out["orders"] == {"quick": 20, "fade15": 0, "fade": 0, "hunter": 0, "tp10": 0, "lock10": 0}
     got = {o["ticker"] for o in _orders()}
     assert got == {f"S{i}.NS" for i in range(4, 24)}   # best scores first, 20 at most
     o = _orders()[0]
@@ -66,7 +69,7 @@ def test_orders_only_for_buys_within_cap():
     assert "action BUY" in o["why"]["rule"] and o["why"]["sizing"]["qty"] == o["qty"]
     # re-run same day: no duplicates, calls deduped by the ledger
     again = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
-    assert again["orders"]["control"] == 0 and again["calls"] == 0 and len(_orders()) == 20
+    assert again["orders"]["quick"] == 0 and again["calls"] == 0 and len(_orders()) == 20
 
 
 def _place(ticker="X.NS"):
@@ -83,7 +86,7 @@ def test_fill_at_open(bar, exit_px, status):
     if exit_px:
         assert exit_px <= o["sl"]
     ld.run(today=TUE, history_fn=lambda t: _bars(TUE, **bar), scan_fn=_scan([]))
-    df = trade_store.load_by_account(ld.ACCOUNT)
+    df = trade_store.load_by_account(ACCOUNT)
     assert len(df) == 1 and float(df["price"].iloc[0]) == bar["o"] and df["status"].iloc[0] == status
     if exit_px:
         assert float(df["exit_price"].iloc[0]) == exit_px
@@ -92,8 +95,8 @@ def test_fill_at_open(bar, exit_px, status):
 
 def _open_trade(days_ago=1):
     entered = TUE - dt.timedelta(days=days_ago)
-    return trade_store.open_trade("Y.NS", 100.0, 10, 95.0, 110.0, account=ld.ACCOUNT,
-                                  strategy=ld.STRATEGY, timestamp=f"{entered.isoformat()}T09:15:00")
+    return trade_store.open_trade("Y.NS", 100.0, 10, 95.0, 110.0, account=ACCOUNT,
+                                  strategy=STRATEGY, timestamp=f"{entered.isoformat()}T09:15:00")
 
 
 @pytest.mark.parametrize("bar,action,days,price,why", [
@@ -107,7 +110,7 @@ def _open_trade(days_ago=1):
 def test_exits(bar, action, days, price, why):
     _open_trade(days)
     ld.run(today=TUE, history_fn=lambda t: _bars(TUE, **bar), scan_fn=_scan([_row("Y.NS", action, 50)]))
-    t = trade_store.load_by_account(ld.ACCOUNT).iloc[0]
+    t = trade_store.load_by_account(ACCOUNT).iloc[0]
     if price is None:
         assert t["status"] == "OPEN"
     else:
@@ -115,9 +118,9 @@ def test_exits(bar, action, days, price, why):
 
 
 def test_held_ticker_skipped_and_hand_trades_left_alone():
-    trade_store.open_trade("Y.NS", 100.0, 1, 50.0, 200.0, account=ld.ACCOUNT, strategy="Lab score")
+    trade_store.open_trade("Y.NS", 100.0, 1, 50.0, 200.0, account=ACCOUNT, strategy="Lab score")
     ld.run(today=MON, history_fn=lambda t: _bars(MON, lo=40), scan_fn=_scan([_row("Y.NS", "AVOID", 90)]))
-    assert trade_store.load_by_account(ld.ACCOUNT)["status"].tolist() == ["OPEN"]
+    assert trade_store.load_by_account(ACCOUNT)["status"].tolist() == ["OPEN"]
     ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan([_row("Y.NS", "BUY", 90)]))
     assert _orders() == []
 
@@ -166,7 +169,7 @@ def test_falling_market_only_strong_buys():
         return _bars(MON)
     rows = [_row("B.NS", "BUY", 86), _row("SB.NS", "STRONG BUY", 90)]
     out = ld.run(today=MON, history_fn=hist, scan_fn=_scan(rows))
-    assert out["market_falling"] is True and out["orders"]["control"] == 1
+    assert out["market_falling"] is True and out["orders"]["quick"] == 1
     assert {o["ticker"] for o in _orders()} == {"SB.NS"}
     assert out["orders"]["fade15"] == 2   # the hold-till-fade books have no market filter
 
@@ -212,12 +215,12 @@ def test_books_run_side_by_side():
     trade_store.kv_set(FUND_KEY, {"as_of": "2026-12-05", "rows": {"Q.NS": GOOD}}, user_id=ld.KV_USER)
     rows = [_brow("F.NS", "STRONG BUY", 92, 10.0), _brow("Q.NS", "WATCH", 75, 17.0)]
     out = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
-    assert out["orders"] == {"control": 1, "fade15": 1, "fade": 1, "hunter": 1, "tp10": 1, "lock10": 1}
+    assert out["orders"] == {"quick": 1, "fade15": 1, "fade": 1, "hunter": 1, "tp10": 1, "lock10": 1}
 
     ld.run(today=TUE, history_fn=lambda t: _bars(TUE), scan_fn=_scan(rows))   # all fill at the 100 open
-    got = {k: _book_trades(k) for k in ("control", "fade15", "fade", "hunter", "tp10", "lock10")}
+    got = {k: _book_trades(k) for k in ("quick", "fade15", "fade", "hunter", "tp10", "lock10")}
     assert {k: (df["ticker"].tolist(), df["sl"].tolist(), df["tp"].tolist()) for k, df in got.items()} == {
-        "control": (["F.NS"], [96.0], [106.0]),        # 2×ATR / 3×ATR from the logged close
+        "quick": (["F.NS"], [96.0], [106.0]),          # 2×ATR / 3×ATR from the logged close
         "fade15": (["F.NS"], [85.0], [None]),          # 15% under the actual fill
         "fade": (["F.NS"], [None], [None]),
         "hunter": (["Q.NS"], [96.0], [107.0]),
@@ -235,28 +238,31 @@ def test_books_run_side_by_side():
     eq = daily[TUE.isoformat()]["books"]
     assert set(eq) == {b.key for b in ld.B.BOOKS}
     assert all(990_000 < eq[k] < 1_000_000 for k in got)   # flat prices: down by the charges only
-    assert eq["quality"] == eq["growth"] == eq["rising"] == 1_000_000   # study books: not a buying day
+    assert eq["quality"] == eq["growth"] == eq["rising"] == eq["main"] == 1_000_000   # not their buying day
     assert daily[TUE.isoformat()]["avg_stock"] == 100.0
 
 
 def test_fade_exit_only_in_its_book():
-    """Score 38: the hold-till-fade books sell, Control holds (its rule is the lab action)."""
+    """Score 38: the hold-till-fade books sell, the old quick-trade rule holds (its rule is the lab action)."""
     rows = [_brow("F.NS", "STRONG BUY", 92, 10.0)]
     ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
     ld.run(today=TUE, history_fn=lambda t: _bars(TUE), scan_fn=_scan([_brow("F.NS", "WATCH", 38, 5.0)]))
-    assert _book_trades("control")["status"].tolist() == ["OPEN"]
+    assert _book_trades("quick")["status"].tolist() == ["OPEN"]
     for k in ("fade15", "fade"):
         t = _book_trades(k).iloc[0]
         assert t["status"] == "CLOSED" and "Score faded to 38" in t["exit_reason"] and t["exit_price"] == 100.0
 
 
 def test_old_order_without_reasons_still_fills():
-    trade_store.kv_set(ld.ORDERS_KEY, [{"ticker": "OLD.NS", "logged_date": MON.isoformat(), "ref_close": 100.0,
-                                        "qty": 5, "sl": 96.0, "tp": 106.0,
-                                        "reason": "Auto: lab app pick (score 80, stage 2)"}], user_id=ld.KV_USER)
+    """The main account's pending old-rule orders (kv lab_auto_orders) still fill after the switch."""
+    trade_store.kv_set(ld.B.CONTROL.orders_key, [{"ticker": "OLD.NS", "logged_date": MON.isoformat(),
+                                                  "ref_close": 100.0, "qty": 5, "sl": 96.0, "tp": 106.0,
+                                                  "reason": "Auto: lab app pick (score 80, stage 2)"}],
+                       user_id=ld.KV_USER)
     ld.run(today=TUE, history_fn=lambda t: _bars(TUE), scan_fn=_scan([]))
-    t = trade_store.load_by_account(ld.ACCOUNT).iloc[0]
+    t = trade_store.load_by_account("Lab").iloc[0]
     assert t["reason"] == "Auto: lab app pick (score 80, stage 2)" and t["status"] == "OPEN"
+    assert t["strategy"] == "Lab app auto"
 
 
 def test_no_scan_leaves_equity_alone():
@@ -304,14 +310,14 @@ def test_price_limit_lock_blocks_buy_up_and_sell_down():
     """A day at one price (High == Low) above the previous close: no buy; below it: no sale."""
     ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan([_row("X.NS", "BUY", 90)]))
     out = ld.run(today=TUE, history_fn=lambda t: _bars(TUE, o=105, h=105, lo=105, c=105), scan_fn=_scan([]))
-    assert out["trades"]["control"]["lapsed"] == 1 and trade_store.load_by_account(ld.ACCOUNT).empty
+    assert out["trades"]["quick"]["lapsed"] == 1 and trade_store.load_by_account(ACCOUNT).empty
 
     _open_trade()   # stop 95: a lower-limit day at 90 would be a stop, but nobody can sell
     ld.run(today=TUE, history_fn=lambda t: _bars(TUE, o=90, h=90, lo=90, c=90), scan_fn=_scan([]))
-    assert trade_store.load_by_account(ld.ACCOUNT)["status"].tolist() == ["OPEN"]
+    assert trade_store.load_by_account(ACCOUNT)["status"].tolist() == ["OPEN"]
     nxt = dt.date(2026, 12, 9)   # next day it trades again and gaps through the stop: out at the open
     ld.run(today=nxt, history_fn=lambda t: _bars(nxt, o=88, h=92, lo=87, c=91), scan_fn=_scan([]))
-    t = trade_store.load_by_account(ld.ACCOUNT).iloc[0]
+    t = trade_store.load_by_account(ACCOUNT).iloc[0]
     assert t["status"] == "CLOSED" and t["exit_price"] == 88.0 and "Gapped below" in t["exit_reason"]
 
 
@@ -429,3 +435,31 @@ def test_monthly_repick_sells_the_dropouts_at_the_next_open(monkeypatch):
         "Monthly re-pick: no longer among the top 10, sold at the open")
     assert df.loc["S.NS", "status"] == "OPEN"
 
+
+
+# ── the main "Lab" account: the 13 Dec face-off winner, plus its winding-down old trades ──
+
+FRI = dt.date(2026, 12, 11)
+
+
+def test_main_account_buys_weekly_and_old_trades_keep_their_rules(monkeypatch):
+    monkeypatch.setattr(ld, "nifty500", lambda: {f"N{i}.NS" for i in range(12)} | {"OLD.NS"})
+    old = trade_store.open_trade("OLD.NS", 100.0, 10, 95.0, 110.0, account="Lab", strategy="Lab app auto",
+                                 timestamp="2026-12-03T09:15:00")
+    rows = [_row(f"N{i}.NS", "BUY", 86 + i / 10) for i in range(12)] + [_row("X.NS", "STRONG BUY", 99),
+                                                                       _row("OLD.NS", "BUY", 99)]
+    out = ld.run(today=TUE, history_fn=lambda t: _bars(TUE), scan_fn=_scan(rows))   # Tuesday: no main buys
+    assert "main" not in out["orders"] and "control" not in out["orders"] and out["orders"]["quick"] == 14
+    out = ld.run(today=FRI, history_fn=lambda t: _bars(FRI), scan_fn=_scan(rows))   # week's last trading day
+    q = trade_store.kv_get(ld.ORDERS_KEY, [], user_id=ld.KV_USER)
+    assert out["orders"]["main"] == 10 and [o["ticker"] for o in q] == [f"N{i}.NS" for i in range(11, 1, -1)]
+    assert {o["qty"] for o in q} == {1000}                                 # ₹10 lakh ÷ 10 slots ÷ ₹100
+    assert "X.NS" not in {o["ticker"] for o in q}                           # not a Nifty 500 member
+    assert trade_store.kv_get(ld.B.CONTROL.orders_key, [], user_id=ld.KV_USER) == []   # no new old-rule buys
+    # the old trade in the same account still exits by its old rule (target at ₹110), the new ones by theirs
+    nxt = dt.date(2026, 12, 14)
+    ld.run(today=nxt, history_fn=lambda t: _bars(nxt, o=100.0, h=111.0, lo=99.0, c=105.0), scan_fn=_scan(rows))
+    df = trade_store.load_by_account("Lab").set_index("id")
+    assert df.loc[old, "status"] == "CLOSED" and df.loc[old, "exit_reason"] == "Target hit at ₹110.00"
+    main = df[df["strategy"] == ld.STRATEGY]
+    assert len(main) == 10 and set(main["status"]) == {"OPEN"} and set(main["sl"]) == {85.0}

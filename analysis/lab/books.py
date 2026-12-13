@@ -39,6 +39,12 @@ class Book:
     non_financial: bool = False   # banks / NBFCs / insurers cannot pass (sales / margins do not apply)
     rank_by: str = "score"        # "score" (lab score) or "rs_pct" (strength rank among the Nifty 500)
     rising_only: bool = False     # no buys while Nifty is under its 200-day average
+    # Face-off books (score face-off, 13 Dec 2026): like the study books (Nifty 500 members only,
+    # slot = book value / max_open, fade and Nifty 500 membership checked on the week's last trading
+    # day) but new buys after the close of every week's last trading day.
+    weekly: bool = False
+    retired: bool = False         # places no new orders; open trades and pending orders run out
+    replay: str = ""              # the book's own replay result, quoted by the Explain card
     repick: bool = False          # monthly: what is no longer in the top max_open sells at the next open
     # sizing: risk_pct of CAPITAL on the stop distance, at most one slot (CAPITAL / max_open)
     risk_pct: float = 0.01
@@ -55,6 +61,11 @@ class Book:
     exit_stage4: bool = False
     exit_actions: tuple = ()
 
+    @property
+    def pit(self) -> bool:
+        """Study or face-off book: Nifty 500 members, slot = book value / N, weekly fade check."""
+        return bool(self.study or self.weekly)
+
 
 def _book(key: str, name: str, about: str, **kw) -> Book:
     return Book(key, name, about, account=f"Lab: {name}", strategy=f"Lab book: {key}",
@@ -62,18 +73,45 @@ def _book(key: str, name: str, about: str, **kw) -> Book:
 
 
 _FADE = dict(min_score=85, max_sessions=120, fade_below=40, exit_stage4=True)
+# The app's original quick-trade rule (the 10-year face-off: ₹1 lakh became about ₹9,700 with it)
+_QUICK = dict(falling_strong_only=True, stop_atr=2.0, target_atr=3.0, max_sessions=20, exit_actions=("AVOID", "SELL"))
+# The face-off winner, exactly (MARKET_BRAKE_2026-12 / SCORE_FACEOFF_2026-12): 10 slots of book value / 10,
+# weekly buys among Nifty 500 members. risk_pct 1.5% on a 15% stop = one slot, so the slot always decides.
+_WINNER = dict(_FADE, weekly=True, max_open=10, stop_pct=0.15, risk_pct=0.015)
 BOOKS = (
-    Book("control", "Control", "The lab's original rules, kept as a yardstick. Buys STRONG BUY and BUY "
-         "(only STRONG BUY when Nifty is below its 200-day average). Stop 2×ATR below, target 3×ATR above, "
-         "out after 20 sessions or when the lab action turns AVOID / SELL. The 10-year replay says these "
-         "rules lose to the average stock.",
-         account="Lab", strategy="Lab app auto", orders_key="lab_auto_orders",
-         falling_strong_only=True, stop_atr=2.0, target_atr=3.0, max_sessions=20,
-         exit_actions=("AVOID", "SELL")),
+    Book("main", "Main account: hold till fade + 15% stop",
+         "The lab's main paper account since 14 Dec 2026, run on the rule that won the 13 Dec score face-off. "
+         "Once a week (after the week's last close) it ranks Nifty 500 stocks with a lab score of 85+ in an "
+         "uptrend (stage 2), best first, and fills its empty slots at the next open: 10 slots, each a tenth of "
+         "the book's value. It sells if the price falls 15% below the buy price, or on the weekly check when "
+         "the score is below 40, the trend turns down (stage 4) or the stock leaves the Nifty 500, and after "
+         "120 sessions at the latest. No market filter: the brake study found none that helped. Replay: "
+         "₹1 lakh became about ₹3.4 lakh after charges and tax in 2017-2026 (16.7% a year before tax, average "
+         "stock 11.8%).",
+         account="Lab", strategy="Lab main: fade15", orders_key="lab_main_orders",
+         replay="In the face-off replay this exact book grew 16.7% a year after charges in Dec 2017 - Dec 2026 "
+                "(₹1 lakh became about ₹3.4 lakh after tax) against 11.8% for the average Nifty 500 stock, and "
+                "23.1% a year in 2005-2016 against 10.3%. It fell up to 35% from a peak (52% in 2008), and lost "
+                "money in about one year in three. Ahead in all 8 start weeks tried, but not by enough to call "
+                "the lead over the average stock proven. Past results, not a promise.",
+         **_WINNER),
+    _book("quick", "Control (old quick-trade rule)",
+          "The app's original quick-trade rule, kept as a yardstick with its own ₹10 lakh: buys STRONG BUY and BUY "
+          "(only STRONG BUY when Nifty is below its 200-day average), stop 2×ATR below, target 3×ATR above, out "
+          "after 20 sessions or when the lab action turns AVOID / SELL. The 10-year face-off says this rule loses "
+          "money: ₹1 lakh became about ₹41,000 with the lab score.", **_QUICK),
+    # the main "Lab" account's trades from before 14 Dec 2026: same storage keys, old exits, no new buys
+    Book("control", "Old quick-trade trades (main account, winding down)",
+         "The main Lab account's trades placed before 14 Dec 2026, under the old quick-trade rule. They keep "
+         "the exits they were bought with (stop 2×ATR, target 3×ATR, out after 20 sessions or when the lab action "
+         "turns AVOID / SELL) until they close; nothing new is bought here. The same rule carries on with fresh "
+         "money in 'Control (old quick-trade rule)'.",
+         account="Lab", strategy="Lab app auto", orders_key="lab_auto_orders", retired=True, **_QUICK),
     _book("fade15", "Hold till fade + 15% stop",
           "Buys a lab score of 85+ (BUY, uptrend) and holds while the trend lasts: out when the score "
           "drops below 40, the trend turns into a downtrend (stage 4), after 120 sessions, or 15% below "
-          "the entry price. Replay: +3.2% a trade better than the average stock, ahead in 6 of 10 years.",
+          "the entry price. Replay: +3.2% a trade better than the average stock, ahead in 6 of 10 years. "
+          "This is the daily, 20-stock version of the main account's rule, over all ~1,050 scanned stocks.",
           stop_pct=0.15, **_FADE),
     _book("fade", "Hold till fade, no stop",
           "Same as the book above but with no 15% stop. Replay: +4.2% a trade better than the average "
@@ -123,7 +161,7 @@ BOOKS = (
           "limit apply all along. Tests letting winners run once they have shown a 10% gain.",
           min_score=85, stop_pct=0.10, trail_pct=0.05, trail_after_pct=0.10, max_sessions=120),
 )
-CONTROL = BOOKS[0]
+MAIN, CONTROL = BOOKS[0], BOOKS[2]   # CONTROL: the winding-down old trades
 
 
 def _breakout(row: dict):
@@ -148,7 +186,7 @@ def entry_rule(book: Book, row: dict, f: dict | None = None, falling: bool = Fal
     allowed = ("STRONG BUY",) if strong_only else book.actions
     if (allowed and action not in allowed) or total < book.min_score or (book.stage2 and stage != 2):
         return None
-    if (book.study and not row.get("n500")) or (book.rising_only and falling):
+    if (book.pit and not row.get("n500")) or (book.rising_only and falling):
         return None
     bits = [f"lab score {total:.0f}" + (f" (needs {book.min_score:.0f}+)" if book.min_score else ""),
             f"action {action}", "stage 2 uptrend" if stage == 2 else f"stage {stage}"]
@@ -206,14 +244,16 @@ def size(book: Book, price: float, atr: float | None = None, capital: float = CA
     qty = int(min(by_risk, by_slot))
     if qty < 1:
         return None
-    if dist:
+    if book.pit:
+        how = (("One slot" if dist else "No stop in this book, so one slot")
+               + f": book value ₹{capital:,.0f} ÷ {book.max_open}"
+               + (f", but only ₹{slot:,.0f} of cash is left for it" if capped else f" = ₹{slot:,.0f}")
+               + f"; ÷ ₹{price:,.2f} = {qty} shares"
+               + (f"; the stop ₹{dist:,.2f} below risks about ₹{qty * dist:,.0f}" if dist else ""))
+    elif dist:
         how = (f"Risk ₹{risk:,.0f} ({book.risk_pct:.0%} of ₹{capital / 1e5:g} lakh) ÷ ₹{dist:,.2f} to the stop = "
                f"{by_risk:,.0f} shares; one slot is at most ₹{slot:,.0f} = {by_slot:,.0f} shares; "
                f"bought the smaller: {qty}")
-    elif book.study:
-        how = (f"No stop in this book, so one slot: book value ₹{capital:,.0f} ÷ {book.max_open}"
-               + (f", but only ₹{slot:,.0f} of cash is left for it" if capped else f" = ₹{slot:,.0f}")
-               + f"; ÷ ₹{price:,.2f} = {qty} shares")
     else:
         how = f"No stop in this book, so one slot: ₹{slot:,.0f} ÷ ₹{price:,.2f} = {qty} shares"
     plan = {"qty": qty, "ref_close": round(price, 2), "risk_rs": round(risk) if dist else None,
@@ -272,9 +312,9 @@ def exit_on_bar(book: Book, trade: dict, bar, today: _dt.date, score: dict | Non
         entered = _dt.date.fromisoformat(str(trade["timestamp"])[:10])
         if horizon_target_date(entered, book.max_sessions) <= today:
             return c, f"Time exit: held {book.max_sessions} sessions, sold at the close"
-    if book.study and not week_end:
+    if book.pit and not week_end:
         return None
-    if book.study and book.fade_below is not None and not member:
+    if book.pit and book.fade_below is not None and not member:
         return c, "Left the Nifty 500 list: sold at the close"
     s = score or {}
     if book.fade_below is not None and s.get("total") is not None and float(s["total"]) < book.fade_below:

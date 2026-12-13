@@ -4,7 +4,8 @@
   2. What would prove it wrong   the book's exit conditions with ₹ levels
   3. How much to risk            shares and the ₹ lost at the stop (after charges), on ₹1 lakh and ₹10 lakh
   4. How sure the model is       the 10-year replay odds for the score band and market (data/score_band_odds.json);
-                                 study books quote their own rule's replay result (data/big_winner_rules.json);
+                                 study and face-off books quote their own rule's replay result
+                                 (data/big_winner_rules.json, Book.replay);
                                  plus the lab's own record once 20+ such trades have closed
   5. When to sell                the book's exit plan, and a reminder that this is model output
 The same wording is described for agents in .claude/skills/lab-explain-review/SKILL.md.
@@ -156,7 +157,7 @@ def _trail_text(book) -> str:
 
 def wrong_if(book, entry: float, sl) -> list[str]:
     out = []
-    weekly = " (checked on the week's last trading day)" if book.study else ""
+    weekly = " (checked on the week's last trading day)" if book.pit else ""
     if sl:
         out.append(f"the price falls to ₹{sl:,.2f}, {-_pct(sl, entry):.0f}% below the buy price ₹{entry:,.2f}: "
                    f"the stop sells it")
@@ -168,7 +169,7 @@ def wrong_if(book, entry: float, sl) -> list[str]:
         out.append(f"the lab score falls below {book.fade_below:.0f}{weekly}")
     if book.exit_stage4:
         out.append("the trend turns down (stage 4" + (", checked on the week's last trading day)" if weekly else ")"))
-    if book.study and book.fade_below is not None:
+    if book.pit and book.fade_below is not None:
         out.append(f"it leaves the Nifty 500 list{weekly}")
     if book.repick:
         out.append(f"on the next month's first trading day it is no longer among the top {book.max_open}"
@@ -204,7 +205,7 @@ def live_record(reviews, total, falling, book=None) -> dict | None:
     """The lab's own finished trades in this score band and market (study books: in this book), once
     there are LIVE_MIN of them."""
     b, m = band(total), "falling" if falling else "rising"
-    like = ((lambda r: r.get("book") == book.key) if book is not None and book.study
+    like = ((lambda r: r.get("book") == book.key) if book is not None and book.pit
             else (lambda r: r.get("band") == b and r.get("market") == m))
     done = [r for r in reviews or [] if like(r) and r.get("avg_pct") is not None
             and r.get("label") != "pending review"]
@@ -215,15 +216,17 @@ def live_record(reviews, total, falling, book=None) -> dict | None:
 
 
 def sure(total, falling, reviews=None, book=None) -> list[str]:
-    if book is not None and book.study:
-        out = [study_result(book.study) or f"no replay result for {book.study}"]
+    head = []
+    if book is not None and book.pit:   # the book's own replay result first
+        head = [book.replay or study_result(book.study) or f"no replay result for {book.study}"]
         live = live_record(reviews, total, falling, book)
         if live:
-            out.append(f"The book's own {live['n']} finished trades: {live['beat_pct']:.0f}% beat the average "
-                       f"stock, average lead {live['avg_excess']:+.1f}% (after charges).")
-        return out
+            head.append(f"The book's own {live['n']} finished trades: {live['beat_pct']:.0f}% beat the average "
+                        f"stock, average lead {live['avg_excess']:+.1f}% (after charges).")
+        if book.study:
+            return head
     if total is None:
-        return ["no score recorded, so no replay odds"]
+        return head + ["no score recorded, so no replay odds"]
     out = []
     for m in ([falling] if falling is not None else [False, True]):
         o = odds(total, m)
@@ -235,11 +238,11 @@ def sure(total, falling, reviews=None, book=None) -> list[str]:
         out.append(f"In the 10-year replay, {word} ({beat:.0f}%) of picks scoring {o['band']} in a "
                    f"{o['market']} market beat the average stock over 10 days. Their average lead over the "
                    f"average stock: {lead} (a minus means they trailed; {o['n']:,} picks, before charges).")
-        live = live_record(reviews, total, m)
+        live = None if head else live_record(reviews, total, m)
         if live:
             out.append(f"The lab's own {live['n']} finished trades like this: {live['beat_pct']:.0f}% beat the "
                        f"average stock, average lead {live['avg_excess']:+.1f}% (after charges).")
-    return out or [f"no replay odds for a score of {total}"]
+    return head + (out or [f"no replay odds for a score of {total}"])
 
 
 def sell(book, entry: float, sl, tp) -> list[str]:
@@ -252,7 +255,7 @@ def sell(book, entry: float, sl, tp) -> list[str]:
         plan.append(f"cut the loss at ₹{sl:,.2f}")
     if book.fade_below is not None or book.exit_stage4:
         plan.append("otherwise hold while the trend lasts: sell when the score fades or the trend turns down"
-                    + (" (checked weekly)" if book.study else ""))
+                    + (" (checked weekly)" if book.pit else ""))
     if book.repick:
         plan.append(f"picked again each month: sold at the next open once it drops out of the top {book.max_open}"
                     + (" or the market turns down" if book.rising_only else ""))
