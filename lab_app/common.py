@@ -173,6 +173,34 @@ def live_scan(level: str = UNIVERSE) -> dict:
     return {"rows": rows, "error": None}
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def main_news() -> list:
+    """The evening news reader's ratings (data/news_log.py, kv news_ratings) from the MAIN app's storage.
+    Read-only: one SELECT on the main table; the lab never writes there. [] when missing or unreadable."""
+    import json
+    from contextlib import closing
+
+    from data.news_log import KV_KEY, KV_USER
+    sql = "SELECT v FROM {}user_kv WHERE user_id={} AND k={}"
+    try:
+        if _store._is_pg():   # the lab connection's search_path is lab: name the main schema
+            with _store._get_conn() as conn:
+                cur = conn.cursor()
+                cur.execute(sql.format("public.", "%s", "%s"), (KV_USER, KV_KEY))
+                row = cur.fetchone()
+        else:
+            d, name = os.path.split(_store._SQLITE_PATH)
+            path = os.path.join(d, name.removeprefix("lab_"))
+            if not os.path.exists(path):
+                return []
+            with closing(__import__("sqlite3").connect(f"file:{path}?mode=ro", uri=True)) as conn:
+                row = conn.execute(sql.format("", "?", "?"), (KV_USER, KV_KEY)).fetchone()
+        rows = json.loads(row[0]) if row and row[0] else []
+    except Exception:
+        return []
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
 def save_scan(scan: dict, day: _dt.date) -> bool:
     """Keep the job's scan so the pages show it instead of re-scanning ~1,050 stocks."""
     if not scan.get("rows"):
