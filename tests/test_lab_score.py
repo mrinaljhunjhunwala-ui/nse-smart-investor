@@ -68,6 +68,27 @@ def test_breakout_bucket():
     assert "breakout" in [b["bucket"] for b in classify(df, s)]
 
 
+def test_dip_bucket_needs_sharp_2_day_fall_in_an_uptrend():
+    c, v = _trend(260, 0.003)
+    dip = np.concatenate([c, [c[-1] * 0.97, c[-1] * 0.94]])           # two sharp down days
+    out = classify(_df(dip), {"stage": 2, "action": "BUY"})
+    d = [b for b in out if b["bucket"] == "dip"]
+    assert d and d[0]["rsi2"] < 10 and "2-day RSI" in d[0]["reason"]
+    assert "dip" not in [b["bucket"] for b in classify(_df(dip), {"stage": 3, "action": "WATCH"})]   # uptrend only
+    assert "dip" not in [b["bucket"] for b in classify(_df(c), {"stage": 2, "action": "BUY"})]       # no fall
+
+
+def test_next_day_odds_line():
+    from analysis.lab import watchlist_rules as W
+    assert W.odds_group("dip", 90) == "dip_85" and W.odds_group("dip", 75) == "dip_70"
+    assert W.odds_group("dip", 50) == "dip_lt70" and W.odds_group("breakout", 50) == "breakout"
+    assert W.odds_group("breakdown", 50) is None and W.odds_line("breakdown", 50) is None
+    o = W.odds("dip", 90)
+    assert o["dates"] > 100 and 0 < o["up_pct"] < 100 and o["lead1_net"] < o["lead1_gross"]
+    line = W.odds_line("dip", 90)
+    assert f"{o['up_pct']:.0f} times out of 100" in line and "after charges" in line
+
+
 def test_breakdown_bucket():
     df = _df(*_trend(300, -0.003))
     out = classify(df, score_stock_100(df))

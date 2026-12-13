@@ -152,6 +152,18 @@ def test_hunter_rank():
     assert B.rank(BOOK["quick"], mom) > B.rank(BOOK["quick"], brk)
 
 
+def test_dip_book_needs_the_dip_bucket_and_score_70():
+    b = BOOK["dip"]
+    dip = [{"bucket": "dip", "reason": "Sharp 2-day dip"}]
+    rule = B.entry_rule(b, _row("WATCH", 75, buckets=dip))
+    assert rule and "dip today: Sharp 2-day dip" in rule
+    assert B.entry_rule(b, _row("BUY", 75)) is None                     # no dip today
+    assert B.entry_rule(b, _row("BUY", 65, buckets=dip)) is None        # score under 70
+    assert B.entry_rule(b, _row("BUY", 90, stage=3, buckets=dip)) is None
+    assert b.max_sessions == 5 and not b.stop_pct and not b.pit
+    assert B.rank(b, _row(total=90)) > B.rank(b, _row(total=75))        # best lab score first
+
+
 def test_books_have_their_own_storage():
     for keys in ({(b.account, b.strategy) for b in B.BOOKS}, {b.strategy for b in B.BOOKS},
                  {b.orders_key for b in B.BOOKS}):
