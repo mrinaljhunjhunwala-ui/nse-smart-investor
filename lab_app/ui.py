@@ -11,7 +11,7 @@ import html
 import pandas as pd
 import streamlit as st
 
-from dashboard.shared.ui_components import chip_pill, gate_strip, section_header
+from dashboard.shared.ui_components import chip_pill, empty_state, gate_strip, section_header  # noqa: F401
 
 DISCLAIMER = "Every call is model output, not a guarantee. Not SEBI-registered advice."
 AUTO_NOTE = "The lab is fully automatic: it picks stocks and places its own paper trades every day. Nothing to click."
