@@ -340,3 +340,26 @@ def test_home_sums_up_the_lab_in_one_glance(tmp_path, monkeypatch):
         assert part in text or part.replace("&#x27;", "'") in text, part
     assert "🔴 **AAA** (you hold it): Promoter selling" in text
     assert "📝 Paper trade this" in [b.label for b in at.button]
+
+
+def test_watchlist_legend_rule_line_and_marks(tmp_path, monkeypatch):
+    """Tomorrow's Watchlist: one-line legend, the plain breakout rule, and held / news marks on each card."""
+    from analysis.lab import books as B
+    from lab_app import common
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "trades.db"))
+    trade_store.ensure_schema()
+    trade_store.kv_set("news_ratings", [{"symbol": "AAA", "date": common.today_ist().isoformat(), "rating": "good",
+                                         "reason": "Order win"}], user_id="_system")
+    common.enable_lab_storage()
+    row = _one_pick(common)
+    common.save_scan({"rows": [dict(row, buckets=[{"bucket": "breakout", "reason": "Closed above its 20-day high"}])]},
+                     common.today_ist())
+    trade_store.open_trade("AAA.NS", 190.0, 10, 161.5, None, reason="x", account=B.MAIN.account,
+                           strategy=B.MAIN.strategy)
+    at = AppTest.from_file(os.path.join(_ROOT, "lab_app", "pages", "watchlist.py"), default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    caps = " ".join(x.value for x in at.caption)
+    assert "How to read this page" in caps and "20-day or 52-week high" in caps
+    text = " ".join(m.value for m in at.markdown)
+    assert "📒 in the Lab account" in text and "🟢 Order win" in text and "BREAKOUT" in text
