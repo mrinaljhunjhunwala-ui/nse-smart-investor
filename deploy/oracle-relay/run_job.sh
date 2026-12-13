@@ -22,7 +22,12 @@ step() { "$@" || { echo "    step failed (exit $?): $*"; rc=1; }; }
 
 case "$JOB" in
   market-alerts)       timeout 8m "$PY" alerts/check_alerts.py ;;
-  top-picks)           heavy 20m "$PY" scripts/warm_top_picks.py ;;
+  top-picks)
+    # The lab's strong-close book picks from live prices first: it acts only in the 15:15 run (15:05-15:28 IST)
+    # and exits at once otherwise, so it needs no timer of its own. Light (one batch quote), so no heavy lock.
+    step timeout 5m "$PY" scripts/lab_close_pick.py
+    step heavy 20m "$PY" scripts/warm_top_picks.py
+    ;;
   preopen)
     # warm-preopen-scan.yml: steps run even if an earlier one failed (continue-on-error).
     step heavy 10m "$PY" scripts/warm_top_picks.py

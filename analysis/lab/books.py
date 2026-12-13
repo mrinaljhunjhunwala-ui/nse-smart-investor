@@ -32,6 +32,9 @@ class Book:
     stage2: bool = True
     hunter: bool = False          # needs a breakout today or strong momentum
     bucket: str | None = None     # needs this Tomorrow's Watchlist bucket today (e.g. "dip")
+    # Picked live before the close by scripts/lab_close_pick.py (never by the evening run), filled at that
+    # day's official close, sold at the next session's open.
+    at_close: bool = False
     falling_strong_only: bool = False   # Nifty under its 200-day average: STRONG BUY only
     # Study books (big-winner study, data/big_winner_rules.json): Nifty 500 members only, new buys
     # only after the close of a month's first trading day, slot = book value / max_open, the
@@ -176,6 +179,18 @@ BOOKS = (
           "next open): about +0.2% a day ahead of the average stock before charges, roughly what charges cost, "
           "so it is not proven to make money; this book finds out with live prices.",
           min_score=70, actions=(), bucket="dip", max_sessions=5),
+    # Owner decision 14 Dec 2026, from the same study's side-check: strong closers jump at the next open
+    # (+0.39% vs the average stock 2017-26, +0.81% 2005-16, before charges), so this book buys them at the
+    # close and sells at the open. 10 slots so each trade is about ₹1 lakh (about 0.3% charges a round trip).
+    _book("close", "Strong close, sold next open (experimental)",
+          "Tests the next-day study's overnight finding live. At about 15:15 it looks at live prices for Nifty "
+          "500 stocks that are up on the day, trading within the top tenth of the day's range, on at least 1.5× "
+          "their usual 20-day volume. It buys them at that day's official close (strongest volume first, up to "
+          "10, about ₹1 lakh each) and sells them all at the next morning's 09:15 open. If the 15:15 check "
+          "cannot run, it skips the day: it never picks from the final close afterwards. Replay: such stocks "
+          "opened +0.39% above the average stock in 2017-2026 (+0.81% in 2005-2016), about +0.1% after "
+          "charges, not proven. Review in mid-February 2027: retired if not level with the average stock.",
+          actions=(), stage2=False, at_close=True, max_open=10),
     _book("tp10", "Take profit at +10%",
           "Buys a lab score of 85+ in an uptrend and sells as soon as it is 10% up. Cuts at 7% down, "
           "and sells after 60 sessions whatever happens. Tests banking the 10% that most of your own "
@@ -217,6 +232,8 @@ def entry_rule(book: Book, row: dict, f: dict | None = None, falling: bool = Fal
 
     Study books also need row["n500"] (a Nifty 500 member today) and, for their needs,
     row["study"] = {"rs_pct", "ret_252"}; day checks the company numbers are recent (fundamentals.usable)."""
+    if book.at_close:   # picked live before the close (scripts/lab_close_pick.py), never from the final close
+        return None
     s = row["score"]
     total, action, stage = float(s.get(book.score_key) or 0), s.get("action"), s.get("stage")
     strong_only = falling and book.falling_strong_only
@@ -334,6 +351,9 @@ def exit_on_bar(book: Book, trade: dict, bar, today: _dt.date, score: dict | Non
     week_end / member: study books check the fade and Nifty 500 membership only on the week's
     last trading day (member: the stock is still in the Nifty 500 list)."""
     o, h, lo, c = (float(bar[k]) for k in ("Open", "High", "Low", "Close"))
+    if book.at_close:   # bought at a close: sold at the next session's open, nothing else
+        entered = _dt.date.fromisoformat(str(trade["timestamp"])[:10])
+        return (o, f"Sold at the next open ₹{o:,.2f}") if today > entered else None
     sl, tp = _num(trade.get("sl")), _num(trade.get("tp"))
     word = "stop"
     entry = _num(trade.get("price"))
