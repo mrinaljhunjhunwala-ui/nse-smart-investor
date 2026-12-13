@@ -56,6 +56,8 @@ def test_calibration_page_renders_new_sections(offline):
     assert not at.exception, at.exception
     text = " ".join(str(m.value) for m in (*at.markdown, *at.caption, *at.info))
     assert "Pre-registered evidence test" in text
+    assert "Last 5 trading days" in text                  # owner 2026-12-13 BUY table
+    assert any("Avg % after charges" in df.value.columns for df in at.dataframe)
     assert "Not enough data yet" in text                   # 30 verdicts < 150
     assert "By market regime" in text
     assert "counting each of the" in text                  # day-based interpretation line

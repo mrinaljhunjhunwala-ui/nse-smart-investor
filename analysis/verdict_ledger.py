@@ -2296,3 +2296,76 @@ def week_scorecard_by_list(rows: pd.DataFrame, price_now: Dict[str, float],
                                          nifty_close, nifty_now, verdicts=None, direction=-1),
     }
     return out if any(out.values()) else None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Last few trading days (owner, 2026-12-13): a quick read of recent BUY calls
+# ─────────────────────────────────────────────────────────────────────────────
+
+def recent_closes(since: _dt.date) -> pd.DataFrame:
+    """Stored NSE bhavcopy closes (symbol, date, close) for the scan universe
+    from `since` on. No network; empty frame when the table is missing or the
+    read fails."""
+    try:
+        from data.universe import get_universe
+        syms = sorted({t.replace(".NS", "") for t in get_universe(UNIVERSE_LEVEL)})
+        ph = ",".join(["?"] * len(syms))
+        with _store._get_conn() as conn:
+            return read_sql_df(_store._q(
+                f"SELECT symbol, date, close FROM nse_delivery_daily "
+                f"WHERE date >= ? AND symbol IN ({ph})"), conn, params=(since.isoformat(), *syms))
+    except Exception as e:
+        _log.warning("recent_closes failed: %s: %s", type(e).__name__, e)
+        return pd.DataFrame(columns=["symbol", "date", "close"])
+
+
+def last_days_buy_table(ledger: pd.DataFrame, closes: pd.DataFrame, *, n_days: int = 5,
+                        cost_pct: float = ROUND_TRIP_COST_PCT) -> pd.DataFrame:
+    """One row per call date (newest first) for the last `n_days` dates with a
+    BUY / STRONG BUY call: calls (one per ticker per day), how many are up
+    since the call, average % since the call after the round-trip cost, the
+    average stock over the same days (equal-weight universe, from the entry
+    session's close to the latest stored close) and the best / worst name.
+    "Now" is each name's latest stored close in `closes` (symbol, date, close).
+    WATCH / AVOID and paused sources are left out. Descriptive only."""
+    cols = ["Date", "BUY calls", "Up since call", "Avg % after charges",
+            "Average stock %", "Best", "Worst"]
+    if ledger is None or ledger.empty or not {"verdict", "logged_date", "ticker"} <= set(ledger.columns):
+        return pd.DataFrame(columns=cols)
+    df = ledger[ledger["verdict"].isin(BULLISH_VERDICTS)
+                & ~ledger.get("source", pd.Series("", index=ledger.index)).isin(PAUSED_SOURCES)]
+    df = dedupe_picks(df.assign(logged_date=df["logged_date"].astype(str).str[:10]))
+    if df.empty:
+        return pd.DataFrame(columns=cols)
+    price_now: Dict[str, float] = {}
+    last_close = None
+    if closes is not None and not closes.empty:
+        c = closes.assign(date=pd.to_datetime(closes["date"]).dt.date).sort_values("date")
+        last = c.dropna(subset=["close"]).groupby("symbol")["close"].last()
+        price_now = {f"{s}.NS": float(v) for s, v in last.items()}
+        price_now.update({s: float(v) for s, v in last.items()})   # tickers stored without .NS
+        last_close = c["date"].max()
+
+    def _name(x):
+        return f"{str(x['ticker']).replace('.NS', '')} {x['move'] - cost_pct:+.1f}%"
+
+    out = []
+    for day in sorted(df["logged_date"].unique(), reverse=True)[:n_days]:
+        g = df[df["logged_date"] == day]
+        sc = week_scorecard(g, price_now, None, None)
+        ew = None
+        if last_close is not None:
+            try:
+                from analysis.sector_baskets import equal_weight_return
+                ew = equal_weight_return(closes, _entry_session(_dt.date.fromisoformat(day)), last_close)
+            except Exception:
+                ew = None
+        out.append({
+            "Date": day, "BUY calls": int(len(g)),
+            "Up since call": f"{sc['up']} of {sc['n']}" if sc else "—",
+            "Avg % after charges": round(sc["mean_move"] - cost_pct, 2) if sc else np.nan,
+            "Average stock %": round(ew, 2) if ew is not None else np.nan,
+            "Best": _name(sc["best"][0]) if sc else "—",
+            "Worst": _name((sc["worst"] or sc["best"][-1:])[0]) if sc else "—",
+        })
+    return pd.DataFrame(out, columns=cols)
