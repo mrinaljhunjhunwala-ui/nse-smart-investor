@@ -15,6 +15,7 @@ import streamlit as st  # noqa: E402
 from dashboard.shared.ui_components import chip_pill  # noqa: E402
 from lab_app import common as c  # noqa: E402
 from lab_app import ui  # noqa: E402
+from lab_app import trade  # noqa: E402
 
 c.enable_lab_storage()
 scan = c.lab_scan()
@@ -22,6 +23,7 @@ c.boot("Tomorrow's", "Watchlist", c.scan_line(scan))
 if scan["error"]:
     st.warning(scan["error"])
     st.stop()
+trade.show_message()
 _, rules = c.lab_modules()
 odds_line = getattr(rules, "odds_line", None)
 MIN_DIP = getattr(rules, "DIP_MIN_SCORE", 70)
@@ -98,4 +100,6 @@ for tab, (key, (label, tone, rule)) in zip(st.tabs([f"{v[0]} ({len(items[k])})" 
             odds = odds_line(key, s.get("total")) if odds_line else None
             ui.card(ui.name(t), s.get("total"), b.get("reason", ""), s.get("action"), r.get("price"),
                     note=" · ".join(marks) + (f"<br>{ui.esc(odds)}" if odds else ""))
+            if key != "breakdown":   # a warning, not a buy
+                trade.actions(r, f"wl_{key}_{t}")
 st.caption(ui.DISCLAIMER)
