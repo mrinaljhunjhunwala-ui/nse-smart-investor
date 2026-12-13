@@ -14,7 +14,8 @@ c.boot("Paper", "Trades", f"{c.today()} · the lab's main paper account, after c
 import trade_store as store  # noqa: E402
 
 ACCOUNT = "Lab"
-RULE = {"Lab main: fade15": "Hold till fade + 15% stop", "Lab app auto": "Old quick-trade rule (winding down)"}
+RULE = {"Lab main: fade15": "Hold till fade + 15% stop", "Lab app auto": "Old quick-trade rule (winding down)",
+        "Lab main: your picks": "Your pick: hold till fade + 15% stop"}
 HOW = ("**Since 14 Dec 2026 this account trades the rule that won the 13 Dec face-off:** once a week it buys "
        "up to 10 Nifty 500 stocks with a lab score of 85+ in an uptrend, and holds each until the score "
        "fades below 40, the trend turns down, the price falls 15% below the buy price, or 120 sessions "
@@ -34,6 +35,8 @@ def _prep(d: pd.DataFrame) -> pd.DataFrame:
     end = pd.to_datetime(d["exit_time"], errors="coerce", utc=True).fillna(pd.Timestamp.now(tz="UTC"))
     d["Days held"] = (end - start).dt.days
     d["Source"] = d["reason"].fillna("").str.startswith("Auto").map({True: "Auto", False: "Hand"})
+    if "strategy" in d:
+        d.loc[d["strategy"] == "Lab main: your picks", "Source"] = "You"
     d["Stock"] = d["ticker"].map(ui.name)
     d["Rule"] = d["strategy"].map(RULE).fillna("By hand") if "strategy" in d else "—"
     money = [k for k in ("price", "sl", "tp", "exit_price") if k in d]
@@ -84,6 +87,31 @@ if df is not None:
                        "exit_reason": "Why it closed"}
                 st.dataframe(closed[list(ext)].rename(columns=ext), hide_index=True,
                              use_container_width=True)
+
+
+def _queued() -> list:
+    """Orders that fill at the next session's open: the main account's and your picks'."""
+    try:
+        from analysis.lab import books as B
+    except Exception:
+        return []
+    out = []
+    for b in (B.MAIN, B.MINE):
+        try:
+            orders = store.kv_get(b.orders_key, [], user_id=c.SCAN_USER) or []
+        except Exception:
+            continue
+        out += [{"Stock": ui.name(o.get("ticker")), "For": "You" if b is B.MINE else "Main account",
+                 "Ordered after": c.short_day(o.get("logged_date"), "—"), "Last close ₹": o.get("ref_close"),
+                 "Qty": o.get("qty")} for o in orders]
+    return out
+
+
+queued = _queued()
+if queued:
+    ui.section("Buying at the next open", f"{len(queued)} orders")
+    st.dataframe(pd.DataFrame(queued), hide_index=True, use_container_width=True)
+    st.caption("The stop is set 15% under the price each order fills at. The evening job records the fill.")
 
 with st.expander("Add a trade by hand"):
     with st.form("lab_open"):

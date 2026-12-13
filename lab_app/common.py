@@ -29,6 +29,7 @@ NOTE = "Experimental lab score — separate from the main app"
 PAGES = [
     ("pages/home.py", "Today", "🏠"),
     ("pages/top_picks.py", "Top Picks", "⭐"),
+    ("pages/analyze.py", "Analyze", "🔍"),
     ("pages/watchlist.py", "Tomorrow's Watchlist", "🔭"),
     ("pages/calibration.py", "Verdict Calibration", "🎯"),
     ("pages/paper_trades.py", "Paper Trades", "📒"),
@@ -86,7 +87,8 @@ def _ensure_pg_schema(url: str) -> None:
     _schema_made.add(url)
 
 
-GROUPS = (("🧪 Picks", ("pages/home.py", "pages/top_picks.py", "pages/watchlist.py")),
+ANALYZE_KEY = "_lab_analyze"   # the stock the Analyze page opens on
+GROUPS = (("🧪 Picks", ("pages/home.py", "pages/top_picks.py", "pages/analyze.py", "pages/watchlist.py")),
           ("📒 Results", ("pages/paper_trades.py", "pages/calibration.py", "pages/experiments.py")))
 
 
@@ -100,11 +102,14 @@ def boot(title: str, em: str = "", sub: str = "") -> None:
     _sidebar()
     note = f"🧪 {NOTE}."
     ui.head(title, em, f"{sub}<br>{note}" if sub else note)
+    from lab_app import trade
+    trade.show_message()
 
 
 def _sidebar() -> None:
     st.sidebar.title("NSE Lab")
     st.sidebar.markdown("*Experimental 100-point score: paper money only*")
+    _jump()
     st.sidebar.markdown("---")
     pages = {p: (label, icon) for p, label, icon in PAGES}
     for group, paths in GROUPS:
@@ -115,6 +120,26 @@ def _sidebar() -> None:
                     st.page_link(path, label=label, icon=icon, use_container_width=True)
                 except Exception:   # page run standalone (tests) has no nav registry
                     st.caption(f"{icon} {label}")
+
+
+def _jump() -> None:
+    """Sidebar jump box (the main app's command bar, lab-sized): a page name or a scanned stock."""
+    q = st.sidebar.text_input("Jump to", key="_lab_jump", placeholder="Page or ticker…",
+                              label_visibility="collapsed").strip()
+    if len(q) < 2:
+        return
+    hits = [(f"{icon} {label}", path, None) for path, label, icon in PAGES if q.lower() in label.lower()]
+    sym = q.upper().removesuffix(".NS")
+    rows = lab_scan().get("rows") or []
+    hits += [(f"🔍 {r['ticker'].removesuffix('.NS')} · {float(r['score'].get('total') or 0):.0f}/100",
+              "pages/analyze.py", r["ticker"]) for r in rows if r["ticker"].upper().startswith(sym)][:6]
+    if not hits:
+        st.sidebar.caption("No page or scanned stock matches.")
+    for label, path, ticker in hits[:8]:
+        if st.sidebar.button(label, key=f"_jump_{path}_{ticker}", use_container_width=True):
+            if ticker:
+                st.session_state[ANALYZE_KEY] = ticker
+            st.switch_page(path)
 
 
 # ── lab scoring (analysis/lab may be absent) ──────────────────────────────────

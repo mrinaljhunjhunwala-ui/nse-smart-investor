@@ -160,7 +160,10 @@ def test_books_have_their_own_storage():
     assert (B.CONTROL.account, B.CONTROL.strategy, B.CONTROL.orders_key) == ("Lab", "Lab app auto", "lab_auto_orders")
     assert B.CONTROL.retired and B.CONTROL.stop_atr == 2.0 and B.CONTROL.max_sessions == 20
     assert B.MAIN.account == "Lab" and B.MAIN.strategy != B.CONTROL.strategy
-    assert [b.key for b in B.BOOKS if b.account == "Lab"] == ["main", "control"]
+    assert [b.key for b in B.BOOKS if b.account == "Lab"] == ["main", "control", "mine"]
+    # your own picks: the main account's money and exits, their own key; the job never buys for them
+    assert B.MINE.retired and B.MINE.stop_pct == 0.15 and B.MINE.fade_below == 40 and B.MINE.exit_stage4
+    assert B.MINE.max_sessions == 120 and not B.MINE.pit   # fade checked every evening, any scanned stock
     assert BOOK["quick"].account == "Lab: Control (old quick-trade rule)" and BOOK["quick"].stop_atr == 2.0
     assert all(b.max_open == 20 for b in B.BOOKS if not b.pit)
     assert BOOK["quality"].account == "Lab: Quality momentum"   # kept from the placeholder version
