@@ -61,9 +61,10 @@ def _fake_lab(monkeypatch):
     monkeypatch.setattr(data.universe, "get_universe", lambda level="nifty50": ["AAA.NS", "BBB.NS"])
 
 
-def test_lab_has_exactly_six_pages():
-    from lab_app.common import PAGES
-    assert len(PAGES) == 6 and len(_PAGES) == 6
+def test_lab_has_exactly_seven_pages():
+    from lab_app.common import GROUPS, PAGES
+    assert len(PAGES) == 7 and len(_PAGES) == 7
+    assert sorted(p for _, ps in GROUPS for p in ps) == sorted(p for p, _, _ in PAGES)   # every page in the nav
 
 
 @pytest.mark.parametrize("with_lab", [False, True], ids=["no_lab_module", "fake_lab_module"])
@@ -235,8 +236,79 @@ def test_top_picks_explains_each_call(tmp_path, monkeypatch):
     text = " ".join(m.value for m in at.markdown)
     assert "**Explain this call**" in text and "₹170.00, 15% below" in text and "rising market" in text
     assert "Main account: hold till fade + 15% stop" in text and "face-off replay" in text   # the main account's rule
-    assert "**How long to hold:** Stocks like this beat the average stock most when held 4 months" in text
+    assert "**How long to hold (lab score 85+):** Stocks like this beat the average stock most when held 4 months" in text
     assert "🔴 **Think twice: bad news:** Quarterly profit down 35%" in text
     assert "think twice before buying" in text                   # the news note, in "How this works"
     assert at.dataframe[0].value["News"].tolist() == ["🔴"]
     assert trade_store.kv_get("news_ratings", None, user_id="_system") is None   # lab storage untouched
+
+
+def _one_pick(common, total=88, stage=2):
+    score = {"total": total, "action": "BUY", "stage": stage, "reasons": ["Stage 2: price above its 200-day average"],
+             "parts": {"trend_stage": 18.0, "rel_strength": 16.0, "high_tight": 15.0, "volume": 8.0, "momentum": 9.0}}
+    row = {"ticker": "AAA.NS", "price": 200.0, "buckets": [], "score": score}
+    common.save_scan({"rows": [row], "market_falling": False}, common.today_ist())
+    return row
+
+
+def test_paper_trade_this_queues_or_buys_into_your_picks(tmp_path, monkeypatch):
+    """📝 Paper trade this: market closed = an order for the next open (the books' own way); open = buy now."""
+    import json
+
+    from analysis.lab import books as B
+    from lab_app import common, trade
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "trades.db"))
+    common.enable_lab_storage()
+    row = _one_pick(common)
+    msg = trade.place(row, 500, 200.0, now_open=False)
+    assert "next session's open" in msg
+    (order,) = trade_store.kv_get(B.MINE.orders_key, [], user_id=common.SCAN_USER)
+    assert (order["ticker"], order["qty"], order["ref_close"], order["sl"]) == ("AAA.NS", 500, 200.0, None)
+    assert order["why"]["by"] == "you" and "your pick: lab score 88" in order["why"]["rule"]
+    assert trade.held_or_queued("AAA.NS") == "already ordered for the next open"
+
+    trade.place(dict(row, ticker="BBB.NS"), 10, 300.0, now_open=True)
+    t = trade_store.fetch_open("Lab").iloc[0]
+    assert (t["ticker"], t["strategy"], float(t["sl"]), t["tp"]) == ("BBB.NS", B.MINE.strategy, 255.0, None)
+    from analysis.lab import explain as ex
+    assert ex.parse_why(t["reason"])["filled"]["price"] == 300.0   # Experiments can explain it
+    assert json.loads(t["reason"][len("Auto: "):])["by"] == "you"
+    assert trade.held_or_queued("BBB.NS") == "already held in the Lab account"
+
+
+def test_daily_job_fills_your_queued_pick(tmp_path, monkeypatch):
+    """The evening job fills a queued pick at the next open with a 15% stop from the fill."""
+    import datetime as dt
+
+    from analysis.lab import books as B
+    from lab_app import common, trade
+    from scripts import lab_daily as ld
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "trades.db"))
+    common.enable_lab_storage()
+    row = _one_pick(common)
+    trade.place(row, 100, 200.0, now_open=False, today=dt.date(2026, 12, 11))   # a Friday
+    bars = pd.DataFrame({"Open": [199.0, 210.0], "High": [201.0, 215.0], "Low": [198.0, 208.0],
+                         "Close": [200.0, 212.0], "Volume": [1, 1]}, index=pd.to_datetime(["2026-12-11", "2026-12-14"]))
+    ld.fill_and_manage(dt.date(2026, 12, 14), {"AAA.NS": row["score"]}, lambda t: bars, [B.MINE])
+    t = trade_store.fetch_open("Lab").iloc[0]
+    assert (t["strategy"], float(t["price"]), float(t["sl"])) == (B.MINE.strategy, 210.0, 178.5)
+    assert trade_store.kv_get(B.MINE.orders_key, [], user_id=common.SCAN_USER) == []
+
+
+def test_top_picks_and_analyze_offer_both_actions(tmp_path, monkeypatch):
+    from lab_app import common
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "trades.db"))
+    common.enable_lab_storage()
+    _one_pick(common)
+    at = AppTest.from_file(os.path.join(_ROOT, "lab_app", "pages", "top_picks.py"), default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    labels = [b.label for b in at.button]
+    assert "📝 Paper trade this" in labels and "🔍 Analyze" in labels
+    at = AppTest.from_file(os.path.join(_ROOT, "lab_app", "pages", "analyze.py"), default_timeout=120)
+    at.session_state[common.ANALYZE_KEY] = "AAA.NS"
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    text = " ".join(m.value for m in at.markdown)
+    assert "How long to hold" in text and "**When to sell**" in text and "Trend" in text   # parts, hint, Explain
+    assert "📝 Paper trade this" in [b.label for b in at.button]

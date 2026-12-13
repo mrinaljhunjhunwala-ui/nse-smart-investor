@@ -1,0 +1,160 @@
+"""lab_app/trade.py — "📝 Paper trade this" and "🔍 Analyze" on a lab pick.
+
+A paper trade goes into the main Lab account under the "Your picks" book (analysis/lab/books.MINE): the
+main account's plan (15% stop; sell when the lab score fades below 40 or the trend turns down; 120 sessions
+at the latest), run by the daily job like every other book. While the market is open it buys at the live
+price; otherwise it queues an order that fills at the next session's open, exactly like the books' own
+orders (scripts/lab_daily.py fills them).
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import json
+
+import streamlit as st
+
+from lab_app import common as c
+from lab_app import ui
+
+SLOT = 100_000.0   # one main-account slot: a tenth of its ₹10 lakh
+MSG_KEY = "_lab_trade_msg"
+
+
+def _book():
+    from analysis.lab import books as B
+    return B.MINE
+
+
+def _market_open() -> bool:
+    try:
+        from utils.market_hours import market_status
+        return bool(market_status().get("is_open"))
+    except Exception:
+        return False
+
+
+def _live_price(ticker: str) -> float | None:
+    """One try at a live quote (no retries: this runs while the dialog opens)."""
+    try:
+        from utils.live_price import get_live_quote
+        q = get_live_quote(ticker)
+        return float(q["price"]) if isinstance(q, dict) and q.get("price") else None
+    except Exception:
+        return None
+
+
+def held_or_queued(ticker: str) -> str | None:
+    """Why this stock can't be bought again in the Lab account, or None."""
+    import trade_store as store
+    book = _book()
+    try:
+        df = store.fetch_open(book.account)
+        if df is not None and not df.empty and ticker in set(df["ticker"]):
+            return "already held in the Lab account"
+        for key in {b.orders_key for b in _books_in(book.account)}:
+            if any(o.get("ticker") == ticker for o in store.kv_get(key, [], user_id=c.SCAN_USER) or []):
+                return "already ordered for the next open"
+    except Exception:
+        return None
+    return None
+
+
+def _books_in(account: str):
+    from analysis.lab import books as B
+    return [b for b in B.BOOKS if b.account == account]
+
+
+def place(row: dict, qty: int, price: float, now_open: bool, today: _dt.date | None = None) -> str:
+    """Buy now (market open, live price) or queue for the next open. Returns a plain confirmation."""
+    import trade_store as store
+    from analysis.lab import books as B
+    book, today = _book(), today or c.today_ist()
+    s, t = row["score"], row["ticker"]
+    rule = (f"your pick: lab score {float(s.get('total') or 0):.0f}, action {s.get('action')}, "
+            + ("stage 2 uptrend" if s.get("stage") == 2 else f"stage {s.get('stage')}"))
+    plan = {"qty": int(qty), "ref_close": round(price, 2), "slot_rs": round(SLOT),
+            "how": f"Your choice: {qty} shares × ₹{price:,.2f} = about ₹{qty * price:,.0f} "
+                   f"(one main-account slot is about ₹{SLOT:,.0f})"}
+    why = dict(B.entry_why(book, row, rule, plan, None, bool(c.lab_scan().get("market_falling")), today), by="you")
+    if now_open:
+        sl = round(price * (1 - book.stop_pct), 2)
+        why = dict(why, filled={"date": today.isoformat(), "price": round(price, 2)},
+                   sizing=dict(plan, sl=sl, tp=None))
+        stamp = _dt.datetime.now(c.IST).strftime("%Y-%m-%dT%H:%M:%S")
+        store.open_trade(t, round(price, 2), int(qty), sl, None, reason="Auto: " + json.dumps(why, default=str),
+                         account=book.account, strategy=book.strategy, timestamp=stamp)
+        return f"Bought {qty} {ui.name(t)} at ₹{price:,.2f} (paper). Stop ₹{sl:,.2f}; the lab runs the exits."
+    orders = store.kv_get(book.orders_key, [], user_id=c.SCAN_USER) or []
+    orders.append({"ticker": t, "logged_date": today.isoformat(), "ref_close": round(price, 2), "qty": int(qty),
+                   "sl": None, "tp": None, "reason": f"Your pick (score {s.get('total')}, stage {s.get('stage')})",
+                   "why": why})
+    if not store.kv_set(book.orders_key, orders, user_id=c.SCAN_USER):
+        raise RuntimeError("the order could not be saved")
+    return (f"Ordered {qty} {ui.name(t)} for the next session's open (paper). The stop is set 15% under "
+            "the price it fills at; the lab runs the exits.")
+
+
+@st.dialog("📝 Paper trade", width="large")
+def _dialog(row: dict) -> None:
+    from dashboard.shared.ui_components import kv_list, stock_head
+    book, s, t = _book(), row["score"], row["ticker"]
+    now_open = _market_open()
+    live = _live_price(t) if now_open else None
+    price = live or float(row["price"])
+    tags = [str(s.get("action") or ""), f"stage {s.get('stage')}", f"score {float(s.get('total') or 0):.0f}"]
+    st.markdown(stock_head(ui.name(t), "Lab main account · your pick", tags, price), unsafe_allow_html=True)
+    if now_open and live:
+        st.caption(f"Market open: buys now at the live price ₹{live:,.2f}.")
+    elif now_open:
+        st.caption(f"Market open, but no live price right now: buys at the last close ₹{price:,.2f}.")
+    else:
+        st.caption(f"Market closed: this becomes an order that buys at the next session's opening price, the "
+                   f"same way the main account buys. ₹{price:,.2f} is the last close.")
+    qty = int(st.number_input("Shares", min_value=1, value=max(1, int(SLOT // price)), step=1,
+                              help=f"Starts at one main-account slot, about ₹{SLOT:,.0f}."))
+    sl = price * (1 - book.stop_pct)
+    try:
+        from analysis.lab import hints
+        hold = hints.hold_hint(s.get("total"), s.get("stage"))
+    except Exception:
+        hold = None
+    st.markdown(kv_list([("Cost", f"₹{qty * price:,.0f}"),
+                         ("Stop (15% below)", f"₹{sl:,.2f}" + ("" if now_open else " (from the fill price)")),
+                         ("Sell when", "lab score below 40, or trend turns down (stage 4)"),
+                         ("Checked", "every evening by the lab, automatically"),
+                         ("At the latest", "120 sessions, about 6 months")],
+                        note=ui.esc(hold) if hold else ""), unsafe_allow_html=True)
+    warn = held_or_queued(t)
+    if warn:
+        st.warning(f"Not placed: {ui.name(t)} is {warn}.")
+    if float(s.get("total") or 0) < 40 or s.get("stage") == 4:
+        st.warning("The lab would sell this at its next evening check (score under 40 or a downtrend).")
+    if st.button("Confirm paper trade", type="primary", disabled=bool(warn), use_container_width=True):
+        try:
+            st.session_state[MSG_KEY] = place(row, qty, price, now_open)
+        except Exception as e:
+            st.error(f"Could not place it: {e}")
+            return
+        st.rerun()
+    st.caption(ui.DISCLAIMER)
+
+
+def actions(row: dict, key: str, analyze: bool = True) -> None:
+    """The two buttons under a pick: 📝 Paper trade this · 🔍 Analyze."""
+    with st.container(horizontal=True):
+        if st.button("📝 Paper trade this", key=f"pt_{key}", width="content"):
+            _dialog(row)
+        if analyze and st.button("🔍 Analyze", key=f"an_{key}", width="content"):
+            open_analyze(row["ticker"])
+
+
+def open_analyze(ticker: str) -> None:
+    st.session_state[c.ANALYZE_KEY] = ticker
+    st.switch_page("pages/analyze.py")
+
+
+def show_message() -> None:
+    """The confirmation from the last paper trade (the dialog closes on rerun)."""
+    msg = st.session_state.pop(MSG_KEY, None)
+    if msg:
+        st.success(msg, icon="✅")

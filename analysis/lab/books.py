@@ -175,8 +175,19 @@ BOOKS = (
           "below its best close since buying. A hard stop 10% below the buy price and a 120-session "
           "limit apply all along. Tests letting winners run once they have shown a 10% gain.",
           min_score=85, stop_pct=0.10, trail_pct=0.05, trail_after_pct=0.10, max_sessions=120),
+    # The owner's own buys from the Lab pages ("📝 Paper trade this"): the main account's money and exit plan,
+    # but their own strategy key, so the face-off book above stays a clean test of its rule. Places no orders
+    # itself (retired); the daily job fills what the pages queue and runs the exits.
+    Book("mine", "Your picks: hold till fade + 15% stop",
+         "Stocks you chose yourself with '📝 Paper trade this' on a Lab page. They sit in the main Lab account "
+         "but are counted apart, so the main account's own rule test stays clean. The lab runs the exits for "
+         "you, the same as the main account: it sells if the price falls 15% below the buy price, when the lab "
+         "score falls below 40 or the trend turns down (stage 4), checked every evening, and after 120 sessions "
+         "(about 6 months) at the latest. Nothing is bought here unless you ask.",
+         account="Lab", strategy="Lab main: your picks", orders_key="lab_hand_orders", retired=True,
+         stop_pct=0.15, **_FADE),
 )
-MAIN, CONTROL = BOOKS[0], BOOKS[3]   # CONTROL: the winding-down old trades
+MAIN, CONTROL, MINE = BOOKS[0], BOOKS[3], BOOKS[-1]   # CONTROL: the winding-down old trades; MINE: your picks
 
 
 def _breakout(row: dict):

@@ -8,6 +8,7 @@ import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
 from lab_app import common as c  # noqa: E402
+from lab_app import trade  # noqa: E402
 from lab_app import ui  # noqa: E402
 
 c.enable_lab_storage()   # before the scan: the saved scan lives in lab storage
@@ -26,8 +27,10 @@ except Exception:
     hints = None
 news = c.main_news() if hints else []
 badges = {r["ticker"]: hints.news_badge(news, r["ticker"], c.today_ist()) for r in picks} if hints else {}
-holds = sorted({h for r in picks if (h := hints.hold_hint(r["score"].get("total"), r["score"].get("stage")))}
-               ) if hints else []
+holds = {}   # one hint per score band shown: band -> sentence
+for r in picks if hints else []:
+    if h := hints.hold_hint(r["score"].get("total"), r["score"].get("stage")):
+        holds.setdefault(hints.band(r["score"].get("total")), h)
 acts = [r["score"].get("action") for r in scan["rows"]]
 n_red = sum(1 for b in badges.values() if b and b[0] == "🔴")
 ui.strip([("Strong buy", acts.count("STRONG BUY"), "lab score, today"),
@@ -35,7 +38,7 @@ ui.strip([("Strong buy", acts.count("STRONG BUY"), "lab score, today"),
           ("Shown here", len(picks), "best 20 by score"),
           ("News warnings", f'<span class="{"lab-dn" if n_red else ""}">{n_red}</span>', "🔴 in the last 30 days")])
 how = [ui.LEGEND]
-how += [f"**How long to hold:** {h}" for h in holds]
+how += [f"**How long to hold (lab score {b}):** {h}" for b, h in sorted(holds.items(), reverse=True)]
 if hints:
     how.append(hints.NEWS_NOTE + ("" if news else " No news ratings saved yet (the evening news reader "
                                                    "runs at 7 pm on weekdays)."))
@@ -88,6 +91,7 @@ with tab_cards:
             note += ("<br>" if note else "") + "Company basics: " + ui.esc(basics.get(r["ticker"], "No company data"))
         ui.card(ui.name(r["ticker"]), s.get("total"), ui.one_reason(s), s.get("action"), r.get("price"),
                 s.get("parts") or {}, note)
+        trade.actions(r, r["ticker"])
         with st.expander("Full reasons and the Explain card"):
             if b:
                 st.markdown(f"{b[0]} **{'Think twice: bad news' if b[0] == '🔴' else 'Good news'}:** "
