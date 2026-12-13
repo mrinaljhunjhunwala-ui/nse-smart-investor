@@ -1032,6 +1032,13 @@ st.markdown(
                    "ranked by composite within each bucket · rank chip = top 3"),
     unsafe_allow_html=True,
 )
+st.caption(
+    "**How to read this page:** green card = breakout (bullish idea) · red card = breakdown "
+    "(warning, not a buy) · purple card = reversal (possible turnaround) · 🟢 good news / 🔴 bad news "
+    "from the evening news reader (information only) · 🌅 = your paper orders that fill at the next 09:15 open. "
+    "Breakout here means: rated BUY / STRONG BUY with good momentum and volume, and the price is above its "
+    "20-day high."
+)
 _t1, _t2, _t3, _t4, _t5 = st.tabs([
     f"🚀 Breakout Watch ({len(_brk_items)})",
     f"🔻 Breakdown Watch ({len(_bdn_items)})",
