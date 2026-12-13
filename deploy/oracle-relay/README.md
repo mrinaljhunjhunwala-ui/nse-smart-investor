@@ -240,6 +240,7 @@ once-a-day sending), so a run on a holiday just logs "nothing to do".
 | `nse-job-tomorrow-watchlist` | 15:50 Mon-Fri | `warm_tomorrow_watchlist.yml` (plus end-of-day checks and portfolio) |
 | `nse-job-lab-daily` | 16:20 Mon-Fri | none (VM only): `scripts/lab_daily.py`, the lab app's run in lab-only storage (scans ~1,050 stocks and saves the scan for the lab pages, runs the ghost-trading books (fills/exits, next-open orders, equity after charges and tax), lab ledger calls + returns) |
 | `nse-job-lab-fundamentals` | Saturday 06:00 | none (VM only): `scripts/lab_fundamentals.py`, a few company numbers per lab stock from Screener.in (one page every 3 s, about an hour) for the lab books |
+| `nse-job-day-report` | 19:00 Mon-Fri | none (VM only): first the evening news and results reader (`--mode=news-evening`: rates the day's results, filings and headlines for holdings, watchlist and stocks scored 65+ as good / routine / bad, one Telegram digest, "Good news tonight" badge on Tomorrow's Watchlist, head-start tracking on the Filings tab; uses the Claude CLI login below if present, else rules only), then the day report. Run the reader alone with `sudo systemctl start nse-job@news-evening` |
 | `nse-job-price-store` | 18:30 Mon-Fri | `warm_price_store.yml` |
 | `nse-job-weekly-digest` | Sunday 09:00 | `market-digest.yml` mode weekly-digest |
 

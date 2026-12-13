@@ -2411,7 +2411,7 @@ def main() -> int:
         "morning-digest", "portfolio-posture", "test", "test-verdict", "test-digest",
         "test-posture",
         "weekly-digest", "intraday-watchlist", "tomorrow-watchlist", "weekly-scorecard",
-        "catalyst-preopen", "why-moved", "eod-scorecard",
+        "catalyst-preopen", "why-moved", "eod-scorecard", "news-evening",
     )
     if mode not in _bypass_market_hours and not force and not _is_market_hours():
         print(f"[main mode={mode}] outside NSE market hours — nothing to do.")
@@ -2454,6 +2454,9 @@ def main() -> int:
     elif mode == "filings-enrich":
         from alerts.filings_enrich import run
         total += run()
+    elif mode == "news-evening":
+        from alerts.news_evening import run as news_evening
+        total += news_evening(state, today)
     elif mode == "filings":
         from alerts.filings_alerts import check_filings
         total += check_filings(state, today)
