@@ -208,8 +208,13 @@ def live_scan(level: str = UNIVERSE) -> dict:
             smooth = score100.smooth_trend(df["Close"])
         except Exception:
             smooth = None
+        try:   # the strong-close book's volume yardstick next day (scripts/lab_close_pick.py)
+            vol20 = float(df["Volume"].iloc[-20:].mean()) if "Volume" in df else None
+            vol20 = vol20 if vol20 and vol20 > 0 else None   # NaN / 0 -> None (kv is JSON)
+        except Exception:
+            vol20 = None
         rows.append({"ticker": t, "price": float(df["Close"].iloc[-1]), "score": s,
-                     "buckets": buckets or [], "smooth": smooth})
+                     "buckets": buckets or [], "smooth": smooth, "vol20": vol20})
     rows.sort(key=lambda r: r["score"].get("total", 0), reverse=True)
     return {"rows": rows, "error": None}
 

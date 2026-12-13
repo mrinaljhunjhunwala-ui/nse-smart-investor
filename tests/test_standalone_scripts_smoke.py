@@ -46,6 +46,7 @@ _STANDALONE_SCRIPTS = [
     ("scripts.lab_daily",                   "scripts/lab_daily.py",
      ["main", "run", "fill_and_manage", "place_orders", "record_equity"]),
     ("scripts.lab_fundamentals",            "scripts/lab_fundamentals.py", ["main", "run"]),
+    ("scripts.lab_close_pick",              "scripts/lab_close_pick.py", ["main", "run", "pick"]),
     ("research.lab_replay",                "research/lab_replay.py", ["main", "run_replay", "summarize"]),
     ("research.portfolio_fit_efficacy",     "research/portfolio_fit_efficacy.py", ["main"]),
     ("research.regime_study",               "research/regime_study.py", ["main"]),

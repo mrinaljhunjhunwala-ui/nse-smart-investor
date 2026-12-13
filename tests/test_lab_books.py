@@ -177,7 +177,8 @@ def test_books_have_their_own_storage():
     assert B.MINE.retired and B.MINE.stop_pct == 0.15 and B.MINE.fade_below == 40 and B.MINE.exit_stage4
     assert B.MINE.max_sessions == 120 and not B.MINE.pit   # fade checked every evening, any scanned stock
     assert BOOK["quick"].account == "Lab: Control (old quick-trade rule)" and BOOK["quick"].stop_atr == 2.0
-    assert all(b.max_open == 20 for b in B.BOOKS if not b.pit)
+    assert all(b.max_open == 20 for b in B.BOOKS if not b.pit and not b.at_close)
+    assert [b.key for b in B.BOOKS if b.at_close] == ["close"] and BOOK["close"].max_open == 10   # ~₹1 lakh a trade
     assert BOOK["quality"].account == "Lab: Quality momentum"   # kept from the placeholder version
 
 

@@ -235,7 +235,7 @@ once-a-day sending), so a run on a holiday just logs "nothing to do".
 | `nse-job-preopen` | 08:40 Mon-Fri | `warm-preopen-scan.yml` (Top Picks, Morning Digest, results calls, Tomorrow's Watchlist) |
 | `nse-job-market-alerts` | every 15 min 09:00-15:45 Mon-Fri | `market-alerts.yml` |
 | `nse-job-filings` | hourly at :30, 09:30-15:30 Mon-Fri | new NSE filings for holdings + watchlist to Telegram and the Filings tab, then reads their PDFs (`--mode=filings`, `filings-enrich`) |
-| `nse-job-top-picks` | every 15 min 09:15-15:15 Mon-Fri | `warm-top-picks.yml` |
+| `nse-job-top-picks` | every 15 min 09:15-15:15 Mon-Fri | `warm-top-picks.yml`; its 15:15 run first runs `scripts/lab_close_pick.py` (the lab's strong-close book: picks from live prices, orders fill at the day's close in the 16:20 lab run, sold at the next open; it skips the day if it cannot run between 15:05 and 15:28). Check: `sudo journalctl -u nse-job@top-picks --since "15:10" \| grep lab_close_pick` |
 | `nse-job-intraday-watchlist` | 09:20 Mon-Fri | `market-digest.yml` mode intraday-watchlist |
 | `nse-job-tomorrow-watchlist` | 15:50 Mon-Fri | `warm_tomorrow_watchlist.yml` (plus end-of-day checks and portfolio) |
 | `nse-job-lab-daily` | 16:20 Mon-Fri | none (VM only): `scripts/lab_daily.py`, the lab app's run in lab-only storage (scans ~1,050 stocks and saves the scan for the lab pages, runs the ghost-trading books (fills/exits, next-open orders, equity after charges and tax), lab ledger calls + returns) |

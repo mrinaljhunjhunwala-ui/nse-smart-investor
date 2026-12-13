@@ -182,6 +182,21 @@ def _reason(o: dict, fill: dict, sl, tp) -> str:
     return "Auto: " + json.dumps(why, separators=(",", ":"), default=str)
 
 
+def fill_at_close(order: dict, bars, today: _dt.date) -> dict:
+    """At-close book (scripts/lab_close_pick.py): the order fills at the official close of the day it was
+    picked. Same result shape as trading.watchlist_at_open.fill_order."""
+    import pandas as pd
+    day = _dt.date.fromisoformat(order["logged_date"])
+    bar = _bar_on(bars, day)
+    if bar is not None and pd.notna(bar["Close"]) and float(bar["Close"]) > 0:
+        return {"status": "filled", "fill_date": day, "fill_price": round(float(bar["Close"]), 2),
+                "at_open": False, "exit_reason": None}
+    later = bars is not None and any(pd.Timestamp(ix).date() > day for ix in bars.index)
+    if later or (today - day).days > 3:
+        return {"status": "lapsed", "why": f"no closing price on {day}"}
+    return {"status": "pending"}
+
+
 def _repick_sells(book, today, bars, store) -> int:
     """Monthly re-pick book: sell at today's open what the last signal day dropped."""
     due = store.kv_get(SELLS_KEY + book.key, None, user_id=KV_USER) or {}
@@ -214,7 +229,7 @@ def _manage_book(book, today, scores, bars, store, week_end_: bool = True, membe
     keep = []
     for o in orders:
         try:
-            r = fill_order(o, bars(o["ticker"]), today)
+            r = (fill_at_close if book.at_close else fill_order)(o, bars(o["ticker"]), today)
         except Exception as e:
             _log.warning("%s order %s kept: %s", book.key, o.get("ticker"), e)
             keep.append(o)
@@ -229,7 +244,7 @@ def _manage_book(book, today, scores, bars, store, week_end_: bool = True, membe
             _log.info("%s order %s lapsed: %s", book.key, o["ticker"], r["why"])
             counts["lapsed"] += 1
             continue
-        ts, px = f"{r['fill_date'].isoformat()}T09:15:00", r["fill_price"]
+        ts, px = f"{r['fill_date'].isoformat()}T{'15:30' if book.at_close else '09:15'}:00", r["fill_price"]
         sl, tp = B.levels(book, px, o)
         kw = dict(reason=_reason(o, r, sl, tp), account=book.account, strategy=book.strategy, timestamp=ts)
         if r["exit_reason"]:   # opened past the stop / target: in and out at the open
@@ -251,7 +266,8 @@ def _manage_book(book, today, scores, bars, store, week_end_: bool = True, membe
                             _high_since(b, t, today) if book.trail_pct else None,
                             week_end=week_end_, member=not members or t["ticker"] in members)
         if hit:
-            store.close_trade(int(t["id"]), round(hit[0], 2), hit[1], exit_time=f"{today.isoformat()}T15:30:00")
+            store.close_trade(int(t["id"]), round(hit[0], 2), hit[1],
+                              exit_time=f"{today.isoformat()}T{'09:15' if book.at_close else '15:30'}:00")
             counts["closed"] += 1
     return counts
 
