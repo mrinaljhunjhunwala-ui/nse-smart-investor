@@ -58,10 +58,15 @@ def test_costs_loss_pays_no_tax_and_small_orders_cheaper_brokerage():
 # ── entry rules ───────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("book,row,f,falling,ok", [
-    ("control", _row("BUY", 86), None, False, True),
-    ("control", _row("BUY", 86), None, True, False),            # falling market: STRONG BUY only
-    ("control", _row("STRONG BUY", 90), None, True, True),
-    ("control", _row("WATCH", 80), None, False, False),
+    ("quick", _row("BUY", 86), None, False, True),
+    ("quick", _row("BUY", 86), None, True, False),              # falling market: STRONG BUY only
+    ("quick", _row("STRONG BUY", 90), None, True, True),
+    ("quick", _row("WATCH", 80), None, False, False),
+    ("main", _srow("BUY", 86), None, True, True),               # the face-off winner: no market filter
+    ("main", _srow("STRONG BUY", 92, stage=3), None, False, False),
+    ("main", _srow("BUY", 84), None, False, False),
+    ("main", _srow("BUY", 86, n500=False), None, False, False),   # Nifty 500 members only
+    ("main", _row("BUY", 86), None, False, False),                # not marked by run(): not a buying day
     ("fade15", _row("BUY", 86), None, True, True),             # no market filter
     ("tp10", _row("BUY", 86), None, True, True),
     ("lock10", _row("STRONG BUY", 90), None, False, True),
@@ -139,25 +144,30 @@ def test_hunter_rank():
     brk = _row("WATCH", 71, momentum=10, buckets=[{"bucket": "breakout"}])
     mom = _row("WATCH", 99, momentum=19)
     assert B.rank(BOOK["hunter"], brk) > B.rank(BOOK["hunter"], mom)   # breakouts first
-    assert B.rank(BOOK["control"], mom) > B.rank(BOOK["control"], brk)
+    assert B.rank(BOOK["quick"], mom) > B.rank(BOOK["quick"], brk)
 
 
 def test_books_have_their_own_storage():
-    keys = [(b.account, b.strategy, b.orders_key) for b in B.BOOKS]
-    for i in range(3):
-        assert len({k[i] for k in keys}) == len(B.BOOKS)
-    assert B.CONTROL.account == "Lab" and B.CONTROL.orders_key == "lab_auto_orders"
-    assert all(b.max_open == 20 for b in B.BOOKS if not b.study)
+    for keys in ({(b.account, b.strategy) for b in B.BOOKS}, {b.strategy for b in B.BOOKS},
+                 {b.orders_key for b in B.BOOKS}):
+        assert len(keys) == len(B.BOOKS)
+    # the main "Lab" account: its old trades keep their keys (and rules) in the retired Control book
+    assert (B.CONTROL.account, B.CONTROL.strategy, B.CONTROL.orders_key) == ("Lab", "Lab app auto", "lab_auto_orders")
+    assert B.CONTROL.retired and B.CONTROL.stop_atr == 2.0 and B.CONTROL.max_sessions == 20
+    assert B.MAIN.account == "Lab" and B.MAIN.strategy != B.CONTROL.strategy
+    assert [b.key for b in B.BOOKS if b.account == "Lab"] == ["main", "control"]
+    assert BOOK["quick"].account == "Lab: Control (old quick-trade rule)" and BOOK["quick"].stop_atr == 2.0
+    assert all(b.max_open == 20 for b in B.BOOKS if not b.pit)
     assert BOOK["quality"].account == "Lab: Quality momentum"   # kept from the placeholder version
 
 
 # ── sizing and levels ─────────────────────────────────────────────────────────
 
 def test_sizing():
-    p = B.size(B.CONTROL, 100.0, 2.0)
+    p = B.size(BOOK["quick"], 100.0, 2.0)
     assert (p["sl"], p["tp"], p["qty"]) == (96.0, 106.0, 500)   # 10,000 / 4 = 2,500, capped at ₹50,000
-    assert B.size(B.CONTROL, 1000.0, 50.0)["qty"] == 50        # 10,000 / 100 = 100, cap 50,000 / 1000 = 50
-    assert B.size(B.CONTROL, 100.0, None) is None              # ATR book needs an ATR
+    assert B.size(BOOK["quick"], 1000.0, 50.0)["qty"] == 50        # 10,000 / 100 = 100, cap 50,000 / 1000 = 50
+    assert B.size(BOOK["quick"], 100.0, None) is None              # ATR book needs an ATR
     hunter = B.size(BOOK["hunter"], 200.0)
     assert hunter["qty"] == 250 and "sl" not in hunter         # stop set at the fill
     nostop = B.size(BOOK["fade"], 300.0)
@@ -193,7 +203,7 @@ def test_levels_from_fill():
     assert B.levels(BOOK["fade"], 100.0, {}) == (None, None)
     assert B.levels(BOOK["tp10"], 100.0, {}) == (93.0, 110.0)
     assert B.levels(BOOK["lock10"], 100.0, {}) == (90.0, None)
-    assert B.levels(B.CONTROL, 101.0, {"sl": 96.0, "tp": 106.0}) == (96.0, 106.0)
+    assert B.levels(BOOK["quick"], 101.0, {"sl": 96.0, "tp": 106.0}) == (96.0, 106.0)
 
 
 # ── exits ─────────────────────────────────────────────────────────────────────
@@ -261,6 +271,22 @@ def test_study_exits_weekly_and_nifty500():
     assert B.exit_on_bar(book, old, _bar(), TUE, None, week_end=False)[1].startswith("Time exit: held 120")
     assert B.exit_on_bar(book, t, _bar(50, 51, 40, 45), TUE) is None                # no stop at all
     assert B.exit_on_bar(BOOK["rising"], t, _bar(), TUE, faded, member=False) is None   # sold by the re-pick
+
+
+def test_main_account_is_the_faceoff_winner():
+    """The 13 Dec face-off book: 10 slots of book value / 10, 15% stop daily, fade + Nifty 500 weekly."""
+    m = B.MAIN
+    assert (m.min_score, m.max_open, m.stop_pct, m.fade_below, m.max_sessions) == (85, 10, 0.15, 40, 120)
+    assert m.weekly and m.pit and m.exit_stage4 and not m.falling_strong_only and not m.study
+    p = B.size(m, 100.0, capital=1_200_000.0)
+    assert p["qty"] == 1200 and p["how"].startswith("One slot: book value ₹1,200,000 ÷ 10 = ₹120,000")
+    assert "risks about ₹18,000" in p["how"]
+    assert B.size(m, 100.0, capital=1_200_000.0, cash=50_000.0)["qty"] == 500   # never more than the cash left
+    t = dict(_trade(85.0), price=100.0)
+    assert B.exit_on_bar(m, t, _bar(), TUE, {"total": 30, "stage": 2}, week_end=False) is None
+    assert B.exit_on_bar(m, t, _bar(), TUE, {"total": 30, "stage": 2})[1].startswith("Score faded to 30")
+    assert B.exit_on_bar(m, t, _bar(90, 91, 84, 86), TUE, week_end=False) == (85.0, "Stop hit at ₹85.00")
+    assert B.exit_on_bar(m, t, _bar(), TUE, {"total": 90, "stage": 2}, member=False)[1].startswith("Left the Nifty")
 
 
 def test_trailing_stop():

@@ -14,7 +14,13 @@ c.boot("Paper Trades (lab)")
 import trade_store as store  # noqa: E402
 
 ACCOUNT = "Lab"
+RULE = {"Lab main: fade15": "Hold till fade + 15% stop", "Lab app auto": "Old quick-trade rule (winding down)"}
 st.caption(ui.AUTO_NOTE + " Trades marked Auto were placed by the daily job.")
+st.markdown("**Since 14 Dec 2026 this account trades the rule that won the 13 Dec face-off:** once a week it buys "
+            "up to 10 Nifty 500 stocks with a lab score of 85+ in an uptrend, and holds each until the score "
+            "fades below 40, the trend turns down, the price falls 15% below the buy price, or 120 sessions "
+            "pass. Trades bought before then keep their old quick-trade exits until they close. The Experiments "
+            "page compares both rules side by side.")
 try:
     df = store.load_by_account(ACCOUNT)
 except Exception as ex:
@@ -29,6 +35,7 @@ def _prep(d: pd.DataFrame) -> pd.DataFrame:
     d["Days held"] = (end - start).dt.days
     d["Source"] = d["reason"].fillna("").str.startswith("Auto").map({True: "Auto", False: "Hand"})
     d["Stock"] = d["ticker"].map(ui.name)
+    d["Rule"] = d["strategy"].map(RULE).fillna("By hand") if "strategy" in d else "—"
     return d
 
 
@@ -55,8 +62,8 @@ if df is not None:
         win = f"{(closed['pnl'] > 0).mean() * 100:.0f}%" if len(closed) else "no closed trades yet"
         ui.chips([("Open", len(opened)), ("Closed", len(closed)), ("Win rate", win),
                   ("Total P&L ₹ (after charges, before tax)", f"{total:+,.0f}")])
-        base = {"Stock": "Stock", "Source": "Source", "price": "Entry ₹", "sl": "Stop ₹", "tp": "Target ₹",
-                "quantity": "Qty", "Days held": "Days held"}
+        base = {"Stock": "Stock", "Source": "Source", "Rule": "Rule", "price": "Entry ₹", "sl": "Stop ₹",
+                "tp": "Target ₹", "quantity": "Qty", "Days held": "Days held"}
         t_open, t_closed = st.tabs([f"Open ({len(opened)})", f"Closed ({len(closed)})"])
         with t_open:
             if opened.empty:

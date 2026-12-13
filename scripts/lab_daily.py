@@ -3,7 +3,9 @@
 Nobody opens the lab app, so this does what its pages would, after the close, in lab-only
 storage (lab_app.common.enable_lab_storage: Postgres schema ``lab`` / lab_trades.db). It runs
 several ghost-trading books side by side (analysis/lab/books.py: each its own rules, ₹10 lakh
-of paper money, own account and pending-order key; "Control" is the original "Lab" account):
+of paper money, own account and pending-order key). The main "Lab" account runs the 13 Dec 2026
+face-off winner ("main"); its older quick-trade trades run out under their own rules ("control",
+retired: no new buys), and that old rule goes on with fresh money as "quick":
   a. per book, pending paper orders fill at today's open (trading.watchlist_at_open.fill_order;
      no limit, so they buy at the Open). Open trades exit on today's bar by the book's rules
      (stop, target, trailing stop, time, score fade, stage 4, lab action). A gap through the
@@ -22,6 +24,7 @@ of paper money, own account and pending-order key; "Control" is the original "La
      the close of a month's first trading day, among Nifty 500 members, ranked on 2 years of
      prices; the monthly re-pick book also lists what to sell at the next open (kv
      ``lab_book_sells:<key>``). Their fade exit is checked on the week's last trading day.
+     Face-off books (main) buy the same way, but after the close of every week's last trading day.
   e. each book's equity after charges (before tax), and the average Nifty 500 stock, for the
      Experiments page (analysis/lab/book_stats.py).
   f. a one-word review of each closed book trade (analysis/lab/review.py: right, wrong, sold
@@ -46,9 +49,9 @@ from analysis.lab import books as B  # noqa: E402
 
 _log = logging.getLogger("lab_daily")
 
-ACCOUNT = B.CONTROL.account
-STRATEGY = B.CONTROL.strategy
-ORDERS_KEY = B.CONTROL.orders_key
+ACCOUNT = B.MAIN.account   # "Lab": the main paper account (Paper Trades page)
+STRATEGY = B.MAIN.strategy
+ORDERS_KEY = B.MAIN.orders_key
 KV_USER = "_system"
 WATCH_SOURCE = "lab_tomorrow_watchlist"
 _BUY = B.BUYS
@@ -315,6 +318,8 @@ def load_fundamentals() -> dict:
 
 
 def _place_book(book, rows, today, history_fn, falling, fund, store) -> int:
+    if book.retired:
+        return 0
     orders = store.kv_get(book.orders_key, [], user_id=KV_USER) or []
     all_open = store.fetch_open(book.account)
     held = set() if all_open is None or all_open.empty else set(all_open["ticker"])
@@ -334,7 +339,7 @@ def _place_book(book, rows, today, history_fn, falling, fund, store) -> int:
     cands = [(r, rule) for r, rule in ranked if r["ticker"] not in busy]
     n_new = min(max(0, room), len(cands))   # the study splits the cash over this many buys
     value = cash = None
-    if book.study and n_new:   # slot = book value / N, and never more than the cash left
+    if book.pit and n_new:   # slot = book value / N, and never more than the cash left
         from analysis.lab import book_stats as bs
         trades, prices = _book_trades(store, book), {r["ticker"]: float(r["price"]) for r in rows}
         value = bs.equity(trades, prices)
@@ -346,7 +351,7 @@ def _place_book(book, rows, today, history_fn, falling, fund, store) -> int:
         if placed >= room:
             break
         f = fund.get(r["ticker"])
-        if book.study:
+        if book.pit:
             plan = B.size(book, float(r["price"]), capital=value, cash=max(0.0, cash) / (n_new - placed))
         else:
             plan = B.size(book, float(r["price"]), atr14(history_fn(r["ticker"])) if book.stop_atr else None)
@@ -471,14 +476,18 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
     picks = [r for r in rows if r["score"].get("action") in _BUY][:20]   # what Top Picks shows
     step("calls", c.log_lab_calls, picks)
     step("watchlist", log_watchlist, rows)
-    books = [b for b in B.BOOKS if not b.study]
-    if signal and rows and n500:   # study books: Nifty 500 members, ranked on 2 years of prices
+    week = week_end(today)
+    books = [b for b in B.BOOKS if not b.pit and not b.retired]
+    if (signal or week) and rows and n500:   # study / face-off books: Nifty 500 members only
+        rows = [dict(r, n500=r["ticker"] in n500) for r in rows]
+        books += [b for b in B.BOOKS if b.weekly and week]
+    if signal and rows and n500:   # study books: ranked on 2 years of prices
         step("study_features", lambda: study_features([r["ticker"] for r in rows if r["ticker"] in n500],
                                                       None if history_fn is _fetch else history_fn))
         feats = out["study_features"] if isinstance(out["study_features"], dict) else {}
         out["study_features"] = len(feats)
-        rows = [dict(r, n500=r["ticker"] in n500, study=feats.get(r["ticker"])) for r in rows]
-        books = list(B.BOOKS)
+        rows = [dict(r, study=feats.get(r["ticker"])) for r in rows]
+        books += [b for b in B.BOOKS if b.study]
     step("orders", place_orders, rows, today, history_fn, falling, load_fundamentals(), books)
     step("equity", record_equity, today, rows)
     step("review", review_trades, today, history_fn)   # after the exits and today's average-stock level

@@ -46,7 +46,7 @@ try:   # the five-question card; the lab engine may be missing (smoke tests)
     from analysis.lab import explain as ex
     from analysis.lab.fundamentals import FUND_KEY
     from analysis.lab.review import REVIEW_KEY
-    BOOK = next(b for b in B.BOOKS if b.key == "fade15")   # its entry rule is exactly "BUY in stage 2"
+    BOOK = B.MAIN   # the main account's rule: lab score 85+ in stage 2 (BUY / STRONG BUY)
     fund_rows = (store.kv_get(FUND_KEY, {}, user_id=c.SCAN_USER) or {}).get("rows") or {}
     reviews = list((store.kv_get(REVIEW_KEY, {}, user_id=c.SCAN_USER) or {}).values())
 except Exception:
