@@ -303,7 +303,7 @@ if hasattr(_vl, "last_days_buy_table"):
             f"logged to the latest stored NSE close; {_vl.ROUND_TRIP_COST_PCT:.2f}% round-trip "
             "charges (brokerage, taxes, slippage) are taken off, before tax. “Average stock” is the "
             "plain average of every stock the app scans over the same days, the fair yardstick. "
-            "A blank means no closing prices are stored for those days yet."
+            "“None” means no closing price is stored after that day yet (for example the newest day)."
         )
 
 # ── Results by list ───────────────────────────────────────────────────────────

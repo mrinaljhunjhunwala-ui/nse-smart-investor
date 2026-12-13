@@ -4,6 +4,11 @@ from __future__ import annotations
 
 
 def render() -> None:
+    _render_filings()
+    _render_news_tracking()
+
+
+def _render_filings() -> None:
     import pandas as pd
     import streamlit as st
 
@@ -25,3 +30,34 @@ def render() -> None:
         "PDF": r.get("url", "") or None} for r in shown])
     st.dataframe(df, hide_index=True, use_container_width=True,
                  column_config={"PDF": st.column_config.LinkColumn("PDF", display_text="open")})
+
+
+def _render_news_tracking() -> None:
+    """Evening news ratings (alerts/news_evening.py) and whether good news gave a head start."""
+    import pandas as pd
+    import streamlit as st
+
+    from analysis.news_rating import EMOJI, head_start
+    from data.news_log import load as load_news
+
+    st.markdown("#### Evening news and results: did good news give a head start?")
+    news = load_news()
+    if not news:
+        st.info("Nothing rated yet. The server reads each evening's results and news after the close.")
+        return
+    st.caption("Each evening the server rates results and news for your stocks and the day's high scorers "
+               "🟢 good / ⚪ routine / 🔴 bad. Then it tracks the next morning's opening gap and the "
+               "5 and 20 trading days after, against the average stock. A reading of the news, not advice; "
+               "it does not change any score.")
+    st.dataframe(head_start(news), hide_index=True, use_container_width=True)
+    recent = sorted(news, key=lambda r: (r.get("date", ""), r.get("when", "")), reverse=True)[:60]
+    st.dataframe(pd.DataFrame([{
+        "Day": r.get("date", ""), "Stock": r.get("symbol", ""),
+        "Rating": f"{EMOJI.get(r.get('rating'), '')} {r.get('rating', '')}",
+        "Why": r.get("reason", ""), "From": r.get("source", ""),
+        "Results filed": r.get("results_date") or "",
+        "Next open gap %": r.get("gap_pct"), "5 days %": r.get("ret_5d"),
+        "Average stock 5 days %": r.get("ew_5d"), "20 days %": r.get("ret_20d"),
+        "Average stock 20 days %": r.get("ew_20d"), "Link": r.get("url") or None} for r in recent]),
+        hide_index=True, use_container_width=True,
+        column_config={"Link": st.column_config.LinkColumn("Link", display_text="open")})

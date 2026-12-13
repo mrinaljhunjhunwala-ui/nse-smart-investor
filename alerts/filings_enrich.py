@@ -47,18 +47,23 @@ def pdf_text(url: str) -> str:
         return ""
 
 
-def summarise(text: str) -> str:
-    """Two-line meaning from the logged-in Claude CLI; '' when it is not set up or fails."""
+def ask_claude(prompt: str, text: str, limit: int = 400, timeout: int = 180) -> str:
+    """Reply of the logged-in Claude CLI on the VM; '' when it is not set up, not logged in or fails."""
     claude = os.path.join(ANALYST_HOME, ".local", "bin", "claude")
     if not text.strip() or not os.access(claude, os.X_OK):
         return ""
     try:
-        p = subprocess.run([claude, "-p", "--model", "sonnet", PROMPT], input=text, capture_output=True,
-                           text=True, timeout=180, cwd=ANALYST_HOME, env={**os.environ, "HOME": ANALYST_HOME})
-        return p.stdout.strip()[:400] if p.returncode == 0 else ""
+        p = subprocess.run([claude, "-p", "--model", "sonnet", prompt], input=text, capture_output=True,
+                           text=True, timeout=timeout, cwd=ANALYST_HOME, env={**os.environ, "HOME": ANALYST_HOME})
+        return p.stdout.strip()[:limit] if p.returncode == 0 else ""
     except Exception as e:                                  # noqa: BLE001
-        print(f"[filings-enrich] summary failed: {type(e).__name__}")
+        print(f"[claude-cli] failed: {type(e).__name__}")
         return ""
+
+
+def summarise(text: str) -> str:
+    """Two-line meaning from the logged-in Claude CLI; '' when it is not set up or fails."""
+    return ask_claude(PROMPT, text)
 
 
 def enrich(rows: List[dict], read=pdf_text, explain=summarise, limit: int = MAX_PER_RUN) -> int:

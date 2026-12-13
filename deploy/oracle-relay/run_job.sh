@@ -51,7 +51,12 @@ case "$JOB" in
     fi
     echo "code at $(git rev-parse --short HEAD)"
     ;;
-  day-report)          timeout 40m bash deploy/oracle-relay/day_report.sh ;;
+  day-report)
+    # The evening news reader rides on the 19:00 day report, so it needs no extra timer on the VM.
+    step timeout 20m "$PY" alerts/check_alerts.py --mode=news-evening
+    step timeout 40m bash deploy/oracle-relay/day_report.sh
+    ;;
+  news-evening)        timeout 20m "$PY" alerts/check_alerts.py --mode=news-evening ;;
   weekly-review)       timeout 25m bash deploy/oracle-relay/weekly_review.sh ;;
   filings)
     step timeout 5m "$PY" alerts/check_alerts.py --mode=filings

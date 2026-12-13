@@ -325,6 +325,21 @@ def _setup_name(signal_type: str) -> str:
     return s
 
 
+# 🟢 "Good news tonight": names the evening news reader (alerts/news_evening.py) rated good.
+# A reading of the news only; it does not change any score or setup.
+try:
+    from data.news_log import good_tonight as _good_tonight
+    _GOOD_NEWS = _good_tonight()
+except Exception:
+    _GOOD_NEWS = {}
+
+
+def _news_badge(ticker) -> str:
+    """Escaped pill HTML for a good-news name, else ''."""
+    reason = _GOOD_NEWS.get(str(ticker or "").upper().replace(".NS", ""))
+    return chip_pill("🟢 Good news tonight", "good", title=html.escape(reason)) if reason is not None else ""
+
+
 def _sym(ticker) -> str:
     return html.escape(str(ticker or "?").replace(".NS", ""))
 
@@ -801,7 +816,7 @@ def _table_row(rank: int, it: dict, kind: str) -> list:
         _hz = ""
     return [
         rank_chip(rank),
-        f'<span class="sym">{_s}</span>{_co}',
+        f'<span class="sym">{_s}</span>{_co}{_news_badge(it.get("ticker"))}',  # noqa: html
         _px(it.get("entry")), _px(it.get("sl")), _px(it.get("tp")),
         f"1 : {_rr_v:.1f}" if _rr_v else "–",
         f"{_num(it.get('score')) or 0:.0f}",
@@ -849,7 +864,9 @@ def _render_detail(it: dict, rank: int, kind: str, key_prefix: str) -> None:
         f'{it["score"]:.0f}/90 · {html.escape(_header_label(it, kind))}</span>'
         f'</div>'
         f'{_flag_badge}'
-        f'<div style="font-size:11px;color:{accent};font-weight:600;margin-top:3px">'
+        + (f'<div style="font-size:12px;color:var(--bull);margin-top:3px">🟢 Good news tonight: '
+           f'{html.escape(_GOOD_NEWS.get(_lbl.upper(), ""))}</div>' if _lbl.upper() in _GOOD_NEWS else "")
+        + f'<div style="font-size:11px;color:{accent};font-weight:600;margin-top:3px">'
         f'{it["signal_type"]} · key level {it["key_level"]}</div>'
         f'<div style="font-size:12px;color:var(--ink-mid);margin-top:2px">{html.escape(_headline_card)}</div>'
         + (
