@@ -20,6 +20,7 @@ from functools import lru_cache
 from analysis.lab import books as B
 from analysis.lab import costs
 from analysis.lab import fundamentals as fund
+from analysis.lab import hints
 
 _DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 ODDS_FILE = os.path.join(_DATA, "score_band_odds.json")
@@ -275,9 +276,14 @@ def explain(book, score: dict | None, entry: float, sl=None, tp=None, qty=None, 
     feats: a study book's stored row["study"] (strength rank, 1-year price change)."""
     score = score or {}
     sl, tp = (float(x) if x is not None and x == x and x > 0 else None for x in (sl, tp))   # x == x: not NaN
+    when = sell(book, entry, sl, tp)
+    hold = hints.hold_hint(score.get(book.score_key), score.get("stage"),
+                           "third" if book.score_key == "score3" else "lab")
+    if hold:
+        when.insert(-1, "How long to hold: " + hold)
     return {"why_now": why_now(score, f, feats), "wrong_if": wrong_if(book, entry, sl),
             "risk": risk(book, entry, sl, qty), "sure": sure(score.get("total"), falling, reviews, book),
-            "sell": sell(book, entry, sl, tp)}
+            "sell": when}
 
 
 def to_markdown(ex: dict) -> str:

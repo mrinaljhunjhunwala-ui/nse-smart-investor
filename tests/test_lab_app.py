@@ -220,6 +220,9 @@ def test_top_picks_explains_each_call(tmp_path, monkeypatch):
     """Top Picks with the real lab engine: each pick gets the five-question card."""
     from lab_app import common
     monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "trades.db"))
+    trade_store.ensure_schema()   # the main app's own news ratings, read by the lab without writing there
+    trade_store.kv_set("news_ratings", [{"symbol": "AAA", "date": common.today_ist().isoformat(), "rating": "bad",
+                                         "reason": "Quarterly profit down 35%"}], user_id="_system")
     common.enable_lab_storage()
     score = {"total": 88, "action": "BUY", "stage": 2, "reasons": ["Stage 2: price above its 200-day average"],
              "parts": {"trend_stage": 18.0, "rel_strength": 16.0, "high_tight": 15.0, "volume": 8.0, "momentum": 9.0}}
@@ -231,3 +234,8 @@ def test_top_picks_explains_each_call(tmp_path, monkeypatch):
     text = " ".join(m.value for m in at.markdown)
     assert "**Explain this call**" in text and "₹170.00, 15% below" in text and "rising market" in text
     assert "Main account: hold till fade + 15% stop" in text and "face-off replay" in text   # the main account's rule
+    assert "**How long to hold:** Stocks like this beat the average stock most when held 4 months" in text
+    assert "🔴 **Think twice: bad news:** Quarterly profit down 35%" in text and "think twice before buying" in " ".join(
+        x.value for x in at.caption)
+    assert at.dataframe[0].value["News"].tolist() == ["🔴"]
+    assert trade_store.kv_get("news_ratings", None, user_id="_system") is None   # lab storage untouched
