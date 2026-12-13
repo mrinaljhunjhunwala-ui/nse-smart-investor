@@ -61,7 +61,7 @@ def test_orders_only_for_buys_within_cap():
     rows = [_row(f"S{i}.NS", "BUY", 60 + i) for i in range(24)] + [
         _row("W.NS", "WATCH", 99), _row("A.NS", "AVOID", 99)]
     out = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
-    assert out["orders"] == {"quick": 20, "fade15": 0, "fade": 0, "hunter": 0, "tp10": 0, "lock10": 0}
+    assert out["orders"] == {"quick": 20, "fade15": 0, "fade": 0, "dip": 0, "hunter": 0, "tp10": 0, "lock10": 0}
     got = {o["ticker"] for o in _orders()}
     assert got == {f"S{i}.NS" for i in range(4, 24)}   # best scores first, 20 at most
     o = _orders()[0]
@@ -215,7 +215,7 @@ def test_books_run_side_by_side():
     trade_store.kv_set(FUND_KEY, {"as_of": "2026-12-05", "rows": {"Q.NS": GOOD}}, user_id=ld.KV_USER)
     rows = [_brow("F.NS", "STRONG BUY", 92, 10.0), _brow("Q.NS", "WATCH", 75, 17.0)]
     out = ld.run(today=MON, history_fn=lambda t: _bars(MON), scan_fn=_scan(rows))
-    assert out["orders"] == {"quick": 1, "fade15": 1, "fade": 1, "hunter": 1, "tp10": 1, "lock10": 1}
+    assert out["orders"] == {"quick": 1, "fade15": 1, "fade": 1, "dip": 0, "hunter": 1, "tp10": 1, "lock10": 1}
 
     ld.run(today=TUE, history_fn=lambda t: _bars(TUE), scan_fn=_scan(rows))   # all fill at the 100 open
     got = {k: _book_trades(k) for k in ("quick", "fade15", "fade", "hunter", "tp10", "lock10")}

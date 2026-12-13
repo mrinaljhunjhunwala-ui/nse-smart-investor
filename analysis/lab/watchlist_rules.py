@@ -1,10 +1,24 @@
-"""Lab watchlist buckets: breakout, breakdown, bounce_watch, top_warning. Pure, no Streamlit."""
+"""Lab watchlist buckets: dip, breakout, breakdown (bounce_watch, top_warning for research). Pure, no Streamlit.
+
+Next-day study (13 Dec 2026, NEXT_DAY_WATCHLIST_2026-12, Nifty 500 2017-26 and top-500 2005-16, bought at the
+next open): no rule beat the average stock over the next 1-3 sessions after charges. Breakouts lagged it, even
+before charges. A short, sharp dip inside an uptrend in a strong stock (lab score 70+) was the steadiest small
+lead before charges in both stretches, so the "dip" bucket is shown as an experimental list and tracked live.
+data/next_day_odds.json holds each group's past next-day odds; odds() / odds_line() read it.
+"""
 from __future__ import annotations
+
+import json
+import os
+from functools import lru_cache
 
 import pandas as pd
 
 SWING_WINDOW = 30
 SWING_HALF = 2
+DIP_RSI = 10          # 2-day RSI under this, in a stage-2 uptrend (fixed before the study looked at results)
+DIP_MIN_SCORE = 70    # the experimental list: lab score 70+ (the study's best-evidence group)
+ODDS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "next_day_odds.json")
 
 
 def _rsi(c: pd.Series, n: int = 14) -> pd.Series:
@@ -44,7 +58,44 @@ def _divergence(df: pd.DataFrame, lows: bool) -> str | None:
 
 # Shown in the app and logged by the daily job. bounce_watch / top_warning lost or told nothing in the
 # 10-year replay (11 Dec 2026), so they stay available for research only (include_unproven=True).
-LIVE_BUCKETS = ("breakout", "breakdown")
+LIVE_BUCKETS = ("dip", "breakout", "breakdown")
+
+
+@lru_cache(maxsize=1)
+def _odds() -> dict:
+    try:
+        with open(ODDS_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def odds_group(bucket: str, total) -> str | None:
+    """The study group a watchlist stock belongs to: dip_85 / dip_70 / dip_lt70 / breakout, else None."""
+    if bucket == "breakout":
+        return "breakout"
+    if bucket != "dip":
+        return None
+    t = float(total or 0)
+    return "dip_85" if t >= 85 else "dip_70" if t >= DIP_MIN_SCORE else "dip_lt70"
+
+
+def odds(bucket: str, total) -> dict | None:
+    """Past next-day numbers for stocks like this (2017-26 weekly replay), or None."""
+    g = odds_group(bucket, total)
+    return (_odds().get("groups") or {}).get(g) if g else None
+
+
+def odds_line(bucket: str, total) -> str | None:
+    """One plain sentence: how often stocks like this were up the next day, and by how much vs the average stock."""
+    o = odds(bucket, total)
+    if not o:
+        return None
+    # out of 100, not 10: 46 vs 42 would round to "5 vs 4" and look bigger than it is
+    return (f"In the past, stocks like this were up the next day {o['up_pct']:.0f} times out of 100 "
+            f"(the average stock: {o['avg_up_pct']:.0f}), "
+            f"on average {o['lead1_net']:+.2f}% vs the average stock after charges "
+            f"({o['lead1_gross']:+.2f}% before). +3% days {o['up3_pct']:.0f}%, -3% days {o['down3_pct']:.0f}%.")
 
 
 def classify(df: pd.DataFrame, score: dict, include_unproven: bool = False) -> list[dict]:
@@ -61,6 +112,13 @@ def classify(df: pd.DataFrame, score: dict, include_unproven: bool = False) -> l
     vx20 = v.iloc[-1] / avg20 if avg20 > 0 else 0.0
     vx50 = v.iloc[-1] / avg50 if avg50 > 0 else 0.0
     stage, action = score.get("stage"), score.get("action")
+
+    # dip: a sharp 2-day fall inside an uptrend (the next-day study's best evidence)
+    r2 = _rsi(c, 2).iloc[-1]
+    if stage == 2 and pd.notna(r2) and r2 < DIP_RSI:
+        out.append({"bucket": "dip", "rsi2": round(float(r2), 1),
+                    "reason": f"Sharp 2-day dip (2-day RSI {r2:.0f}, under {DIP_RSI}) while still in an uptrend: "
+                              f"closed ₹{price:,.0f}, {(price / prev - 1) * 100:+.1f}% today"})
 
     # breakout
     rng = h.iloc[-1] - lo.iloc[-1]

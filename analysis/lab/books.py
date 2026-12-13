@@ -31,6 +31,7 @@ class Book:
     actions: tuple = BUYS         # lab actions allowed in; () = any action
     stage2: bool = True
     hunter: bool = False          # needs a breakout today or strong momentum
+    bucket: str | None = None     # needs this Tomorrow's Watchlist bucket today (e.g. "dip")
     falling_strong_only: bool = False   # Nifty under its 200-day average: STRONG BUY only
     # Study books (big-winner study, data/big_winner_rules.json): Nifty 500 members only, new buys
     # only after the close of a month's first trading day, slot = book value / max_open, the
@@ -165,6 +166,16 @@ BOOKS = (
           min_score=70, actions=(), hunter=True, stop_pct=0.04, target_pct=0.07, max_sessions=5),
     # The owner's own 56 paper trades: 34 were up 10%+ at some point, yet the average ended +0.85%
     # (average best point +17%). These two test keeping that 10%.
+    # The next-day study (NEXT_DAY_WATCHLIST_2026-12): no rule beat the average stock after charges over the
+    # next 1-3 sessions; this book tests its best-evidence list live. 5 sessions: in both stretches of history
+    # the dip list's lead was still growing at 5 sessions (checked as a side test, not the study's target).
+    _book("dip", "Tomorrow's dip list (experimental)",
+          "Tests Tomorrow's Watchlist's experimental list live: stocks with a lab score of 70+ in an uptrend "
+          "that fell sharply for 2 days (2-day RSI under 10). Buys at the next open, best lab score first, and "
+          "sells at the close 5 sessions later whatever happens. No stop. Replay (2017-2026, bought at the "
+          "next open): about +0.2% a day ahead of the average stock before charges, roughly what charges cost, "
+          "so it is not proven to make money; this book finds out with live prices.",
+          min_score=70, actions=(), bucket="dip", max_sessions=5),
     _book("tp10", "Take profit at +10%",
           "Buys a lab score of 85+ in an uptrend and sells as soon as it is 10% up. Cuts at 7% down, "
           "and sells after 60 sessions whatever happens. Tests banking the 10% that most of your own "
@@ -230,6 +241,11 @@ def entry_rule(book: Book, row: dict, f: dict | None = None, falling: bool = Fal
             return None
         label, fmt = NEED_WORDS[key]
         bits.append(f"{label} {fmt.format(v)} (needs {fmt.format(lo)} or more)")
+    if book.bucket:
+        b = next((b for b in row.get("buckets") or [] if b.get("bucket") == book.bucket), None)
+        if not b:
+            return None
+        bits.append(f"{book.bucket} today: {b.get('reason', '')}")
     if book.hunter:
         brk, mom = _breakout(row), (s.get("parts") or {}).get("momentum")
         if brk:
