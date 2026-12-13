@@ -281,6 +281,31 @@ if _NEW_API and hasattr(_vl, "plain_summary"):
             "the detail behind this card."
         )
 
+# ── Last 5 trading days (owner, 2026-12-13) ──────────────────────────────────
+# A quick read of the newest BUY / STRONG BUY calls, priced from the stored NSE
+# closes (no network). WATCH and AVOID are left out: only buys are traded.
+if hasattr(_vl, "last_days_buy_table"):
+    st.markdown(section_header("Last 5 trading days: how did the BUY calls do?",
+                               "since each call · after charges"), unsafe_allow_html=True)
+    _l5_dates = sorted(_ledger.loc[_ledger["verdict"].isin(_vl.BULLISH_VERDICTS), "logged_date"]
+                       .astype(str).str[:10].unique())[-5:]
+    if not _l5_dates:
+        st.info("No BUY or STRONG BUY calls logged yet.")
+    else:
+        _l5_since = pd.Timestamp(_l5_dates[0]).date() - pd.Timedelta(days=7)
+        _l5 = _vl.last_days_buy_table(_ledger, _vl.recent_closes(_l5_since))
+        st.dataframe(_l5, hide_index=True, use_container_width=True,
+                     column_config={
+                         "Avg % after charges": st.column_config.NumberColumn(format="%+.2f%%"),
+                         "Average stock %": st.column_config.NumberColumn(format="%+.2f%%")})
+        st.caption(
+            f"Each stock counts once per day. “Since the call” runs from the price when the call was "
+            f"logged to the latest stored NSE close; {_vl.ROUND_TRIP_COST_PCT:.2f}% round-trip "
+            "charges (brokerage, taxes, slippage) are taken off, before tax. “Average stock” is the "
+            "plain average of every stock the app scans over the same days, the fair yardstick. "
+            "A blank means no closing prices are stored for those days yet."
+        )
+
 # ── Results by list ───────────────────────────────────────────────────────────
 # The card above pools every surface. Here each list is graded on its own —
 # Top Picks, Momentum Leaders, each Tomorrow's Watchlist bucket — with
