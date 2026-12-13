@@ -67,6 +67,11 @@ def test_costs_loss_pays_no_tax_and_small_orders_cheaper_brokerage():
     ("main", _srow("BUY", 84), None, False, False),
     ("main", _srow("BUY", 86, n500=False), None, False, False),   # Nifty 500 members only
     ("main", _row("BUY", 86), None, False, False),                # not marked by run(): not a buying day
+    ("steady", dict(_srow("WATCH", 60), score=dict(_row("WATCH", 60)["score"], score3=91.0)), None, True, True),
+    ("steady", dict(_srow("BUY", 90), score=dict(_row("BUY", 90)["score"], score3=84.0)), None, False, False),
+    ("steady", _srow("BUY", 90), None, False, False),             # no steady-rise score (not a member)
+    ("steady", dict(_srow("WATCH", 60, stage=3), score=dict(_row("WATCH", 60, stage=3)["score"], score3=95.0)),
+     None, False, False),
     ("fade15", _row("BUY", 86), None, True, True),             # no market filter
     ("tp10", _row("BUY", 86), None, True, True),
     ("lock10", _row("STRONG BUY", 90), None, False, True),
@@ -99,7 +104,7 @@ def test_entry_rules(book, row, f, falling, ok):
     rule = B.entry_rule(BOOK[book], row, f, falling)
     assert bool(rule) is ok
     if ok:
-        assert "lab score" in rule
+        assert B.SCORE_WORDS[BOOK[book].score_key] in rule
 
 
 def test_study_rule_text_and_ranks():
@@ -287,6 +292,19 @@ def test_main_account_is_the_faceoff_winner():
     assert B.exit_on_bar(m, t, _bar(), TUE, {"total": 30, "stage": 2})[1].startswith("Score faded to 30")
     assert B.exit_on_bar(m, t, _bar(90, 91, 84, 86), TUE, week_end=False) == (85.0, "Stop hit at ₹85.00")
     assert B.exit_on_bar(m, t, _bar(), TUE, {"total": 90, "stage": 2}, member=False)[1].startswith("Left the Nifty")
+
+
+def test_steady_rise_book_uses_its_own_score():
+    st = BOOK["steady"]
+    assert st.weekly and st.score_key == "score3" and st.max_open == 10 and st.stop_pct == 0.15
+    row = dict(_srow("WATCH", 60), score=dict(_row("WATCH", 60)["score"], score3=91.0))
+    assert B.entry_rule(st, row, None).startswith("steady-rise score 91 (needs 85+)")
+    hi, lo = (dict(row, score=dict(row["score"], score3=v)) for v in (99.0, 86.0))
+    assert B.rank(st, hi) > B.rank(st, lo)
+    t = dict(_trade(85.0), price=100.0)
+    assert B.exit_on_bar(st, t, _bar(), TUE, {"total": 90, "score3": 35.0, "stage": 2}) == (
+        100.0, "Steady-rise score faded to 35/100 (below 40): sold at the close")
+    assert B.exit_on_bar(st, t, _bar(), TUE, {"total": 30, "score3": 70.0, "stage": 2}) is None   # lab score: no
 
 
 def test_trailing_stop():

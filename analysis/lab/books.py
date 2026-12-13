@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from analysis.lab import fundamentals as fund
 
 CAPITAL = 1_000_000.0
+SCORE_WORDS = {"total": "lab score", "score3": "steady-rise score"}
 BUYS = ("STRONG BUY", "BUY")
 HUNTER_MOMENTUM = 16.0   # momentum part (out of 20) that counts as "strong momentum"
 
@@ -43,6 +44,7 @@ class Book:
     # slot = book value / max_open, fade and Nifty 500 membership checked on the week's last trading
     # day) but new buys after the close of every week's last trading day.
     weekly: bool = False
+    score_key: str = "total"      # the score entry, ranking and fade use: "total" (lab) or "score3" (steady)
     retired: bool = False         # places no new orders; open trades and pending orders run out
     replay: str = ""              # the book's own replay result, quoted by the Explain card
     repick: bool = False          # monthly: what is no longer in the top max_open sells at the next open
@@ -95,6 +97,19 @@ BOOKS = (
                 "money in about one year in three. Ahead in all 8 start weeks tried, but not by enough to call "
                 "the lead over the average stock proven. Past results, not a promise.",
          **_WINNER),
+    _book("steady", "Steady-rise score + 15% stop",
+          "The face-off's 'third score': how steadily a stock climbed over the last 6 months (a straight line "
+          "through 126 days of prices; 1 = a perfectly even climb), ranked against the other Nifty 500 stocks "
+          "that day as 0-100. Same rules as the main account: 85+ and an uptrend (stage 2), 10 slots, weekly "
+          "buys, sell at 15% below the buy price, when this score falls below 40, on a downtrend or after 120 "
+          "sessions. Replay: as good as the lab score (19.9% a year in 2017-2026, 20.1% in 2005-2016), so it "
+          "runs here as the backup candidate.",
+          score_key="score3", actions=(),
+          replay="In the face-off replay this book grew 19.9% a year after charges in Dec 2017 - Dec 2026 "
+                 "(average Nifty 500 stock 11.8%) and 20.1% a year in 2005-2016 (average stock 10.3%). It fell up "
+                 "to 36% from a peak in 2017-2026 and 74% in 2005-2016. Its lead over the lab score was not "
+                 "reliable in both halves of the data. Past results, not a promise.",
+          **_WINNER),
     _book("quick", "Control (old quick-trade rule)",
           "The app's original quick-trade rule, kept as a yardstick with its own ₹10 lakh: buys STRONG BUY and BUY "
           "(only STRONG BUY when Nifty is below its 200-day average), stop 2×ATR below, target 3×ATR above, out "
@@ -161,7 +176,7 @@ BOOKS = (
           "limit apply all along. Tests letting winners run once they have shown a 10% gain.",
           min_score=85, stop_pct=0.10, trail_pct=0.05, trail_after_pct=0.10, max_sessions=120),
 )
-MAIN, CONTROL = BOOKS[0], BOOKS[2]   # CONTROL: the winding-down old trades
+MAIN, CONTROL = BOOKS[0], BOOKS[3]   # CONTROL: the winding-down old trades
 
 
 def _breakout(row: dict):
@@ -181,14 +196,15 @@ def entry_rule(book: Book, row: dict, f: dict | None = None, falling: bool = Fal
     Study books also need row["n500"] (a Nifty 500 member today) and, for their needs,
     row["study"] = {"rs_pct", "ret_252"}; day checks the company numbers are recent (fundamentals.usable)."""
     s = row["score"]
-    total, action, stage = float(s.get("total") or 0), s.get("action"), s.get("stage")
+    total, action, stage = float(s.get(book.score_key) or 0), s.get("action"), s.get("stage")
     strong_only = falling and book.falling_strong_only
     allowed = ("STRONG BUY",) if strong_only else book.actions
     if (allowed and action not in allowed) or total < book.min_score or (book.stage2 and stage != 2):
         return None
     if (book.pit and not row.get("n500")) or (book.rising_only and falling):
         return None
-    bits = [f"lab score {total:.0f}" + (f" (needs {book.min_score:.0f}+)" if book.min_score else ""),
+    bits = [f"{SCORE_WORDS[book.score_key]} {total:.0f}"
+            + (f" (needs {book.min_score:.0f}+)" if book.min_score else ""),
             f"action {action}", "stage 2 uptrend" if stage == 2 else f"stage {stage}"]
     if strong_only:
         bits.append("falling market, so STRONG BUY only")
@@ -222,7 +238,7 @@ def rank(book: Book, row: dict) -> tuple:
         return (_breakout(row) is not None, (s.get("parts") or {}).get("momentum") or 0, s.get("total") or 0)
     if book.rank_by == "rs_pct":
         return ((row.get("study") or {}).get("rs_pct") or 0,)
-    return (s.get("total") or 0,)
+    return (s.get(book.score_key) or 0,)
 
 
 def size(book: Book, price: float, atr: float | None = None, capital: float = CAPITAL,
@@ -317,8 +333,10 @@ def exit_on_bar(book: Book, trade: dict, bar, today: _dt.date, score: dict | Non
     if book.pit and book.fade_below is not None and not member:
         return c, "Left the Nifty 500 list: sold at the close"
     s = score or {}
-    if book.fade_below is not None and s.get("total") is not None and float(s["total"]) < book.fade_below:
-        return c, f"Score faded to {float(s['total']):.0f}/100 (below {book.fade_below:.0f}): sold at the close"
+    v = s.get(book.score_key)
+    if book.fade_below is not None and v is not None and float(v) < book.fade_below:
+        word = "Score" if book.score_key == "total" else SCORE_WORDS[book.score_key].capitalize()
+        return c, f"{word} faded to {float(v):.0f}/100 (below {book.fade_below:.0f}): sold at the close"
     if book.exit_stage4 and s.get("stage") == 4:
         return c, "Trend turned into a downtrend (stage 4): sold at the close"
     if s.get("action") in book.exit_actions:
@@ -331,7 +349,7 @@ def entry_why(book: Book, row: dict, rule: str, plan: dict, f: dict | None, fall
     """Everything behind one entry, stored with the trade so the page can explain it."""
     s = row["score"]
     out = {"book": book.name, "rule": rule, "logged": day.isoformat(),
-           "score": {k: s.get(k) for k in ("total", "action", "stage", "parts", "reasons")},
+           "score": {k: s.get(k) for k in ("total", "action", "stage", "parts", "reasons", "score3")},
            "fundamentals": f,
            "market": ("Nifty below its 200-day average (falling market)" if falling
                       else "Nifty above its 200-day average (rising market)"),

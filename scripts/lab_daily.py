@@ -300,6 +300,18 @@ def log_watchlist(rows: list) -> int:
     return n
 
 
+def add_score3(rows: list, members: set) -> int:
+    """The steady-rise score (13 Dec face-off 'third score'): each Nifty 500 member's smooth_trend as a
+    percentile among the members scanned today, stored as row["score"]["score3"]. Only today's and
+    earlier prices go in, so no look-ahead. Returns how many stocks got one."""
+    from analysis.lab.score100 import steady_rise_scores
+    ranks = steady_rise_scores({r["ticker"]: r.get("smooth") for r in rows if r["ticker"] in members})
+    for r in rows:
+        if r["ticker"] in ranks:
+            r["score"]["score3"] = round(ranks[r["ticker"]], 1)
+    return len(ranks)
+
+
 def market_falling(history_fn: Callable) -> bool:
     """Nifty below its 200-day average. In the replay buy signals barely worked then."""
     try:
@@ -468,9 +480,10 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
 
     falling = market_falling(history_fn)
     out["market_falling"] = falling
+    n500, signal = nifty500(), month_start(today)
+    step("score3", add_score3, rows, n500)   # before the save: Top Picks shows it, the exits use it
     step("saved", c.save_scan, dict(scan, market_falling=falling), today)
     from analysis import verdict_ledger as vl
-    n500, signal = nifty500(), month_start(today)
     step("trades", fill_and_manage, today, scores, history_fn, B.BOOKS, week_end(today), n500)
     step("returns", vl.backfill_returns)
     picks = [r for r in rows if r["score"].get("action") in _BUY][:20]   # what Top Picks shows

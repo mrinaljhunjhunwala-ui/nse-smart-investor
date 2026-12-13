@@ -163,8 +163,12 @@ def live_scan(level: str = UNIVERSE) -> dict:
             buckets = rules.classify(df, s) if rules else []
         except Exception:
             continue
+        try:   # the steady-rise score's raw ingredient (scripts/lab_daily.add_score3 ranks it)
+            smooth = score100.smooth_trend(df["Close"])
+        except Exception:
+            smooth = None
         rows.append({"ticker": t, "price": float(df["Close"].iloc[-1]), "score": s,
-                     "buckets": buckets or []})
+                     "buckets": buckets or [], "smooth": smooth})
     rows.sort(key=lambda r: r["score"].get("total", 0), reverse=True)
     return {"rows": rows, "error": None}
 

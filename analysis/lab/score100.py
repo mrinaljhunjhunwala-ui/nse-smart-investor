@@ -52,6 +52,26 @@ MIN_INDUSTRY = 5
 _NO_GROUP = ("", "Other", None)
 
 
+def smooth_trend(c: pd.Series, n: int = 126) -> float | None:
+    """Steady-rise ingredient of the 13 Dec 2026 face-off's third score: sign(slope) x R² of a straight
+    line through the last n closes' logs (1 = a perfectly even climb, -1 = an even fall). None if fewer
+    than n usable closes. Uses only the rows given, so no look-ahead."""
+    y = np.log(pd.to_numeric(c, errors="coerce").dropna().to_numpy(dtype=float)[-n:])
+    if len(y) < n or not np.isfinite(y).all():
+        return None
+    x = np.arange(n) - (n - 1) / 2
+    yc = y - y.mean()
+    sxy, den = float(x @ yc), float((x @ x) * (yc @ yc))
+    return float(np.sign(sxy) * sxy ** 2 / den) if den > 0 else None
+
+
+def steady_rise_scores(smooth: dict[str, float | None]) -> dict[str, float]:
+    """The third score: each stock's smooth_trend as a percentile (0-100) among the stocks given that day
+    (the face-off ranked Nifty 500 members)."""
+    vals = pd.Series({t: v for t, v in smooth.items() if v is not None}, dtype=float)
+    return {} if vals.empty else {t: float(v) for t, v in (vals.rank(pct=True) * 100).items()}
+
+
 def sector_rs(closes: dict[str, pd.Series], sectors: dict[str, str], lookbacks=(63, 126, 252),
               weights=(0.4, 0.3, 0.3), min_members: int = MIN_INDUSTRY) -> dict[str, float]:
     """0-100 industry term per ticker, for score_stock_100(sector_rs_pct=...).
