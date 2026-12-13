@@ -214,6 +214,16 @@ def live_scan(level: str = UNIVERSE) -> dict:
     return {"rows": rows, "error": None}
 
 
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def nifty500() -> list:
+    """Today's Nifty 500 list (static lists in data/universe.py); [] if unavailable."""
+    try:
+        from data.universe import get_universe
+        return list(get_universe("nifty500"))
+    except Exception:
+        return []
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def main_news() -> list:
     """The evening news reader's ratings (data/news_log.py, kv news_ratings) from the MAIN app's storage.
