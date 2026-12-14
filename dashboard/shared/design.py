@@ -283,7 +283,7 @@ def apply_design():
         background-attachment: fixed;
         background-size: auto, 160px 160px;
     }
-    .mono { font-family:'JetBrains Mono','Courier New',monospace !important; font-variant-numeric: tabular-nums; }
+    .mono { font-family: var(--font-mono) !important; font-variant-numeric: tabular-nums; }
 
     /* ── Cards ───────────────────────────────────────────────────────────────
        Flat tinted surface + solid left rail, not a diagonal two-stop gradient —
@@ -1037,7 +1037,7 @@ def apply_design():
     }
     .gd-toc a {
         display: flex; justify-content: space-between; gap: 12px; padding: 4px 0;
-        border-bottom: 1px dotted var(--hairline); font-size: 13.5px;
+        border-bottom: 1px dotted var(--hairline); font-size: 14px;
         color: var(--ink) !important; text-decoration: none !important;
     }
     .gd-toc a:last-of-type { border-bottom: none; }
@@ -1063,7 +1063,7 @@ def apply_design():
     }
     .gd-callout {
         margin: 18px 0; padding: 14px 18px; background: var(--sunken); border-radius: 4px;
-        font-size: 13.5px; line-height: 1.6; color: var(--ink-mid);
+        font-size: 14px; line-height: 1.6; color: var(--ink-mid);
     }
     .gd-callout b { color: var(--ink); }
     .gd-callout.warn { border-left: 2px solid var(--amber); }
@@ -1208,7 +1208,7 @@ def apply_design():
         margin-top: 8px; padding-top: 7px; border-top: 1px dotted var(--hairline);
     }
     .fu-k { font-size: 10px; color: var(--dim); letter-spacing: 0.08em; text-transform: uppercase; }
-    .fu-v { font-family: var(--font-mono); font-size: 12.5px; color: var(--ink); white-space: nowrap; }
+    .fu-v { font-family: var(--font-mono); font-size: 13px; color: var(--ink); white-space: nowrap; }
     .fu-foot { margin-top: 9px; }
 
     /* Sector heat grid: tint strength is set inline per cell (color-mix
@@ -1251,7 +1251,7 @@ def apply_design():
     .ledger-list li:last-child { border-bottom: none; }
     .ledger-when { font-family: var(--font-mono); font-size: 11px; color: var(--dim); padding-top: 3px; }
     .ledger-sym { font-weight: 600; color: var(--ink); margin-right: 6px; }
-    .ledger-note { margin-top: 3px; font-size: 11.5px; color: var(--dim); }
+    .ledger-note { margin-top: 3px; font-size: 12px; color: var(--dim); }
 
     /* Share bars (sector allocation, posture spread). */
     .alloc { display: grid; gap: 8px; padding: 12px 14px; }
@@ -1262,7 +1262,7 @@ def apply_design():
     .alloc-name { color: var(--ink-mid); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .alloc-bar { height: 8px; background: var(--sunken); border-radius: 2px; overflow: hidden; }
     .alloc-fill { height: 100%; background: var(--accent); }
-    .alloc-val { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink); text-align: right; }
+    .alloc-val { font-family: var(--font-mono); font-size: 12px; color: var(--ink); text-align: right; }
     .kit-panel-note {
         padding: 10px 14px 12px; border-top: 1px solid var(--hairline-soft);
         font-size: 12px; line-height: 1.5; color: var(--dim);
@@ -1331,7 +1331,7 @@ def apply_design():
         letter-spacing: -0.03em; color: var(--ink);
     }
     .quiet-lead-u { font-size: 18px; color: var(--dim); letter-spacing: 0; margin-left: 6px; }
-    .quiet-lead-sub { font-family: var(--font-mono); font-size: 12.5px; color: var(--dim); margin-top: 8px; }
+    .quiet-lead-sub { font-family: var(--font-mono); font-size: 13px; color: var(--dim); margin-top: 8px; }
     .quiet-kv { margin: 24px 0 0 0; }
     .quiet-kv > div {
         display: flex; justify-content: space-between; gap: 12px; padding: 10px 0;
@@ -1340,7 +1340,7 @@ def apply_design():
     .quiet-kv > div:last-child { border-bottom: none; }
     .quiet-kv dt { color: var(--dim); }
     .quiet-kv dd { margin: 0; font-family: var(--font-mono); color: var(--ink); text-align: right; }
-    .quiet-note { margin-top: 18px; font-size: 11.5px; line-height: 1.5; color: var(--faint); }
+    .quiet-note { margin-top: 18px; font-size: 12px; line-height: 1.5; color: var(--faint); }
 
     /* Market Breadth (artboard 07): gauge panel, MA bars, FII/DII flow bars. */
     .breadth-panel {
@@ -1359,7 +1359,7 @@ def apply_design():
     .breadth-panel .alloc-bar { height: 18px; }
     .gauge-row { display: grid; grid-template-columns: auto 1fr; gap: 22px; align-items: center; }
     .breadth-gauge { width: 200px; height: 116px; display: block; }
-    .breadth-gauge-t { font-family: var(--font-mono); font-size: 9px; fill: var(--dim); }
+    .breadth-gauge-t { font-family: var(--font-mono); font-size: 10px; fill: var(--dim); }
     .gauge-num { font-family: var(--font-mono); font-size: 28px; font-weight: 500; color: var(--ink); }
     .gauge-sub { font-size: 12px; color: var(--dim); margin-top: 3px; }
     .gauge-note { margin-top: 12px; font-size: 13px; line-height: 1.5; color: var(--ink-mid); }
@@ -1419,7 +1419,7 @@ def apply_design():
         letter-spacing: 0.14em; text-transform: uppercase; margin-bottom: 6px;
     }
     .sc-h { font-family: var(--font-serif); font-size: 20px; color: var(--ink); margin: 0 0 8px 0; }
-    .sc-p { font-size: 12.5px; line-height: 1.5; color: var(--dim); margin: 0 0 12px 0; }
+    .sc-p { font-size: 13px; line-height: 1.5; color: var(--dim); margin: 0 0 12px 0; }
     .sc-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
     .sc-k { font-size: 10px; color: var(--faint); letter-spacing: 0.08em; text-transform: uppercase; }
     .sc-v { font-family: var(--font-mono); font-size: 13px; color: var(--ink); margin-top: 1px; }
@@ -1434,12 +1434,12 @@ def apply_design():
     }
     .depth-head span:nth-child(2), .depth-row .d-price { text-align: center; }
     .depth-head span:nth-child(3), .depth-row .d-ord { text-align: right; }
-    .depth-row { position: relative; align-items: center; font-family: var(--font-mono); font-size: 11.5px; }
+    .depth-row { position: relative; align-items: center; font-family: var(--font-mono); font-size: 12px; }
     .d-qty { color: var(--dim); position: relative; z-index: 1; }
     .d-price { font-weight: 500; position: relative; z-index: 1; }
     .d-price.buy { color: var(--bull); }
     .d-price.sell { color: var(--bear); }
-    .d-ord { color: var(--faint); font-size: 10.5px; position: relative; z-index: 1; }
+    .d-ord { color: var(--faint); font-size: 11px; position: relative; z-index: 1; }
     .d-bar { position: absolute; top: 0; bottom: 0; opacity: 0.18; }
     .d-bar.buy { right: 50%; background: var(--bull); }
     .d-bar.sell { left: 50%; background: var(--bear); }
@@ -1503,7 +1503,7 @@ def apply_design():
     dl.kv dd.hi { margin-right: -6px; padding-right: 6px; }
     dl.kv > :nth-last-child(-n+2) { border-bottom: none; }
     .kv-note {
-        margin-top: 10px; padding: 8px 10px; font-size: 11.5px; line-height: 1.5; color: var(--dim);
+        margin-top: 10px; padding: 8px 10px; font-size: 12px; line-height: 1.5; color: var(--dim);
         background: var(--sunken); border-left: 2px solid var(--accent); border-radius: 0 4px 4px 0;
     }
     .kv-note b { color: var(--ink); font-weight: 500; }
@@ -1520,7 +1520,7 @@ def apply_design():
     .th-block.bear .th-lbl { color: var(--bear); }
     .th-block.risk .th-lbl { color: var(--amber); }
     .th-block.verd .th-lbl { color: var(--accent); }
-    .th-block ul { margin: 0; padding-left: 16px; font-size: 12.5px; line-height: 1.5; color: var(--ink-mid); }
+    .th-block ul { margin: 0; padding-left: 16px; font-size: 13px; line-height: 1.5; color: var(--ink-mid); }
     .th-more { margin-top: 4px; font-size: 11px; color: var(--faint); }
     .th-empty { font-size: 12px; font-style: italic; color: var(--faint); }
     .th-block.verd {
@@ -1549,7 +1549,7 @@ def apply_design():
         max-height: 640px; overflow: auto; background: var(--card-lift);
         border: 1px solid var(--hairline); border-radius: 6px;
     }
-    table.ticker-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    table.ticker-table { width: 100%; border-collapse: collapse; font-size: 13px; }
     table.ticker-table th {
         position: sticky; top: 0; z-index: 1; padding: 9px 12px; text-align: right; white-space: nowrap;
         background: var(--sunken); border-bottom: 1px solid var(--hairline);
@@ -1585,11 +1585,11 @@ def apply_design():
         margin-top: 4px; font-family: var(--font-mono); font-size: 20px; color: var(--ink);
         letter-spacing: -0.01em; font-variant-numeric: tabular-nums;
     }
-    .mi-sub { margin-top: 3px; font-family: var(--font-mono); font-size: 11.5px; }
+    .mi-sub { margin-top: 3px; font-family: var(--font-mono); font-size: 12px; }
     .mini-spark { display: block; width: 100%; height: 36px; margin-top: 8px; }
     .mi-kv { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px;
              font-family: var(--font-mono); font-size: 12px; color: var(--ink); }
-    .mi-kv .mi-name { font-size: 9px; margin-bottom: 2px; }
+    .mi-kv .mi-name { font-size: 10px; margin-bottom: 2px; }
 
     /* Angel One (artboard 11): quiet status panel, masked credentials,
        activity log. */
@@ -1628,7 +1628,7 @@ def apply_design():
     .ao-log li:last-child { border-bottom: none; }
     .ao-lt { font-family: var(--font-mono); font-size: 11px; color: var(--dim); padding-top: 2px; }
     .ao-lk { font-weight: 600; color: var(--ink); }
-    .ao-ls { margin-top: 2px; font-size: 11.5px; color: var(--dim); }
+    .ao-ls { margin-top: 2px; font-size: 12px; color: var(--dim); }
     .ao-log-empty { font-size: 12px; font-style: italic; color: var(--faint); padding: 4px 0; }
     .ao-steps { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: var(--ink-mid); }
     .ao-steps li { margin-bottom: 8px; }

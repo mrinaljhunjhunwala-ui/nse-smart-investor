@@ -1317,7 +1317,7 @@ if analyze_btn or _prefill_active or (
                                      "passes": "✓", "no data": "–"}
                         _why_html = "".join(
                             f'<div style="display:flex;gap:10px;padding:5px 0;'
-                            f'border-top:1px solid var(--hairline);font-size:12.5px">'
+                            f'border-top:1px solid var(--hairline);font-size:13px">'
                             f'<span style="min-width:190px;color:var(--ink-mid)">{_hv_html.escape(_r["title"])}'
                             f'{" · <b>held it back most</b>" if _r["limiting"] else ""}</span>'
                             f'<span style="min-width:86px;color:{_st_col[_r["state"]]};font-weight:600">'
