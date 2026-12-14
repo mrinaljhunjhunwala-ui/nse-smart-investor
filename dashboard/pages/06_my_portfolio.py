@@ -574,7 +574,7 @@ if _csv_source is not None:
 
             if _pf_flips:
                 _fl_rows = "".join(
-                    f'<div style="font-size:12.5px;color:var(--ink);margin:2px 0">'
+                    f'<div style="font-size:13px;color:var(--ink);margin:2px 0">'
                     f'{"🟢" if _d == "buy" else "🔴"} <b>{_t}</b> '
                     f'<span style="color:var(--dim)">{_display_label(_p)}</span> → '
                     f'<b style="color:{"var(--bull)" if _d == "buy" else "var(--bear)"}">{_display_label(_a)}</b></div>'

@@ -181,7 +181,7 @@ def render() -> None:
         f'font-weight:400;letter-spacing:-.005em;margin:2px 0 6px 0;line-height:1.2">'
         f'<span style="margin-right:8px">{_rg_icon}</span>'
         f'<em style="font-style:italic;color:{_rg_rail}">{_rg_title}</em></div>'
-        f'<div style="font-size:13.5px;color:var(--ink-mid);line-height:1.55;max-width:70ch">'
+        f'<div style="font-size:14px;color:var(--ink-mid);line-height:1.55;max-width:70ch">'
         f'{_rg_body}</div>'
         f'<div style="font-family:var(--font-mono);font-size:11px;color:var(--faint);'
         f'margin-top:8px">{"" if _rg_warn else f"FII 5d net {_fii_5:+,.0f} Cr · DII 5d net {_dii_5:+,.0f} Cr · "}'

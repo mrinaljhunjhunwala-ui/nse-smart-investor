@@ -886,7 +886,7 @@ def _hero_second_score(second: Optional[dict]) -> str:
         '<div style="font-size:10px;letter-spacing:.14em;text-transform:uppercase;'
         f'color:var(--dim);font-weight:600">{label}</div>'
         f'<div style="font-family:var(--font-mono);margin-top:2px">{num}</div>'
-        f'<div style="font-size:11.5px;color:var(--ink-mid);margin-top:2px">{note}</div>'
+        f'<div style="font-size:12px;color:var(--ink-mid);margin-top:2px">{note}</div>'
         '</div>'
     )
 
@@ -1030,12 +1030,12 @@ def degraded_banner(title: str,
     icon       = "⛔" if tone == "bad" else "⚠"
 
     detail_html = (
-        f'<div style="font-size:12.5px;color:var(--ink-mid);line-height:1.5;'
+        f'<div style="font-size:13px;color:var(--ink-mid);line-height:1.5;'
         f'margin-top:3px">{detail}</div>'
         if detail else ""
     )
     fallback_html = (
-        f'<div style="font-size:11.5px;color:var(--dim);line-height:1.5;'
+        f'<div style="font-size:12px;color:var(--dim);line-height:1.5;'
         f'margin-top:6px;font-style:italic">{fallback}</div>'
         if fallback else ""
     )
@@ -1077,7 +1077,7 @@ def empty_state(title: str, hint: str = "", icon: str = "") -> str:
         if icon else ""
     )
     hint_html = (
-        f'<div style="font-size:12.5px;color:var(--dim);line-height:1.55;'
+        f'<div style="font-size:13px;color:var(--dim);line-height:1.55;'
         f'max-width:44ch;margin:6px auto 0">{hint}</div>'
         if hint else ""
     )
@@ -1087,7 +1087,7 @@ def empty_state(title: str, hint: str = "", icon: str = "") -> str:
         f'background:var(--sunken);border:1px dashed var(--hairline);'
         f'border-radius:var(--r-base);margin:12px 0">'
         f'{icon_html}'
-        f'<div style="font-size:14.5px;font-weight:600;color:var(--ink-mid);'
+        f'<div style="font-size:15px;font-weight:600;color:var(--ink-mid);'
         f'letter-spacing:.005em">{title}</div>'
         f'{hint_html}'
         f'</div>'
@@ -1144,7 +1144,7 @@ def _bbr_factor_chip(text: str, source: str, evidence: str, rail: str) -> str:
     return (
         f'<div style="background:var(--sunken);border-left:3px solid {rail};'
         f'border-radius:6px;padding:7px 10px;margin:5px 0">'
-        f'<div style="font-size:12.5px;line-height:1.4;color:var(--ink-mid)">'
+        f'<div style="font-size:13px;line-height:1.4;color:var(--ink-mid)">'
         f'{text}</div>'
         f'<div style="margin-top:4px">{source_pill}{evidence_html}</div>'
         f'</div>'
