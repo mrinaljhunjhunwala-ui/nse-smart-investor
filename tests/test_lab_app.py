@@ -363,3 +363,34 @@ def test_watchlist_legend_rule_line_and_marks(tmp_path, monkeypatch):
     assert "How to read this page" in caps and "20-day or 52-week high" in caps
     text = " ".join(m.value for m in at.markdown)
     assert "📒 in the Lab account" in text and "🟢 Order win" in text and "BREAKOUT" in text
+
+
+def test_watchlist_follows_main_page_structure(tmp_path, monkeypatch):
+    """Same order as the main app: strip, Previous picks from the lab ledger, Fresh picks, a Past results tab."""
+    import datetime as dt
+    from types import SimpleNamespace
+
+    from analysis import verdict_ledger as vl
+    from lab_app import common
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "trades.db"))
+    trade_store.ensure_schema()
+    common.enable_lab_storage()
+    _one_pick(common)
+    day = vl.session_date() - dt.timedelta(days=3)
+    for t, bucket, sc in (("AAA.NS", "dip", 81), ("BBB.NS", "breakdown", 30), ("CCC.NS", "close", 75)):
+        fv = SimpleNamespace(verdict="BUY", conviction=sc, confidence=None, horizon="short", subsystem_labels={},
+                             limiting_gate=None, primary_reason=bucket)
+        assert vl.log_verdict(ticker=t, final_verdict=fv, entry_price=100.0, composite_score=sc, as_of=day,
+                              signal_tags=[f"tw:{bucket}"], source="lab_tomorrow_watchlist", horizon="short")
+    at = AppTest.from_file(os.path.join(_ROOT, "lab_app", "pages", "watchlist.py"), default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    text = " ".join(m.value for m in at.markdown)
+    for part in ("Scanned", "5D follow-through", "Previous picks · follow-through", "Fresh picks · next session",
+                 "81/100 · dip in a strong stock", "strong close", "Pending"):
+        assert part in text, part
+    assert text.index("Previous picks") < text.index("Fresh picks")
+    caps = " ".join(x.value for x in at.caption)
+    assert f"All 3 picks from {day.isoformat()}: 0 hit · 0 miss · 0 flat · 3 pending" in caps
+    assert [t.label for t in at.tabs][-1] == "📊 Past results (1)"
+    assert any("breakdown risk" in m.value and "CCC" in m.value for m in at.markdown)   # the Past results table
