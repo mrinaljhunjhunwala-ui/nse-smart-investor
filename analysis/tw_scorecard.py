@@ -81,3 +81,76 @@ def split_by_market(rows: Iterable[Triple], band: float = 2.0) -> list:
             if (mk, side) in cells:
                 out.append((mk, side, settle_stats(cells[(mk, side)], band)))
     return out
+
+
+# ── Follow-through rules shared by the main and Lab Tomorrow's Watchlist pages ──
+MOVE_BAND = 2.0   # % move that counts as following through / against the setup
+BEARISH_ACTIONS = frozenset({"EXIT", "CAUTION", "AVOID", "SELL", "STRONG SELL"})
+# dip / close are the Lab's buckets (both up-calls); the main app never logs them.
+BUCKET_DIRECTION = {"breakout": 1, "reversal_bull": 1, "breakdown": -1, "reversal_bear": -1,
+                    "dip": 1, "close": 1}
+
+
+def setup_direction(action, score) -> int:
+    """+1 for a bullish setup, -1 for a bearish one.
+
+    Mirrors the breakdown gate in cache._tomorrow_watchlist (EXIT/CAUTION or
+    score < 40). Fallback only, for picks logged before the bucket was tagged:
+    a bearish-divergence pick from that era reads as bullish here.
+    """
+    sc = _f(score)
+    if str(action or "").strip().upper() in BEARISH_ACTIONS or (sc is not None and sc < 40):
+        return -1
+    return 1
+
+
+def row_direction(r: dict) -> int:
+    """Direction of one ledger pick: its logged bucket, else the posture guess."""
+    d = BUCKET_DIRECTION.get(str(r.get("bucket") or ""))
+    return d if d is not None else setup_direction(r.get("composite_action"), r.get("composite_score"))
+
+
+def verdict(direction: int, move, band: float = MOVE_BAND) -> str:
+    """Hit / Miss / Flat against the ±band; Pending without a move."""
+    if move is None:
+        return "Pending"
+    if direction * move >= band:
+        return "Hit"
+    if direction * move <= -band:
+        return "Miss"
+    return "Flat"
+
+
+def settled_triples(records) -> list:
+    """(direction, 5-day return, Nifty 5-day return) for settled ledger rows."""
+    return [(row_direction(r), _f(r.get("ret_5d")), _f(r.get("nifty_ret_5d")))
+            for r in records if _f(r.get("ret_5d")) is not None]
+
+
+def follow_through_rate(ledger, band: float = MOVE_BAND):
+    """(hit %, n, stats) over settled 5-day picks, one per (session, ticker),
+    using the same ±band Hit rule as the Past results scorecard; hit % is None
+    under 5. stats carries the vs-Nifty figures (settle_stats)."""
+    if ledger is None or getattr(ledger, "empty", True) or "ret_5d" not in ledger.columns:
+        return None, 0, {}
+    df = ledger[ledger["ret_5d"].notna()]
+    if "logged_date" in df.columns:
+        df = df.drop_duplicates(["logged_date", "ticker"])
+    stats = settle_stats(settled_triples(df.to_dict("records")), band)
+    n = stats["n"]
+    if n < 5:
+        return None, n, stats
+    return stats["hit_rate"], n, stats
+
+
+def prior_picks(ledger, session_iso: str):
+    """Ledger rows from sessions before `session_iso`, one row per (session, ticker),
+    newest session first and by score within a session; None without a ledger."""
+    if ledger is None or getattr(ledger, "empty", True) or "logged_date" not in ledger.columns:
+        return None
+    df = ledger.copy()
+    df["logged_date"] = df["logged_date"].astype(str)
+    df = df[df["logged_date"] < session_iso]
+    if "composite_score" in df.columns:
+        df = df.sort_values(["logged_date", "composite_score"], ascending=[False, False])
+    return df.drop_duplicates(["logged_date", "ticker"])

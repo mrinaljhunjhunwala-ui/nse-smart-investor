@@ -1,5 +1,9 @@
 """analysis.tw_scorecard — Nifty-relative and market-split stats for settled picks."""
-from analysis.tw_scorecard import settle_stats, split_by_market
+import pandas as pd
+
+from analysis.tw_scorecard import (
+    follow_through_rate, prior_picks, row_direction, settle_stats, split_by_market, verdict,
+)
 
 
 def test_down_call_in_falling_market_hits_but_barely_beats_nifty():
@@ -42,3 +46,29 @@ def test_split_by_market_groups_and_orders():
         ("Nifty up", "bearish"), ("Nifty up", "bullish"),
     ]
     assert sum(s["n"] for _, _, s in out) == 4   # the row without Nifty is dropped
+
+
+def test_follow_through_rules_shared_by_main_and_lab():
+    # Lab buckets: dip / close are up-calls, breakdown a down-call; no bucket falls back to the posture.
+    assert [row_direction({"bucket": b}) for b in ("dip", "close", "breakout", "breakdown")] == [1, 1, 1, -1]
+    assert row_direction({"composite_action": "AVOID", "composite_score": 70}) == -1
+    assert row_direction({"composite_action": "BUY", "composite_score": 30}) == -1
+    assert [verdict(1, 2.0), verdict(-1, 2.0), verdict(1, 1.9), verdict(1, None)] == ["Hit", "Miss", "Flat", "Pending"]
+
+
+def test_prior_picks_and_follow_through_rate():
+    led = pd.DataFrame([
+        {"logged_date": "2026-12-14", "ticker": "T.NS", "composite_score": 90, "ret_5d": None, "nifty_ret_5d": None},
+        {"logged_date": "2026-12-11", "ticker": "A.NS", "composite_score": 60, "ret_5d": 3.0, "nifty_ret_5d": 1.0},
+        {"logged_date": "2026-12-11", "ticker": "B.NS", "composite_score": 80, "ret_5d": -3.0, "nifty_ret_5d": 1.0},
+        {"logged_date": "2026-12-11", "ticker": "B.NS", "composite_score": 80, "ret_5d": -3.0, "nifty_ret_5d": 1.0},
+        {"logged_date": "2026-12-10", "ticker": "C.NS", "composite_score": 70, "ret_5d": 0.5, "nifty_ret_5d": 0.0},
+    ])
+    p = prior_picks(led, "2026-12-14")      # today's session left out, duplicate dropped, newest then score
+    assert list(p["ticker"]) == ["B.NS", "A.NS", "C.NS"]
+    assert prior_picks(None, "2026-12-14") is None
+    ft, n, _ = follow_through_rate(led)
+    assert (ft, n) == (None, 3)              # under 5 settled: no rate yet
+    more = pd.concat([led, led.assign(logged_date="2026-12-09")])
+    ft, n, stats = follow_through_rate(more)
+    assert n == 6 and ft == stats["hit_rate"] and abs(ft - 100 * 2 / 6) < 1e-9   # A hit, B miss, C flat, twice

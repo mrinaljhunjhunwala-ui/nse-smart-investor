@@ -57,7 +57,10 @@ from dashboard.shared.cache import (
     _tomorrow_watchlist, get_tomorrow_watchlist, get_display_name,
     get_tw_ledger, get_regime_snapshot, _picks_live_prices,
 )
-from analysis.tw_scorecard import settle_stats, split_by_market
+from analysis.tw_scorecard import (
+    MOVE_BAND, follow_through_rate, prior_picks, row_direction, settle_stats, settled_triples,
+    split_by_market, verdict,
+)
 from dashboard.shared.trade_utils import (
     _display_label, _paper_trade_popover, load_trades_by_account, paper_list_accounts,
 )
@@ -244,32 +247,11 @@ def _px(v) -> str:
     return "₹" + fmt_inr(f, 2 if f < 1000 else 0)
 
 
-_BEARISH_ACTIONS = frozenset({"EXIT", "CAUTION", "AVOID", "SELL", "STRONG SELL"})
-_MOVE_BAND = 2.0   # % move that counts as following through / against the setup
-
-
-def _setup_direction(action, score) -> int:
-    """+1 for a bullish setup, -1 for a bearish one.
-
-    Mirrors the breakdown gate in cache._tomorrow_watchlist (EXIT/CAUTION or
-    score < 40). Fallback only, for picks logged before the bucket was tagged:
-    a bearish-divergence pick from that era reads as bullish here.
-    """
-    sc = _num(score)
-    if str(action or "").strip().upper() in _BEARISH_ACTIONS or (sc is not None and sc < 40):
-        return -1
-    return 1
-
-
-_BUCKET_DIRECTION = {"breakout": 1, "reversal_bull": 1, "breakdown": -1, "reversal_bear": -1}
+# Direction, band and Hit/Miss/Flat rules live in analysis/tw_scorecard.py (shared with the Lab's page).
+_MOVE_BAND = MOVE_BAND   # % move that counts as following through / against the setup
+_row_direction = row_direction
 _BUCKET_LABEL = {"breakout": "breakout", "breakdown": "breakdown",
                  "reversal_bull": "bullish reversal", "reversal_bear": "bearish reversal"}
-
-
-def _row_direction(r: dict) -> int:
-    """Direction of one ledger pick: its logged bucket, else the posture guess."""
-    d = _BUCKET_DIRECTION.get(str(r.get("bucket") or ""))
-    return d if d is not None else _setup_direction(r.get("composite_action"), r.get("composite_score"))
 
 
 
@@ -353,26 +335,8 @@ except Exception:
     _ledger = None
 
 
-def _settled_triples(records) -> list:
-    """(direction, 5-day return, Nifty 5-day return) for settled ledger rows."""
-    return [(_row_direction(r), _num(r.get("ret_5d")), _num(r.get("nifty_ret_5d")))
-            for r in records if _num(r.get("ret_5d")) is not None]
-
-
-def _follow_through_rate(ledger):
-    """(hit %, n, stats) over settled 5-day picks, one per (session, ticker),
-    using the same ±_MOVE_BAND Hit rule as the Past results scorecard; hit %
-    is None under 5. stats carries the vs-Nifty figures (settle_stats)."""
-    if ledger is None or getattr(ledger, "empty", True) or "ret_5d" not in ledger.columns:
-        return None, 0, {}
-    df = ledger[ledger["ret_5d"].notna()]
-    if "logged_date" in df.columns:
-        df = df.drop_duplicates(["logged_date", "ticker"])
-    stats = settle_stats(_settled_triples(df.to_dict("records")), _MOVE_BAND)
-    n = stats["n"]
-    if n < 5:
-        return None, n, stats
-    return stats["hit_rate"], n, stats
+_settled_triples = settled_triples
+_follow_through_rate = follow_through_rate
 
 
 def _gate_cells() -> list:
@@ -453,31 +417,16 @@ _VERDICT_PILL = {
 }
 
 
-def _verdict(direction: int, move) -> str:
-    """Hit / Miss / Flat against the ±_MOVE_BAND band; Pending without a move."""
-    if move is None:
-        return "Pending"
-    if direction * move >= _MOVE_BAND:
-        return "Hit"
-    if direction * move <= -_MOVE_BAND:
-        return "Miss"
-    return "Flat"
+_verdict = verdict
 
 
 def _prior_picks():
     """Ledger rows from sessions before the current one, one row per
     (session, ticker), newest session first and by score within a session."""
-    if _ledger is None or getattr(_ledger, "empty", True) or "logged_date" not in _ledger.columns:
-        return None
     # logged_date is the NSE session (IST) the pick priced off — compare
     # against the current session, not the server's UTC calendar date.
     from analysis.verdict_ledger import session_date as _session_date
-    df = _ledger.copy()
-    df["logged_date"] = df["logged_date"].astype(str)
-    df = df[df["logged_date"] < _session_date().isoformat()]
-    if "composite_score" in df.columns:
-        df = df.sort_values(["logged_date", "composite_score"], ascending=[False, False])
-    return df.drop_duplicates(["logged_date", "ticker"])
+    return prior_picks(_ledger, _session_date().isoformat())
 
 
 try:

@@ -1880,13 +1880,13 @@ def get_momentum_leaders() -> "dict | None":
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_tw_ledger(limit: int = 400) -> pd.DataFrame:
+def get_tw_ledger(limit: int = 400, source: str = "tomorrow_watchlist") -> pd.DataFrame:
     """Recent Tomorrow's Watchlist rows from verdict_ledger, forward returns
     joined, plus the pick's `bucket` (breakout / breakdown / reversal_bull /
     reversal_bear) where it was logged. Never raises: both reads return empty
-    on error."""
+    on error. The Lab's page passes source="lab_tomorrow_watchlist" (lab storage)."""
     from analysis.verdict_ledger import load_ledger, tw_buckets
-    df = load_ledger(source="tomorrow_watchlist", limit=limit)
+    df = load_ledger(source=source, limit=limit)
     if not df.empty and "id" in df.columns:
         _b = tw_buckets(df["id"].tolist())
         df["bucket"] = df["id"].map(_b)          # NaN for picks logged before buckets
