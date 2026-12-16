@@ -206,6 +206,9 @@ def _fill_open_orders() -> None:
         c = wao.process_orders()
         _log.info("paper orders at the open: filled %d (%d exited at the open), lapsed %d, "
                   "still waiting %d", c["filled"], c["gapped"], c["lapsed"], c["pending"])
+        sold = wao.fade_exits()   # hold-till-fade App picks (17 Dec 2026): weekly score / trend check
+        _log.info("hold-till-fade check: sold %d (%s)", len(sold),
+                  ", ".join(f"{s['ticker']}: {s['reason']}" for s in sold) or "none")
     except Exception as e:
         _log.warning("paper orders at the open skipped: %s", e)
 

@@ -22,7 +22,6 @@ from dashboard.shared.cache import (
     _sparkline_svg,
     _trade_type,
     _picks_live_prices,     # FIX CC-LIVE1
-    _horizon_countdown,     # FIX CC-LIVE1
     get_vix_info,
 )
 from dashboard.shared.trade_utils import (
@@ -345,6 +344,11 @@ from dashboard.shared.pick_freshness import (
     reanchor_levels as _reanchor_levels,
     compose_finalverdict_for_card as _compose_fv_for_card,
 )
+import importlib as _cc_il  # noqa: E402
+import trading.watchlist_at_open as _cc_wao  # noqa: E402
+if not hasattr(_cc_wao, "NEW_RULE_PLAN"):   # Cloud's in-place redeploy can keep the old module
+    _cc_wao = _cc_il.reload(_cc_wao)
+_HOLD_PLAN, _HOLD_STOP_PCT = _cc_wao.NEW_RULE_PLAN, _cc_wao.STOP_PCT
 
 
 _CARD_GRADES = ("A+", "A", "B")  # pick cards badge only the top three grades
@@ -797,15 +801,9 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
             else:
                 _b_live_span = '<span style="color:var(--faint)">(last close — live price unavailable)</span>'
 
-            _b_rr_html = ""
-            if _b_lvl["entry"] and _b_lvl["sl"] and _b_lvl["tp"]:
-                _rr_gross = _b_lvl["rr"]
-                _rr_net   = _b_lvl["rr_net"]
-                _b_rr_html = (
-                    f'<div style="font-size:11px;color:var(--dim);margin-top:2px">'
-                    f'R:R <span style="color:var(--ink)">{_rr_gross:.1f}:1</span> gross, '
-                    f'<span style="color:var(--amber)">{_rr_net:.1f}:1 net of ~{_COST_ROUNDTRIP_PCT:.2f}% costs</span></div>'
-                )
+            # Owner, 17 Dec 2026: the hold-till-fade rule that won the Dec 2026 face-off replaces
+            # the ATR stop / target / R:R / countdown plan on this card (the score is unchanged).
+            _b_hold_sl = round(_b_lvl["entry"] * (1 - _HOLD_STOP_PCT), 2) if _b_lvl["entry"] else 0.0
 
             # Freshness stamps — score time and live-price time
             _b_scored_at = st.session_state.get(f"{_PICKS_KEY}_ts")
@@ -834,20 +832,14 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
                 + (f'<div class="t-value-sm" style="margin-top:5px;color:var(--ink)">'
                    f'<span class="t-label">Entry</span> ₹{_b_lvl["entry"]:,.2f} · '
                    f'<span class="t-label">Stop</span> '
-                   f'<span style="color:var(--bear)">₹{_b_lvl["sl"]:,.2f}</span> · '
-                   f'<span class="t-label">Target</span> '
-                   f'<span style="color:var(--bull)">₹{_b_lvl["tp"]:,.2f}</span> '
+                   f'<span style="color:var(--bear)">₹{_b_hold_sl:,.2f}</span> (15% below) '
                    f'{_b_live_span}</div>'
                    if _b_lvl["entry"] else "")
-                + (f'<div style="font-size:11px;color:var(--azure);margin-top:2px">'
-                   f'⏱ {_b.get("horizon")}'
-                   + (f' · {_horizon_countdown(_b.get("valid_until"))}' if _b.get("valid_until") else '')
-                   + '</div>'
-                   if _b.get("horizon") else "")
-                # P2 · "5 above the fold" — R:R and freshness stamps are
-                # secondary; demoted into a native <details> disclosure.
-                + (f'<details class="pick-more"><summary>R:R &amp; freshness</summary>'
-                   f'{_b_rr_html}{_stamp_html}</details>')
+                + f'<div style="font-size:11px;color:var(--azure);margin-top:2px">⏱ {_HOLD_PLAN}</div>'
+                # P2 · "5 above the fold" — freshness stamps are secondary;
+                # demoted into a native <details> disclosure.
+                + (f'<details class="pick-more"><summary>Freshness</summary>'
+                   f'{_stamp_html}</details>')
                 + '</div>',
                 unsafe_allow_html=True,
             )
@@ -855,8 +847,10 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
                 # Paper trade uses the RE-ANCHORED levels — a live-price
                 # entry with SL/TP at the stale-scored values would set stops
                 # in the wrong place from the moment the trade opens.
+                # tp stays the internal ATR level: an order for the open still needs one, and
+                # fills from 18 Dec drop it (trading/watchlist_at_open.NEW_RULE_FROM).
                 _paper_trade_popover(
-                    _b["ticker"], _b_lvl["entry"], _b_lvl["sl"], _b_lvl["tp"],
+                    _b["ticker"], _b_lvl["entry"], _b_hold_sl, _b_lvl["tp"],
                     reason=f"Top Pick: {_b['headline'][:55]}",
                     key=f"cc_pick_{_b['ticker']}",
                     label=f"📌 Paper Trade {_bl}",

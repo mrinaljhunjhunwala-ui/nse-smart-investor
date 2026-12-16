@@ -668,10 +668,17 @@ _pt_acct_now = st.session_state.get("pt_account", "My Account")
 _rc_key = f"pt_reconciled_at:{_pt_acct_now}"
 if time.time() - float(st.session_state.get(_rc_key, 0) or 0) > 600:
     st.session_state[_rc_key] = time.time()
-    from trading.watchlist_at_open import process_orders as _fill_open_orders
-    if _fill_open_orders()["filled"]:      # watchlist orders whose open has now happened
+    import importlib as _il_rc
+    import trading.watchlist_at_open as _wao_rc
+    if not hasattr(_wao_rc, "fade_exits"):     # an in-place redeploy can keep the old module
+        _wao_rc = _il_rc.reload(_wao_rc)
+    if _wao_rc.process_orders()["filled"]:      # watchlist orders whose open has now happened
         load_trades_by_account.clear()
     _caught = reconcile_paper_exits(account=_pt_acct_now)
+    # After the stop catch-up: App picks under the hold-till-fade rule (17 Dec 2026) sold
+    # when the score fades or the trend turns down. Only acts while the market is shut.
+    _caught += [dict(c, ticker=c["ticker"].replace(".NS", "")) for c in _wao_rc.fade_exits()
+                if c.get("account") == _pt_acct_now]
     if _caught:
         _paper_trade_suggestions.clear()
         st.info(
@@ -816,7 +823,7 @@ else:
     # Owner, 10 Dec 2026: the app's own picks vs hand-picked trades, scored apart.
     import importlib as _il
     import trading.watchlist_at_open as _wao
-    if not hasattr(_wao, "source_split"):     # a deploy can leave the old module in memory (10 Dec)
+    if not hasattr(_wao, "LABEL_NEW_RULE"):   # a deploy can leave the old module in memory (10 Dec)
         _wao = _il.reload(_wao)
     _source_split = _wao.source_split
     _cur = {k: v.get("price") for k, v in _open_lp.items() if v.get("price") is not None}
@@ -826,7 +833,9 @@ else:
             avg = "n/a" if s["avg_pct"] is None else f"{s['avg_pct']:+.1f}% avg per trade"
             return f"**{lbl}:** {s['n']} trades, {s['wins']} of {s['closed']} closed won, {avg}"
         st.markdown(" &nbsp;·&nbsp; ".join(_fmt_split(k, v) for k, v in _split.items()))
-        st.caption("App picks = bought automatically from Tomorrow's Watchlist. Open trades use today's price.")
+        st.caption("App picks = bought automatically from Tomorrow's Watchlist. From 17 Dec they follow the "
+                   "new rule: " + _wao.NEW_RULE_PLAN + " Older App picks keep their old stop and target "
+                   "and wind down. Open trades use today's price.")
 
     st.markdown("---")
 
