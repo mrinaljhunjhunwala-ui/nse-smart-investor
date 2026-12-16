@@ -431,4 +431,6 @@ def test_paper_trades_guide_and_book_picker(tmp_path, monkeypatch):
     assert not at.dataframe                                   # main account has no trades yet
     picker.select(picker.options[[b.name for b in BOOKS if b.account != "Lab"].index(other.name) + 1]).run()
     assert not at.exception, [e.value for e in at.exception]
-    assert "ZZZ" in at.dataframe[0].value.to_string()
+    table = at.dataframe[0].value
+    assert "ZZZ" in table.to_string()
+    assert set(table["Rule"]) == {other.name}                 # the book's rule, not "By hand"
