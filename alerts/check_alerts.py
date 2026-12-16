@@ -796,10 +796,10 @@ def _pick_stop(b: dict, price=None) -> float:
 
 
 def _shown_stop(word: str, b: dict, price=None):
-    """(stop, hold): a BUY / STRONG BUY shows the 15% hold stop; any other word keeps the scan's stop."""
+    """(stop, hold): a BUY / STRONG BUY shows the 15% hold stop; WATCH (not a buy) shows none."""
     if word in ("BUY", "STRONG BUY"):
         return _pick_stop(b, price), True
-    return b.get("stop_loss") or b.get("stop") or b.get("sl"), False
+    return None, False
 
 
 def _with_hold_line(lines: list, max_lines: int = 15) -> list:
