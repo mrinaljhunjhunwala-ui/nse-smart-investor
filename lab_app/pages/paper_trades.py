@@ -57,7 +57,7 @@ def _prep(d: pd.DataFrame) -> pd.DataFrame:
     if "strategy" in d:
         d.loc[d["strategy"] == "Lab main: your picks", "Source"] = "You"
     d["Stock"] = d["ticker"].map(ui.name)
-    d["Rule"] = d["strategy"].map(RULE).fillna("By hand") if "strategy" in d else "—"
+    d["Rule"] = d["strategy"].map(RULE).fillna(book.name if book else "By hand") if "strategy" in d else "—"
     money = [k for k in ("price", "sl", "tp", "exit_price") if k in d]
     d[money] = d[money].apply(pd.to_numeric, errors="coerce").round(2)
     return d
