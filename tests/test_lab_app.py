@@ -377,6 +377,8 @@ def test_watchlist_follows_main_page_structure(tmp_path, monkeypatch):
     common.enable_lab_storage()
     _one_pick(common)
     day = vl.session_date() - dt.timedelta(days=3)
+    while not vl.is_trading_day(day):   # log_verdict refuses a weekend/holiday backfill date
+        day -= dt.timedelta(days=1)
     for t, bucket, sc in (("AAA.NS", "dip", 81), ("BBB.NS", "breakdown", 30), ("CCC.NS", "close", 75)):
         fv = SimpleNamespace(verdict="BUY", conviction=sc, confidence=None, horizon="short", subsystem_labels={},
                              limiting_gate=None, primary_reason=bucket)
