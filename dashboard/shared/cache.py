@@ -2299,6 +2299,13 @@ def price_source_caption(status: dict | None) -> str:
     return "Prices: Yahoo (store empty)"
 
 
+@st.cache_data(ttl=30 * 60, show_spinner=False)
+def load_lab_scan():
+    """The lab app's latest nightly scan (lab kv lab_scan_latest), read-only; None when missing.
+    Cached: the blob covers ~1,050 stocks, too big to re-read on every rerun."""
+    return _store.lab_kv_get("lab_scan_latest", None, user_id="_system")
+
+
 @st.cache_data(ttl=60 * 60, show_spinner=False)
 def load_band_record(band: str, horizon_days: int = 20):
     """Track record of one composite-score band from the verdict ledger

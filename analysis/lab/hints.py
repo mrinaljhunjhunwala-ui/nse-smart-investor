@@ -38,6 +38,33 @@ def band(total) -> str | None:
     return "85+" if t >= 85 else "70-85" if t >= 70 else "55-70" if t >= 55 else "40-55" if t >= 40 else "<40"
 
 
+def current_band(total) -> str | None:
+    """The study's bands for the main app's 0-90 score."""
+    if total is None:
+        return None
+    t = float(total)
+    return ("STRONG BUY 80+" if t >= 80 else "BUY 65-80" if t >= 65 else "WATCHLIST 52-65" if t >= 52
+            else "HOLD 40-52" if t >= 40 else "CAUTION 25-40" if t >= 25 else "EXIT <25")
+
+
+def lab_row(snap, ticker: str, today: _dt.date, max_age_days: int = 4) -> dict | None:
+    """One stock's row from the lab's saved nightly scan (lab kv lab_scan_latest), with its date as "as_of".
+    None when the scan is missing, malformed, older than max_age_days (the lab's own limit) or lacks the stock."""
+    try:
+        age = (today - _dt.date.fromisoformat(str(snap["date"])[:10])).days
+        rows = snap["rows"]
+        want = str(ticker).upper().removesuffix(".NS") + ".NS"
+        row = next(r for r in rows if isinstance(r, dict) and str(r.get("ticker", "")).upper() == want)
+    except Exception:
+        return None
+    return {**row, "as_of": str(snap["date"])[:10]} if 0 <= age <= max_age_days else None
+
+
+def agree_line(main_label: str, lab_label: str) -> str:
+    """'Both say BUY.' or 'Main says BUY, Lab says WATCH.'"""
+    return f"Both say {main_label}." if main_label == lab_label else f"Main says {main_label}, Lab says {lab_label}."
+
+
 def _reliable(r: dict, w: str) -> bool:
     t, a, b = (r.get(f"{w} {k}") for k in ("t", "tA", "tB"))
     return None not in (t, a, b) and t > 2 and a > 0 and b > 0
@@ -56,8 +83,9 @@ def _span(ws: list) -> str:
 
 
 def hold_hint(total, stage=None, score: str = "lab") -> str | None:
-    """One plain sentence (or two) for a lab ("lab") or steady-rise ("third") score; None if no band."""
-    b = band(total)
+    """One plain sentence (or two) for a lab ("lab"), steady-rise ("third") or main ("current") score;
+    None if no band."""
+    b = current_band(total) if score == "current" else band(total)
     if b is None:
         return None
     rows = _rows()

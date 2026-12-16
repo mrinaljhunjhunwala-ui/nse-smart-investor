@@ -594,6 +594,35 @@ def kv_get(key: str, default: Any = None, user_id: str = "default") -> Any:
         return default
 
 
+def lab_kv_get(key: str, default: Any = None, user_id: str = "default") -> Any:
+    """Read one setting from the lab app's storage (Postgres schema ``lab`` / ``lab_<file>.db``)
+    without switching this process to it. Read-only; ``default`` when missing or on any failure."""
+    try:
+        if _is_pg():
+            with _get_conn() as conn:
+                cur = conn.cursor()
+                try:
+                    cur.execute("SELECT v FROM lab.user_kv WHERE user_id=%s AND k=%s", (user_id, key))
+                    row = cur.fetchone()
+                finally:
+                    conn.rollback()   # leave no open transaction on the pooled connection
+        else:
+            import sqlite3
+            d, name = os.path.split(_SQLITE_PATH)
+            path = os.path.abspath(os.path.join(d, name if name.startswith("lab_") else "lab_" + name))
+            if not os.path.exists(path):
+                return default
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                row = conn.execute("SELECT v FROM user_kv WHERE user_id=? AND k=?", (user_id, key)).fetchone()
+            finally:
+                conn.close()
+        return json.loads(row[0]) if row and row[0] is not None else default
+    except Exception as e:
+        _log.debug("lab_kv_get(%r) failed: %s", key, e)
+        return default
+
+
 def kv_set(key: str, value: Any, user_id: str = "default", compact: bool = False) -> bool:
     """
     Upsert a JSON-serialisable setting for a specific user.
