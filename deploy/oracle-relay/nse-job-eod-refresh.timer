@@ -1,0 +1,13 @@
+[Unit]
+Description=Main app evening grading (FII/DII cash flows + verdict-ledger returns) at 20:15 and 22:15 IST Mon-Fri
+
+[Timer]
+# refresh-eod-data.yml's own steps, on time. 30 min after nse-eod-refresh (19:45) starts the NSE
+# downloads, so the average-stock and sector returns usually find today's closes; 22:15 is the retry.
+OnCalendar=Mon..Fri *-*-* 20:15:00 Asia/Kolkata
+OnCalendar=Mon..Fri *-*-* 22:15:00 Asia/Kolkata
+Unit=nse-job@eod-refresh.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target
