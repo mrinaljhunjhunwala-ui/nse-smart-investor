@@ -10,10 +10,27 @@ import streamlit as st  # noqa: E402
 from lab_app import common as c  # noqa: E402
 from lab_app import ui  # noqa: E402
 
-c.boot("Paper", "Trades", f"{c.today()} · the lab's main paper account, after charges, before tax")
+c.boot("Paper", "Trades", f"{c.today()} · the lab's paper accounts, after charges, before tax")
 import trade_store as store  # noqa: E402
 
 ACCOUNT = "Lab"
+MAIN_CHOICE = "Main account (main rule, old quick-trades, your picks)"
+GUIDE = ("**What's here, and where to find the rest**\n"
+         "- **This page opens on the Lab's main paper account.** Its main rule buys only once a week, after "
+         "the week's last close, so its first buys come after Fri 18 Dec 2026. Until then you mostly see the "
+         "old quick-trade trades, which are winding down.\n"
+         "- **The other books** (one trading idea each, ₹10 lakh of paper money) are compared on the "
+         "**Experiments** page. Pick one under **Book** below to see its open and closed trades here too.\n"
+         "- **To add your own pick:** press **📝 Paper trade this** on Top Picks or Tomorrow's Watchlist, "
+         "or use **Add a trade by hand** at the bottom of this page.")
+st.info(GUIDE)
+try:
+    from analysis.lab.books import BOOKS as _BOOKS
+except Exception:   # lab engine missing: the main account only
+    _BOOKS = ()
+_OTHER = {b.name: b for b in _BOOKS if b.account != ACCOUNT}
+choice = st.selectbox("Book", [MAIN_CHOICE, *_OTHER], key="lab_pt_book")
+book = _OTHER.get(choice)
 RULE = {"Lab main: fade15": "Hold till fade + 15% stop", "Lab app auto": "Old quick-trade rule (winding down)",
         "Lab main: your picks": "Your pick: hold till fade + 15% stop"}
 HOW = ("**Since 14 Dec 2026 this account trades the rule that won the 13 Dec face-off:** once a week it buys "
@@ -23,7 +40,9 @@ HOW = ("**Since 14 Dec 2026 this account trades the rule that won the 13 Dec fac
        "page compares both rules side by side.\n\n" + ui.AUTO_NOTE + " Trades marked Auto were placed by "
        "the daily job.")
 try:
-    df = store.load_by_account(ACCOUNT)
+    df = store.load_by_account(book.account if book else ACCOUNT)
+    if book is not None and not df.empty:
+        df = df[df["strategy"] == book.strategy]
 except Exception as ex:
     df = None
     st.warning(f"Lab trade records unavailable: {type(ex).__name__}")
@@ -58,7 +77,7 @@ def _after_charges(d: pd.DataFrame) -> pd.DataFrame:
 
 if df is not None:
     if df.empty:
-        ui.how_it_works(HOW)
+        ui.how_it_works(book.about if book else HOW)
         st.info("No lab paper trades yet. The daily job will place them on its own.")
     else:
         df = _prep(df)
@@ -69,7 +88,7 @@ if df is not None:
         ui.strip([("Open", len(opened), "trades now"), ("Closed", len(closed), "trades so far"),
                   ("Win rate", win, "closed trades that made money"),
                   ("Total P&L", ui.signed(total, "₹{:+,.0f}"), "closed, after charges, before tax")])
-        ui.how_it_works(HOW)
+        ui.how_it_works(book.about if book else HOW)
         base = {"Stock": "Stock", "Source": "Source", "Rule": "Rule", "price": "Entry ₹", "sl": "Stop ₹",
                 "tp": "Target ₹", "quantity": "Qty", "Days held": "Days held"}
         t_open, t_closed = st.tabs([f"Open ({len(opened)})", f"Closed ({len(closed)})"])

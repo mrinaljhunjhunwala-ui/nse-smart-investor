@@ -396,3 +396,39 @@ def test_watchlist_follows_main_page_structure(tmp_path, monkeypatch):
     assert f"All 3 picks from {day.isoformat()}: 0 hit · 0 miss · 0 flat · 3 pending" in caps
     assert [t.label for t in at.tabs][-1] == "📊 Past results (1)"
     assert any("breakdown risk" in m.value and "CCC" in m.value for m in at.markdown)   # the Past results table
+
+
+def test_main_app_reads_lab_kv_read_only(tmp_path, monkeypatch):
+    """The main app's Analyze page reads the lab's saved scan without switching to lab storage."""
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "trades.db"))
+    assert trade_store.lab_kv_get("lab_scan_latest", "none", user_id="_system") == "none"   # no lab file yet
+    from lab_app import common
+    main_path = trade_store._SQLITE_PATH
+    common.enable_lab_storage()
+    trade_store.kv_set("lab_scan_latest", {"date": "2026-12-11", "rows": []}, user_id="_system")
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", main_path)   # back to the main app
+    assert trade_store.lab_kv_get("lab_scan_latest", None, user_id="_system")["date"] == "2026-12-11"
+    assert trade_store.kv_get("lab_scan_latest", None, user_id="_system") is None   # main data untouched
+
+
+def test_paper_trades_guide_and_book_picker(tmp_path, monkeypatch):
+    """Owner 17 Dec 2026: a plain guide at the top, and every book's trades reachable here."""
+    from analysis.lab.books import BOOKS
+    from lab_app import common
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "trades.db"))
+    common.enable_lab_storage()
+    other = next(b for b in BOOKS if b.account != "Lab")
+    trade_store.open_trade("ZZZ.NS", 100.0, 10, 85.0, None, reason="Auto: x",
+                           account=other.account, strategy=other.strategy)
+    at = AppTest.from_file(os.path.join(_ROOT, "lab_app", "pages", "paper_trades.py"), default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    guide = " ".join(str(m.value) for m in at.info)
+    assert "Experiments" in guide and "📝 Paper trade this" in guide and "Add a trade by hand" in guide
+    assert "18 Dec" in guide
+    picker = at.selectbox(key="lab_pt_book")
+    assert len(picker.options) == 1 + sum(b.account != "Lab" for b in BOOKS)
+    assert not at.dataframe                                   # main account has no trades yet
+    picker.select(picker.options[[b.name for b in BOOKS if b.account != "Lab"].index(other.name) + 1]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert "ZZZ" in at.dataframe[0].value.to_string()

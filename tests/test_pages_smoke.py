@@ -352,6 +352,10 @@ def test_analyze_headline_business_gate_leads(monkeypatch):
     monkeypatch.setattr(_fetcher, "fetch_single", _frame)
     monkeypatch.setattr(_score, "_fetch_single", _frame)
     monkeypatch.setattr(_svc, "default_service", lambda: _Svc())
+    import trade_store as _ts   # the lab's nightly scan, read-only (17 Dec 2026: Lab second opinion)
+    _snap = {"date": date.today().isoformat(),
+             "rows": [{"ticker": "ITC.NS", "score": {"total": 88, "action": "WATCH", "stage": 2}}]}
+    monkeypatch.setattr(_ts, "lab_kv_get", lambda k, d=None, user_id="default": _snap)
     st.cache_data.clear()
     try:
         at = AppTest.from_file(os.path.join(_PAGES_DIR, "05_analyze_stock.py"),
@@ -365,6 +369,10 @@ def test_analyze_headline_business_gate_leads(monkeypatch):
     assert "Business check failed." in hero and "negative net worth" in hero
     assert "timing only; business check failed" in hero
     assert hero.index("Business check failed") < hero.index("Trend:")
+    text = " ".join(str(m.value) for m in at.markdown) + " ".join(str(c.value) for c in at.caption)
+    assert "Lab score: second opinion" in text and "88/100" in text
+    assert "Lab says WATCH" in text or "Both say WATCH" in text
+    assert "How long to hold" in text and "4 months" in text   # lab 85+, stage 2: the study's best window
 
 
 def test_command_centre_paper_box_and_breadth_text():

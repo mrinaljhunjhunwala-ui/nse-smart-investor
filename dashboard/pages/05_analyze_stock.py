@@ -1346,6 +1346,36 @@ if analyze_btn or _prefill_active or (
                         st.caption(f"Track record · too few settled names scored {_band} yet to show a record.")
                 except Exception as _tr_e:
                     _log.debug("track record line failed: %s", _tr_e)
+                # ── Lab learnings (owner, 17 Dec 2026). Information only: score and verdict unchanged ──
+                try:
+                    import datetime as _dt_lab
+                    from analysis.action_labels import action_display_label as _adl_lab
+                    from analysis.lab import hints as _lab_hints
+                    from dashboard.shared.cache import load_lab_scan as _load_lab_scan
+                    _lab = _lab_hints.lab_row(_load_lab_scan(), ticker, _dt_lab.date.today())
+                    _lab_s = (_lab or {}).get("score") or {}
+                    _lab_stage = _lab_s.get("stage")
+                    _hold_main = _lab_hints.hold_hint(cs.score, _lab_stage, "current")
+                    _hold_lab = _lab_hints.hold_hint(_lab_s.get("total"), _lab_stage) if _lab else None
+                    if _hold_main or _hold_lab:
+                        st.markdown("**How long to hold** · past tests, Dec 2017 – Dec 2026, after costs")
+                        if _hold_main:
+                            st.caption(f"Main score ({cs.score:.0f}/90): {_hold_main}")
+                        if _hold_lab:
+                            st.caption(f"Lab score ({float(_lab_s['total']):.0f}/100): {_hold_lab}")
+                    if _lab and _lab_s.get("total") is not None:
+                        _stage_words = {1: "basing (flat)", 2: "uptrend", 3: "topping out", 4: "downtrend"}
+                        _lab_act = str(_lab_s.get("action") or "—")
+                        st.markdown(f"**Lab score: second opinion** · from the Lab app's "
+                                    f"{_dt_lab.date.fromisoformat(_lab['as_of']):%a %d %b} scan")
+                        st.caption(
+                            f"Lab score {float(_lab_s['total']):.0f}/100 · Lab action {_lab_act} · trend stage "
+                            f"{_lab_stage if _lab_stage is not None else '—'} "
+                            f"({_stage_words.get(_lab_stage, 'not known')}) · "
+                            f"**{_lab_hints.agree_line(_adl_lab(cs.action), _lab_act)}** "
+                            "Information only: the Lab score does not change this page's score or verdict.")
+                except Exception as _lab_e:
+                    _log.debug("lab learnings block failed: %s", _lab_e)
                 try:
                     from analysis.fundamentals import analytics as _an_mod
                     from analysis.fundamentals.provenance import provenance as _prov_fn
