@@ -144,3 +144,11 @@ def test_source_split_keeps_old_and_new_rule_app_picks_apart():
     assert list(s) == [wao.LABEL_OLD_RULE, wao.LABEL_NEW_RULE, "My picks"]
     assert s[wao.LABEL_OLD_RULE]["avg_pct"] == -10.0 and s[wao.LABEL_NEW_RULE]["avg_pct"] == 5.0
     assert "winding down" in wao.LABEL_OLD_RULE and "new rule from 17 Dec" in wao.LABEL_NEW_RULE
+
+
+def test_buy_pick_checklist_shows_the_hold_plan_not_risk_reward():
+    from dashboard.shared.picks_ui import pick_pointers
+    pick = {"entry": 2130.0, "sl": 1983.0, "tp": 2582.0, "rr": 3.1}
+    buy = pick_pointers(pick, hold=True)[-1][1]
+    assert buy == "Plan: entry ₹2,130, stop ₹1,810 (15% below); hold till the score falls below 40"
+    assert "Risk:Reward" in pick_pointers(pick)[-1][1]          # weakest-trend cards keep their levels

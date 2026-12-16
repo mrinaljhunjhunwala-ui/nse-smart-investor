@@ -172,7 +172,7 @@ def test_weekly_digest_is_short_and_direct(sent, monkeypatch):
     monkeypatch.setattr("alerts.journal_store.read_entries", lambda: [])
     assert ca.check_weekly_digest({}, "2026-09-27") == 1
     _assert_descriptive(sent[0], max_lines=MAX_LINES_WEEKLY)
-    assert "STRONG BUY  <b>TICK0</b>" in sent[0] and "stop ₹950.00" in sent[0]
+    assert "STRONG BUY  <b>TICK0</b>" in sent[0] and "stop ₹850.00 (15% below)" in sent[0]
 
 
 def test_momentum_messages_are_descriptive():
@@ -217,14 +217,14 @@ def test_buy_batch_and_tomorrow_watchlist_are_short_and_direct(monkeypatch):
         msg = "\n".join(ca._format_verdict_batch(batch[:n], ca._MARKET_DOWN, gen))
         _assert_descriptive(msg)
         assert msg.splitlines()[0].startswith(f"🟢 <b>{n} new BUY call")
-    assert "STRONG BUY  <b>NAME0</b>  ₹118.40 · stop ₹112.10 · target ₹131.00" in msg
+    assert "STRONG BUY  <b>NAME0</b>  ₹118.40 · stop ₹100.64 (15% below)" in msg and "target" not in msg
 
     item = {"ticker": "B.NS", "score": 70, "entry": 100.0, "sl": 94.0, "signal_type": "x"}
     data = {"breakout_candidates": [dict(item, ticker=f"B{i}.NS") for i in range(8)],
             "reversal_watch": [dict(item, ticker=f"R{i}.NS") for i in range(8)]}
     msg = "\n".join(ca.tomorrow_watchlist_lines(data, gen))
     _assert_descriptive(msg)
-    assert "BUY  <b>B0</b>  above ₹100.00 · stop ₹94.00" in msg and "B5" not in msg
+    assert "BUY  <b>B0</b>  above ₹100.00 · stop ₹85.00 (15% below)" in msg and "B5" not in msg
     assert "WATCH  <b>R0</b>  — bounce setup · stop ₹94.00" in msg and "R5" not in msg
 
 

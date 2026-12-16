@@ -58,6 +58,9 @@ MAX_SESSIONS = 120
 FADE_KEY = "tw_fade_checked"           # {"session": iso date, "ids": [trade ids checked that session]}
 LABEL_OLD_RULE = "App picks, old rule (winding down)"
 LABEL_NEW_RULE = "App picks (new rule from 17 Dec)"
+HOLD_SHORT = f"Hold till the score falls below {FADE_BELOW:.0f}"   # table cell
+HOLD_ALERT = (f"Hold while the score stays strong; sell if it falls below {FADE_BELOW:.0f} "
+              f"or {STOP_PCT:.0%} below the buy price.")                  # one Telegram line
 NEW_RULE_PLAN = (f"Hold while the score stays strong; sell if it falls below {FADE_BELOW:.0f} or the price "
                  f"falls {STOP_PCT:.0%} below the buy price. In past tests good picks were held about 3–4 months.")
 
@@ -73,6 +76,12 @@ def _num(x) -> Optional[float]:
     except (TypeError, ValueError):
         return None
     return v if v > 0 and v == v else None
+
+
+def hold_stop(entry) -> float:
+    """The hold-till-fade stop: STOP_PCT under the entry (0.0 when there is no entry)."""
+    e = _num(entry)
+    return round(e * (1 - STOP_PCT), 2) if e else 0.0
 
 
 def default_limit(ref_close: float) -> float:
@@ -237,7 +246,7 @@ def process_orders(today: Optional[_dt.date] = None,
                 _store.close_trade(tid, r.get("exit_price") or fill, r["exit_reason"], exit_time=ts)
                 counts["gapped"] += 1
             else:
-                sl, tp = (round(fill * (1 - STOP_PCT), 2), None) if new_rule else (o["sl"], o["tp"])
+                sl, tp = (hold_stop(fill), None) if new_rule else (o["sl"], o["tp"])
                 _store.open_trade(o["ticker"], fill, int(o["qty"]), sl, tp,
                                   reason=_reason(o, new_rule), account=acct, strategy=STRATEGY, timestamp=ts)
             counts["filled"] += 1

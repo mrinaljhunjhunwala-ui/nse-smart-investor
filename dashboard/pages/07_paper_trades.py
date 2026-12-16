@@ -527,8 +527,13 @@ with st.expander("➕ Open a New Paper Trade", expanded=True):
     # Input fields — keyed by ticker so they reset when stock changes
     _tk_key    = _form_ticker or "none"
     _def_price = _sugg["price"] or 100.0
-    _def_sl    = _sugg["sl"]    or round(_def_price * 0.97, 2)
-    _def_tp    = _sugg["tp"]    or round(_def_price * 1.06, 2)
+    # Owner, 17 Dec 2026: hold-till-fade defaults (stop 15% under the entry, no target).
+    # Hand trades are the owner's own: both stay editable.
+    import trading.watchlist_at_open as _wao_f
+    if not hasattr(_wao_f, "hold_stop"):     # an in-place redeploy can keep the old module
+        import importlib as _il_f
+        _wao_f = _il_f.reload(_wao_f)
+    _def_sl    = _wao_f.hold_stop(_def_price)
     _def_qty   = _sugg["qty_suggest"] or 10
 
     _pa, _pb, _pc, _pd = st.columns(4)
@@ -541,41 +546,28 @@ with st.expander("➕ Open a New Paper Trade", expanded=True):
         key=f"pt_price_{_tk_key}", format="%.2f",
     )
     _form_sl    = _pc.number_input(
-        "Stop-Loss (₹) — ATR-based", 0.01, 1e7, float(_def_sl),
+        "Stop-Loss (₹) — 15% below entry", 0.01, 1e7, float(_def_sl),
         key=f"pt_sl_{_tk_key}", format="%.2f",
-        help="Default = 1.5× ATR below live price.",
+        help="Default = 15% below the live price (the hold-till-fade rule). Type your own if you like.",
     )
     _form_tp    = _pd.number_input(
-        "Target (₹) — 2:1 R:R", 0.01, 1e7, float(_def_tp),
+        "Target (₹) — optional", 0.0, 1e7, 0.0,
         key=f"pt_tp_{_tk_key}", format="%.2f",
-        help="Default = 3× ATR above live price (2:1 R:R).",
+        help="0 = no target: hold while the score stays strong. Type a price to sell there.",
     )
 
-    # Live R:R summary
-    if _form_price > 0 and _form_sl < _form_price and _form_tp > _form_price:
+    # Live risk summary (no R:R gate since the 17 Dec hold-till-fade rule)
+    if _form_price > 0 and _form_sl < _form_price:
         _risk_ps  = _form_price - _form_sl
-        _rew_ps   = _form_tp   - _form_price
-        _rr_ratio = _rew_ps / _risk_ps if _risk_ps > 0 else 0
-        _cap_risk = _risk_ps * _form_qty
-        _cap_rew  = _rew_ps  * _form_qty
-        _rr_color = ("var(--bull)" if _rr_ratio >= 1.5
-                     else "var(--amber)" if _rr_ratio >= 1.0 else "var(--bear)")
         st.markdown(
             f'<div style="background:var(--sunken);padding:10px 16px;border-radius:8px;margin:8px 0">'
-            f'Risk/share: <b style="color:var(--bear)">₹{_risk_ps:.2f}</b> &nbsp;|&nbsp; '
-            f'Reward/share: <b style="color:var(--bull)">₹{_rew_ps:.2f}</b> &nbsp;|&nbsp; '
-            f'<span style="color:{_rr_color}"><b>R:R = {_rr_ratio:.1f}:1</b></span> &nbsp;|&nbsp; '
-            f'Max loss: <b style="color:var(--bear)">₹{_cap_risk:,.0f}</b> &nbsp;|&nbsp; '
-            f'Max gain: <b style="color:var(--bull)">₹{_cap_rew:,.0f}</b>'
+            f'Risk/share: <b style="color:var(--bear)">₹{_risk_ps:.2f}</b> '
+            f'({_risk_ps / _form_price * 100:.1f}% below entry) &nbsp;|&nbsp; '
+            f'Max loss: <b style="color:var(--bear)">₹{_risk_ps * _form_qty:,.0f}</b><br>'
+            f'<span style="font-size:12px;color:var(--ink-mid)">{html.escape(_wao_f.NEW_RULE_PLAN)}</span>'
             f'</div>',
             unsafe_allow_html=True,
         )
-        if _rr_ratio < 1.0:
-            st.error("⛔ R:R below 1:1 — you risk more than you can gain.")
-        elif _rr_ratio < 1.5:
-            st.warning("⚠️ R:R below 1.5:1 — minimum recommended is 1.5:1.")
-        else:
-            st.success(f"✅ Good R:R ({_rr_ratio:.1f}:1) — setup meets the minimum quality bar.")
 
     # FIX P7: key includes _tk_key so reason resets when ticker changes
     _form_reason = st.text_input(
@@ -589,19 +581,19 @@ with st.expander("➕ Open a New Paper Trade", expanded=True):
             st.error("Please select a stock first.")
         elif _form_sl >= _form_price:
             st.error("Stop-loss must be BELOW entry price.")
-        elif _form_tp <= _form_price:
-            st.error("Target must be ABOVE entry price.")
+        elif _form_tp and _form_tp <= _form_price:
+            st.error("Target must be ABOVE entry price (or 0 for no target).")
         else:
             _new_id = paper_open_trade(
                 _form_ticker, _form_price, int(_form_qty),
-                sl=_form_sl, tp=_form_tp, reason=_form_reason,
+                sl=_form_sl, tp=_form_tp or None, reason=_form_reason,
                 account=st.session_state.get("pt_account", "My Account"),
             )
             st.success(
                 f"✅ Paper trade #{_new_id} opened in "
                 f"**{st.session_state.get('pt_account','My Account')}**: "
                 f"**{int(_form_qty)} × {_form_ticker.replace('.NS','')}** @ ₹{_form_price:,.2f}  "
-                f"| SL ₹{_form_sl:,.2f} | Target ₹{_form_tp:,.2f}"
+                f"| SL ₹{_form_sl:,.2f}" + (f" | Target ₹{_form_tp:,.2f}" if _form_tp else " | no target")
             )
             # FIX MKT7: was a blanket st.cache_data.clear() (x7 sites in this
             # file) — wiped every other page's cached data too (Top Picks,

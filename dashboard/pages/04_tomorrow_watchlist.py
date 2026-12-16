@@ -289,16 +289,6 @@ def _conviction(score, bullish: bool = False) -> tuple:
     return "Watch only", "neutral"
 
 
-def _rr(item):
-    rr = _num(item.get("rr"))
-    if rr and rr > 0:
-        return rr
-    e, s, t = _num(item.get("entry")), _num(item.get("sl")), _num(item.get("tp"))
-    if e and s and t and abs(e - s) > 1e-9:
-        return abs(t - e) / abs(e - s)
-    return None
-
-
 def _setup_name(signal_type: str) -> str:
     """'🚀 Breakout setup' → 'Breakout setup' (emoji stays out of the table)."""
     s = str(signal_type or "").strip()
@@ -656,7 +646,7 @@ def _render_at_open() -> None:
     from trading import watchlist_at_open as _wao
 
     # Same guard as trade_utils._order_for_open: Cloud can keep a pre-#432 module.
-    if not hasattr(_wao, "lapsed_orders") or not hasattr(_wao, "default_limit"):
+    if not all(hasattr(_wao, a) for a in ("lapsed_orders", "default_limit", "hold_stop")):
         import importlib
         _wao = importlib.reload(_wao)
 
@@ -675,10 +665,12 @@ def _render_at_open() -> None:
                     unsafe_allow_html=True)
         st.markdown(signal_table(
             [("Ticker", "l"), ("Account", "l"), ("Qty", "r"), ("Logged close", "r"),
-             ("Limit", "r"), ("Stop", "r"), ("Target", "r"), ("Trades on", "l")],
+             ("Limit", "r"), ("Plan", "l"), ("Trades on", "l")],
             [[f"<b>{_sym(o.get('ticker'))}</b>", html.escape(str(o.get("account"))), str(o.get("qty")),
               _px(o.get("ref_close")), _px(o.get("limit")) if o.get("limit") else "open price",
-              _px(o.get("sl")), _px(o.get("tp")),
+              f"Stop 15% under the fill · {html.escape(_wao.HOLD_SHORT.lower())}"
+              if _wao.fill_day_of(o["logged_date"]) >= _wao.NEW_RULE_FROM else
+              f"Stop {_px(o.get('sl'))} · target {_px(o.get('tp'))}",
               html.escape(str(_wao.fill_day_of(o["logged_date"])))]
              for o in _pending]), unsafe_allow_html=True)
 
@@ -750,24 +742,39 @@ def _card_bg(tok: str) -> str:
 
 _BG = {"breakout": _card_bg("bull"), "breakdown": _card_bg("bear"), "reversal": _card_bg("violet")}
 
-_TABLE_COLS = [("#", "l"), ("Ticker", "l"), ("Entry", "r"), ("Stop", "r"), ("Target", "r"),
-               ("R:R", "r"), ("Score", "r"), ("Conviction", "l"), ("Setup", "l")]
+_TABLE_COLS = [("#", "l"), ("Ticker", "l"), ("Entry", "r"), ("Stop", "r"), ("Plan", "l"),
+               ("Score", "r"), ("Conviction", "l"), ("Setup", "l")]
+
+
+def _hold():
+    """trading.watchlist_at_open (the hold-till-fade rule, owner 17 Dec 2026), reloaded if
+    Cloud's in-place redeploy kept a module from before it."""
+    from trading import watchlist_at_open as _w
+    if not hasattr(_w, "hold_stop"):
+        import importlib
+        _w = importlib.reload(_w)
+    return _w
+
+
+def _stop_of(it: dict, bull: bool):
+    """Buy setups use the hold-till-fade stop (15% under the entry); down-calls keep theirs."""
+    return _hold().hold_stop(it.get("entry")) if bull else it.get("sl")
 
 
 def _table_row(rank: int, it: dict, kind: str) -> list:
     _s = _sym(it.get("ticker"))
     _name = html.escape(get_display_name(str(it.get("ticker", ""))))
     _co = f'<span class="co">{_name}</span>' if _name and _name != _s else ""
-    _rr_v = _rr(it)
-    _conv, _conv_tone = _conviction(it.get("score"), _is_bullish_item(it, kind))
+    _bull = _is_bullish_item(it, kind)
+    _conv, _conv_tone = _conviction(it.get("score"), _bull)
     _hz = str(it.get("horizon") or "").split(" (")[0]
     if _hz.lower().startswith("watch only"):   # the conviction pill already says so
         _hz = ""
     return [
         rank_chip(rank),
         f'<span class="sym">{_s}</span>{_co}{_news_badge(it.get("ticker"))}',  # noqa: html
-        _px(it.get("entry")), _px(it.get("sl")), _px(it.get("tp")),
-        f"1 : {_rr_v:.1f}" if _rr_v else "–",
+        _px(it.get("entry")), _px(_stop_of(it, _bull)),
+        html.escape(_hold().HOLD_SHORT) if _bull else "Down-call: no buy",
         f"{_num(it.get('score')) or 0:.0f}",
         chip_pill(_conv, _conv_tone),
         chip_tag(html.escape(_setup_name(it.get("signal_type", "")))) + (chip_tag(html.escape(_hz)) if _hz else ""),
@@ -784,6 +791,7 @@ def _render_detail(it: dict, rank: int, kind: str, key_prefix: str) -> None:
     _show_levels = _entry > 0 and _sl > 0 and _tp > 0
     _bull = _is_bullish_item(it, kind)
     _orders_ok = _show_levels and _can_order(it, kind) and not _TW_TRADED
+    _stop = _stop_of(it, _bull) or 0
 
     _headline_full = it.get("headline", "")
     # FIX W2: card display copy gets an honest ellipsis if truncated;
@@ -819,6 +827,9 @@ def _render_detail(it: dict, rank: int, kind: str, key_prefix: str) -> None:
         f'{it["signal_type"]} · key level {it["key_level"]}</div>'
         f'<div style="font-size:12px;color:var(--ink-mid);margin-top:2px">{html.escape(_headline_card)}</div>'
         + (
+            f'<div style="font-size:11px;color:var(--azure);margin-top:2px">⏱ '
+            f'{html.escape(_hold().NEW_RULE_PLAN)}</div>'
+            if _bull else
             f'<div style="font-size:11px;color:var(--dim);margin-top:2px">'
             f'⏳ {_horizon}' + (f' · fresh until {_valid_until}' if _valid_until else '')
             + '</div>'
@@ -827,9 +838,9 @@ def _render_detail(it: dict, rank: int, kind: str, key_prefix: str) -> None:
         + (
             f'<div class="t-value-sm" style="margin-top:5px;color:var(--ink)">'
             f'<span class="t-label">Entry</span> ₹{_entry:,.2f} · '
-            f'<span class="t-label">Stop</span> <span style="color:var(--bear)">₹{_sl:,.2f}</span> · '
-            + (f'<span class="t-label">Target</span> <span style="color:var(--bull)">₹{_tp:,.2f}</span>'
-               if _bull else
+            f'<span class="t-label">Stop</span> <span style="color:var(--bear)">₹{_stop:,.2f}</span>'
+            + (' (15% below)' if _bull else ' · ')
+            + ('' if _bull else
                '<span class="t-label">Down-call: no buy target</span>')
             + '</div>'
             if _show_levels else ""
@@ -841,8 +852,10 @@ def _render_detail(it: dict, rank: int, kind: str, key_prefix: str) -> None:
         # FIX W2: full headline (not truncated) for the stored trade reason.
         _btn_col1, _btn_col2 = st.columns([1, 1])
         with _btn_col1:
+            # _tp stays the internal ATR level: an order for the open still needs one, and
+            # fills from 18 Dec drop it (trading/watchlist_at_open.NEW_RULE_FROM).
             _paper_trade_popover(
-                it["ticker"], _entry, _sl, _tp,
+                it["ticker"], _entry, _stop, _tp,
                 reason=f"Tomorrow Watch ({it['signal_type']}): {_headline_full}",
                 key=f"{key_prefix}_{it['ticker']}",
                 label=f"📌 Paper Trade {_lbl}",
