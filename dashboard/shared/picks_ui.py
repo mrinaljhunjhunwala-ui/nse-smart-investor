@@ -15,7 +15,7 @@ import streamlit as st
 SCORE_BARS = (("Technical", 40), ("Momentum", 25), ("Volume", 15), ("Sentiment", 10))
 
 
-def pick_pointers(pick: dict) -> list[tuple[str, str]]:
+def pick_pointers(pick: dict, hold: bool = False) -> list[tuple[str, str]]:
     """Turn the component-score breakdown into human-readable (emoji, text) bullets.
 
     SH2 · no candlestick "confirmation" bullet. The pattern component was
@@ -49,13 +49,21 @@ def pick_pointers(pick: dict) -> list[tuple[str, str]]:
     elif v < 6:
         pts.append(("⚠️", "Below-average volume — move needs confirmation"))
 
-    if pick.get("entry"):
+    if pick.get("entry") and hold:
+        # Owner, 17 Dec 2026: buy picks follow hold-till-fade (15% stop, no target / R:R)
+        from trading import watchlist_at_open as _w
+        if not hasattr(_w, "hold_stop"):   # Cloud's in-place redeploy can keep the old module
+            import importlib
+            _w = importlib.reload(_w)
+        pts.append(("🎯", f"Plan: entry ₹{pick['entry']:,.0f}, stop ₹{_w.hold_stop(pick['entry']):,.0f} "
+                          f"(15% below); {_w.HOLD_SHORT.lower()}"))
+    elif pick.get("entry"):
         pts.append(("🎯", f"Risk:Reward {pick.get('rr', 0):.1f}:1 — entry ₹{pick['entry']:,.0f}, "
                           f"stop ₹{pick['sl']:,.0f}, target ₹{pick['tp']:,.0f}"))
     return pts
 
 
-def render_pick_analysis(pick: dict, key_prefix: str):
+def render_pick_analysis(pick: dict, key_prefix: str, hold: bool = False):
     """Render reason pointers (always visible) + an always-visible "Open full
     analysis" button + a collapsed Deep Dive expander (narrative + score
     bars) for one pick.
@@ -70,7 +78,7 @@ def render_pick_analysis(pick: dict, key_prefix: str):
 
     pts_html = "".join(
         f'<div style="font-size:12px;color:#cfd6e6;margin:1px 0">{e}&nbsp;{txt}</div>'
-        for e, txt in pick_pointers(pick))
+        for e, txt in pick_pointers(pick, hold))
     st.markdown(f'<div style="margin:-2px 0 4px 2px">{pts_html}</div>', unsafe_allow_html=True)
 
     # DT1 + DT2 · source + freshness attribution on each pick. The scan

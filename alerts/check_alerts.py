@@ -102,8 +102,10 @@ def _has_stop(stop) -> bool:
         return False
 
 
-def _stock_line(word: str, symbol, price=None, stop=None, target=None, extra: str = "") -> str:
+def _stock_line(word: str, symbol, price=None, stop=None, target=None, extra: str = "",
+                hold: bool = False) -> str:
     """'BUY  <b>SYM</b>  ₹price · stop ₹x · target ₹y' — missing parts dropped.
+    hold=True: the hold-till-fade stop, 'stop ₹x (15% below)' (owner, 17 Dec 2026).
 
     A BUY / STRONG BUY never goes out without a stop (CLAUDE.md rule 1, audit
     2026-11-25 F5): with no usable stop the line reads WATCH with a short
@@ -116,7 +118,7 @@ def _stock_line(word: str, symbol, price=None, stop=None, target=None, extra: st
     parts = [f"{word}  <b>{_h(symbol)}</b>"]
     head = f"{_rs(price)}" if price not in (None, "") else ""
     tail = [s for s in (head,
-                        f"stop {_rs(stop)}" if stop not in (None, "", 0) else "",
+                        f"stop {_rs(stop)}" + (" (15% below)" if hold else "") if stop not in (None, "", 0) else "",
                         f"target {_rs(target)}" if target not in (None, "", 0) else "",
                         extra) if s]
     return parts[0] + ("  " + " · ".join(tail) if tail else "")
@@ -785,13 +787,25 @@ def check_opening_update(state: dict, today: str, now: datetime.datetime | None 
     return 0
 
 
-def _pick_stop(b: dict) -> float:
-    """The stop the app shows for this pick (the scan's ``sl``, the same field the
-    Command Centre / Top Picks cards print), 0.0 when it has none."""
-    try:
-        return float(b.get("sl") or b.get("stop_loss") or b.get("stop") or 0)
-    except (TypeError, ValueError):
-        return 0.0
+def _pick_stop(b: dict, price=None) -> float:
+    """The stop the app shows for this BUY pick: since 17 Dec 2026 the hold-till-fade stop,
+    15% under the pick's price (the Top Picks card does the same), 0.0 with no price."""
+    from trading.watchlist_at_open import hold_stop
+    return hold_stop(price if price is not None else
+                     (b.get("price") or b.get("last_price") or b.get("current_price") or b.get("entry")))
+
+
+def _shown_stop(word: str, b: dict, price=None):
+    """(stop, hold): a BUY / STRONG BUY shows the 15% hold stop; WATCH (not a buy) shows none."""
+    if word in ("BUY", "STRONG BUY"):
+        return _pick_stop(b, price), True
+    return None, False
+
+
+def _with_hold_line(lines: list, max_lines: int = 15) -> list:
+    """The hold-till-fade plan as one line above the footer, while the message stays in 15 lines."""
+    from trading.watchlist_at_open import HOLD_ALERT
+    return lines[:-1] + [HOLD_ALERT, lines[-1]] if len(lines) < max_lines else lines
 
 
 def _stop_hit_alert(state: dict, today: str, b: dict, base: str, price: float) -> int:
@@ -899,14 +913,13 @@ def _regime_note() -> str:
     return _MARKET_DOWN if lbl and str(lbl).lower() in _BEAR_REGIMES else ""
 
 
-_WIDE_STOP_PCT = 8.0  # a stop further than this gets a position-size hint on the BUY line
 _CHASE_PCT = 2.0     # a delivery entry is fine up to this far above the call price
 
 
 def _plan_bits(b: dict, price=None) -> list:
-    """The trade plan behind a BUY line (owner, 17 Nov: alerts must say what to do):
-    risk to the stop and reward to the target in %, the holding period, and the price
-    above which the entry is no longer the one the call was made at."""
+    """The trade plan behind a BUY line (owner, 17 Nov: alerts must say what to do): how long
+    to hold (hold-till-fade since 17 Dec 2026: no target, no R:R), the price above which the
+    entry is no longer the one the call was made at, and the size a wide stop calls for."""
     def num(x):
         try:
             v = float(x)
@@ -914,18 +927,9 @@ def _plan_bits(b: dict, price=None) -> list:
         except (TypeError, ValueError):
             return None
     p = num(price if price is not None else (b.get("price") or b.get("last_price")))
-    sl = num(b.get("sl") or b.get("stop_loss") or b.get("stop"))
-    tp = num(b.get("tp") or b.get("target"))
-    bits = []
-    if p and sl and tp:
-        bits.append(f"risk {(sl / p - 1) * 100:+.1f}% / reward {(tp / p - 1) * 100:+.1f}%")
-    hz = str(b.get("horizon") or "").strip()
-    bits.append(f"hold {hz.split('(')[-1].rstrip(')') if '(' in hz else '2–6 weeks'}")
+    bits = ["hold till score below 40"]
     if p:
         bits.append(f"skip above {_rs(round(p * (1 + _CHASE_PCT / 100), 2))}")
-    if p and sl and (1 - sl / p) * 100 > _WIDE_STOP_PCT:
-        # 18 Nov review: stops 10-16% away; same rupee risk means a smaller trade.
-        bits.append(f"wide stop: 1% risk = {100 / ((1 - sl / p) * 100):.1f}% of capital")
     return bits
 
 
@@ -933,7 +937,7 @@ def _verdict_pick_lines(verdict: str, b: dict, *, reason: bool = True) -> list:
     """'STRONG BUY  <b>PNB</b>  ₹118.40 · stop ₹112.10 · target ₹131.00' + optional reason line."""
     price = b.get("price")
     line = _stock_line(verdict_display_label(verdict), _base_symbol(b.get("ticker")),
-                       price if isinstance(price, (int, float)) else None, _pick_stop(b) or None, b.get("tp"))
+                       price if isinstance(price, (int, float)) else None, _pick_stop(b) or None, hold=True)
     sector = (b.get("sector") or "").strip()
     why = " · ".join(x for x in (_h(sector[:30]) if sector else "", f"score {b.get('score')}/90") if x)
     if not reason:
@@ -946,7 +950,7 @@ def _format_verdict_alert(verdict: str, b: dict, fv, regime: str, gen_at) -> lis
     if regime:
         lines.append(_h(regime))
     lines.append(_FOOTER)
-    return lines
+    return _with_hold_line(lines)
 
 
 def check_verdict_alerts(state: dict, today: str) -> int:
@@ -1129,7 +1133,7 @@ def _format_verdict_batch(batch: list, regime: str, gen_at, earlier: dict | None
             at = f" at {_rs(px)}" if isinstance(px, (int, float)) and px > 0 else ""
             lines.append(f"   ↻ repeat: BUY call on {when}{at}, not a new signal")
     lines.append(_FOOTER)
-    return lines
+    return _with_hold_line(lines)
 
 
 def check_picks_recap(state: dict, today: str, now: datetime.datetime | None = None) -> int:
@@ -1438,16 +1442,15 @@ def _digest_lines(buys: list, gen_at, max_picks: int, header: "str | None" = Non
     for b in shown:
         price = b.get("price") or b.get("last_price") or b.get("current_price")
         price = price if isinstance(price, (int, float)) else None
-        stop  = b.get("stop_loss") or b.get("stop") or b.get("sl")
-        tgt   = b.get("target") or b.get("tp")
         sec   = _h(str(b.get("sector", "") or "").strip()[:30])
         tk    = _base_symbol(b.get("ticker", "?"))
         v = _verdict_of(b)
         word = (verdict_display_label(v[0]) if v
                 else action_display_label(str(b.get("action", "")).replace("_", " ")))
-        line = _stock_line(word, tk, price, stop, tgt)
+        stop, hold = _shown_stop(word, b, price)
+        line = _stock_line(word, tk, price, stop, hold=hold)
         lines.append(line)
-        plan = [_h(x) for x in _plan_bits(b, price)] if _NO_STOP_NOTE not in line else []
+        plan = [_h(x) for x in _plan_bits(b, price)] if hold and _NO_STOP_NOTE not in line else []
         lines.append("   " + " · ".join(x for x in (sec, f"score {b.get('score', 0)}/90", *plan) if x))
 
     # BUY / STRONG BUY verdicts further down the scan than the top max_picks
@@ -1468,7 +1471,7 @@ def _digest_lines(buys: list, gen_at, max_picks: int, header: "str | None" = Non
             used += len(_plain(item)) + 3
         lines.append("Also BUY further down (★ strong): " + " · ".join(names))
     lines.append(_FOOTER)
-    return lines
+    return _with_hold_line(lines)
 
 
 def check_delivery_digest(state: dict, today: str, *, max_picks: int = 5) -> int:
@@ -2004,16 +2007,19 @@ def _tomorrow_row(p: dict, word: str) -> str:
     no stop reads WATCH with a 'no stop available' note (audit F5)."""
     sym = _base_symbol(p.get("ticker"))
     ref = p.get("entry")
+    stop = p.get("sl")
     if word == "BUY":
         lead = f"above {_rs(ref)}" if ref else ""
-        if not _has_stop(p.get("sl")):
+        stop = _pick_stop(p, ref)
+        if not _has_stop(stop):
             _log.warning("tomorrow-watchlist BUY %s has no stop: sent as WATCH", sym)
             word, lead = "WATCH", ", ".join(x for x in (lead, _NO_STOP_NOTE) if x)
     elif word == "SELL":
         lead = f"below {_rs(ref)}" if ref else ""
     else:
         lead = "— bounce setup"
-    tail = [x for x in (f"stop {_rs(p['sl'])}" if p.get("sl") else "", f"score {p.get('score')}/90") if x]
+    tail = [x for x in (f"stop {_rs(stop)}" + (" (15% below)" if word == "BUY" else "") if stop else "",
+                        f"score {p.get('score')}/90") if x]
     return f"{word}  <b>{_h(sym)}</b>  " + " · ".join([lead] + tail if lead else tail)
 
 
@@ -2034,7 +2040,7 @@ def tomorrow_watchlist_lines(data: dict, gen_at, *, top_n: int = 5) -> list:
         lines.append(title)
         lines += [_tomorrow_row(p, word) for p in items[:top_n]]
     lines.append(_FOOTER)
-    return lines
+    return _with_hold_line(lines)
 
 
 def check_weekly_scorecard(state: dict, today: str, now: datetime.datetime | None = None) -> int:
@@ -2240,10 +2246,10 @@ def check_weekly_digest(state: dict, today: str) -> int:
         for b in buys[:5]:
             act = action_display_label(str(b.get("action", "")).replace("_", " "))
             price = b.get("price") or b.get("last_price")
-            lines.append(_stock_line(act, _base_symbol(b.get("ticker", "?")),
-                                     price if isinstance(price, (int, float)) else None,
-                                     b.get("stop_loss") or b.get("stop") or b.get("sl"),
-                                     extra=f"score {b.get('score', 0)}/90"))
+            _px = price if isinstance(price, (int, float)) else None
+            _stop, _hold = _shown_stop(act, b, _px)
+            lines.append(_stock_line(act, _base_symbol(b.get("ticker", "?")), _px, _stop,
+                                     extra=f"score {b.get('score', 0)}/90", hold=_hold))
     else:
         lines.append("No top-picks snapshot this week.")
 

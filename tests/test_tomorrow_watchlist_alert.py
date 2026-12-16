@@ -29,8 +29,9 @@ def test_sends_top_names_once_per_day(monkeypatch):
     _assert_descriptive(msg)
     assert "B4" in msg and "B5" not in msg          # top 5 only
     # Same word as the app (audit F2): a breakout under 70 still reads BUY, with its stop
-    assert "BUY  <b>B0</b>  above ₹100.00 · stop ₹94.00 · score 70/90" in msg
-    assert "BUY  <b>B1</b>  above ₹100.00 · stop ₹94.00 · score 69/90" in msg
+    assert "BUY  <b>B0</b>  above ₹100.00 · stop ₹85.00 (15% below) · score 70/90" in msg
+    assert "BUY  <b>B1</b>  above ₹100.00 · stop ₹85.00 (15% below) · score 69/90" in msg
+    assert "Hold while the score stays strong; sell if it falls below 40 or 15% below the buy price." in msg
     assert "WATCH  <b>M&amp;M</b>  — bounce setup" in msg
     assert "M&amp;M" in msg and "ZZZ" not in msg     # escaped; breakdown not listed
     assert ca.check_tomorrow_watchlist(state, "2026-11-06") == 0
@@ -81,5 +82,6 @@ def test_alerts_have_no_separate_watch_floor():
 
 
 def test_breakout_buy_with_no_stop_reads_watch():
-    row = ca._tomorrow_row({"ticker": "NOSL.NS", "entry": 100.0, "sl": None, "score": 72}, "BUY")
+    # the 15% stop comes from the entry, so only a breakout with no entry has none
+    row = ca._tomorrow_row({"ticker": "NOSL.NS", "entry": None, "sl": None, "score": 72}, "BUY")
     assert row.startswith("WATCH  <b>NOSL</b>") and "no stop available" in row and "BUY" not in row

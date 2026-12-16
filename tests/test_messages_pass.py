@@ -34,21 +34,25 @@ def test_buy_line_carries_the_plan():
          "sector": "Hospitality", "horizon": "Positional (2–4 weeks)"}
     lines = CA._verdict_pick_lines("STRONG BUY", b)
     assert len(lines) == 2
-    assert "risk -16.2% / reward +43.1%" in lines[1] and "hold 2–4 weeks" in lines[1]
-    assert "skip above ₹85.74" in lines[1]
-    assert "hold 2–6 weeks" in " ".join(CA._plan_bits({"price": 100}))     # no horizon on the pick
+    # Hold till fade since 17 Dec 2026: a 15% stop, no target, no risk/reward
+    assert lines[0].endswith("₹84.06 · stop ₹71.45 (15% below)") and "target" not in lines[0]
+    assert "hold till score below 40" in lines[1] and "skip above ₹85.74" in lines[1]
+    assert "reward" not in lines[1]
 
 
 def test_digest_lines_carry_the_plan_but_no_stop_names_do_not():
     """Every BUY line carries its plan (no 70-point floor since audit F2); a BUY
-    with no stop reads WATCH and gets no trade plan (audit F5)."""
+    with no stop reads WATCH and gets no trade plan (audit F5). Since 17 Dec 2026 the stop
+    is 15% under the pick's price, so only a pick with no price has none."""
     import alerts.check_alerts as CA
     buys = [{"ticker": "AAA.NS", "price": 100, "sl": 95, "tp": 110, "score": 78, "sector": "IT",
              "action": "STRONG BUY"},
-            {"ticker": "BBB.NS", "price": 50, "sl": None, "tp": 56, "score": 60, "sector": "IT", "action": "BUY"}]
+            {"ticker": "BBB.NS", "price": None, "sl": None, "tp": 56, "score": 60, "sector": "IT", "action": "BUY"}]
     text = "\n".join(CA._digest_lines(buys, "2026-11-17T03:13:00+00:00", 5))
     a, b = text.split("BBB")[0], text.split("BBB")[1]
-    assert "risk -5.0% / reward +10.0%" in a and "skip above" not in b and "no stop available" in b
+    assert "stop ₹85.00 (15% below)" in a and "hold till score below 40" in a and "target" not in a
+    assert "skip above" not in b and "no stop available" in b
+    assert "Hold while the score stays strong" in text
 
 
 def test_recap_left_the_15_minute_run():
@@ -62,15 +66,6 @@ def test_radar_says_what_to_do():
     assert "don't chase +6.2%" in radar_action({"pct": 6.2, "watchlist": ("Breakout", 4, 1)})
     assert radar_action({"pct": 9.0, "held": True}).startswith("you hold it")
     assert radar_action({"pct": 9.0, "paper": True}).startswith("open paper trade")
-
-
-def test_wide_stop_gets_a_sizing_hint():
-    """18 Nov review: stops ran 10-16% away (AARTIPHARM -13.0%, DELTACORP -16.2%). With the same
-    rupee risk such a trade must be smaller; the line says how much."""
-    import alerts.check_alerts as CA
-    wide = " · ".join(CA._plan_bits({"price": 100, "sl": 87, "tp": 137}))
-    assert "wide stop: 1% risk = 7.7% of capital" in wide
-    assert "wide stop" not in " · ".join(CA._plan_bits({"price": 100, "sl": 94, "tp": 115}))
 
 
 def test_repeat_buy_call_names_the_earlier_call():

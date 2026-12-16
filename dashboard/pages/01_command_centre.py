@@ -346,9 +346,9 @@ from dashboard.shared.pick_freshness import (
 )
 import importlib as _cc_il  # noqa: E402
 import trading.watchlist_at_open as _cc_wao  # noqa: E402
-if not hasattr(_cc_wao, "NEW_RULE_PLAN"):   # Cloud's in-place redeploy can keep the old module
+if not hasattr(_cc_wao, "hold_stop"):   # Cloud's in-place redeploy can keep the old module
     _cc_wao = _cc_il.reload(_cc_wao)
-_HOLD_PLAN, _HOLD_STOP_PCT = _cc_wao.NEW_RULE_PLAN, _cc_wao.STOP_PCT
+_HOLD_PLAN = _cc_wao.NEW_RULE_PLAN
 
 
 _CARD_GRADES = ("A+", "A", "B")  # pick cards badge only the top three grades
@@ -803,7 +803,7 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
 
             # Owner, 17 Dec 2026: the hold-till-fade rule that won the Dec 2026 face-off replaces
             # the ATR stop / target / R:R / countdown plan on this card (the score is unchanged).
-            _b_hold_sl = round(_b_lvl["entry"] * (1 - _HOLD_STOP_PCT), 2) if _b_lvl["entry"] else 0.0
+            _b_hold_sl = _cc_wao.hold_stop(_b_lvl["entry"])
 
             # Freshness stamps — score time and live-price time
             _b_scored_at = st.session_state.get(f"{_PICKS_KEY}_ts")
@@ -855,7 +855,7 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
                     key=f"cc_pick_{_b['ticker']}",
                     label=f"📌 Paper Trade {_bl}",
                 )
-            render_pick_analysis(_b, key_prefix=f"cc_buy_{_b['ticker']}")
+            render_pick_analysis(_b, key_prefix=f"cc_buy_{_b['ticker']}", hold=True)
     with _pk_sell:
         st.markdown(
             '<div class="t-h2" style="margin:8px 0 6px 0">'

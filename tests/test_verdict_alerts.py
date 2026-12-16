@@ -36,7 +36,9 @@ def test_sends_buy_and_strong_buy_once_per_day(monkeypatch):
     assert len(sent) == 1                                      # one message per run
     msg = sent[0]
     assert "2 new BUY calls</b>" in msg and "Model output, not a guarantee." in msg
-    assert "STRONG BUY  <b>AAA</b>  ₹100.00 · stop ₹95.00 · target ₹110.00" in msg
+    # hold till fade (17 Dec 2026): a 15% stop, no target; the plan line once above the footer
+    assert "STRONG BUY  <b>AAA</b>  ₹100.00 · stop ₹85.00 (15% below)\n" in msg and "target" not in msg
+    assert "Hold while the score stays strong; sell if it falls below 40 or 15% below the buy price." in msg
     assert "BUY  <b>BBB</b>" in msg and "Market: downtrend — smaller size" in msg
     assert msg.index("AAA") < msg.index("BBB") and "CCC" not in msg   # strongest first
     assert ca.check_verdict_alerts(state, "2026-10-02") == 0   # deduped
@@ -86,7 +88,8 @@ def test_digest_shows_sl_tp_and_escapes_html(monkeypatch):
     monkeypatch.setattr(ca, "_verdict_of", lambda b: ("WATCH", 60))
     assert ca.check_delivery_digest({}, "2026-10-02") == 1
     assert "J&amp;KBANK" in sent[0] and "J&KBANK" not in sent[0]
-    assert "WATCH  <b>J&amp;KBANK</b>  ₹100.00 · stop ₹95.00 · target ₹110.00" in sent[0]
+    # WATCH is not a buy: no stop, no target, no hold plan on its line
+    assert "WATCH  <b>J&amp;KBANK</b>  ₹100.00\n" in sent[0] and "stop" not in sent[0]
 
 
 def test_test_digest_ignores_staleness_and_saves_nothing(monkeypatch):
@@ -109,18 +112,18 @@ def test_digest_67_score_reads_the_app_word(monkeypatch):
     msg = sent[0]
     _assert_descriptive(msg)
     assert "WATCH, not BUY" not in msg
-    assert "BUY  <b>MID</b>  ₹100.00 · stop ₹95.00 · target ₹110.00" in msg
+    assert "BUY  <b>MID</b>  ₹100.00 · stop ₹85.00 (15% below)\n" in msg and "target" not in msg
 
 
 def test_digest_buy_without_stop_goes_out_as_watch(monkeypatch):
     """Audit F5: never a BUY without a stop; no stop at all -> WATCH + note."""
-    buys = [dict(_pick("NOSL.NS", 75, "BUY"), sl=None)]
+    buys = [dict(_pick("NOSL.NS", 75, "BUY"), sl=None, price=None)]   # 15% stop needs a price
     sent = _setup(monkeypatch, buys, {"NOSL.NS": "BUY"})
     monkeypatch.setattr(ca, "_verdict_of", lambda b: ("BUY", 80))
     assert ca.check_delivery_digest({}, "2026-10-02") == 1
     head = next(ln for ln in sent[0].splitlines() if "NOSL</b>" in ln)
     assert head.startswith("WATCH  <b>NOSL</b>") and "no stop available" in head
-    assert "BUY  <b>NOSL" not in sent[0] and "risk " not in sent[0]
+    assert "BUY  <b>NOSL" not in sent[0] and "hold till score" not in sent[0]
 
 
 def test_stock_line_never_prints_a_buy_without_a_stop():
@@ -133,19 +136,20 @@ def test_stock_line_never_prints_a_buy_without_a_stop():
     assert ca._stock_line("SELL", "AAA", 100.0) == "SELL  <b>AAA</b>  ₹100.00"   # non-BUY untouched
 
 
-def test_verdict_alert_uses_the_app_stop_field(monkeypatch):
-    """The stop comes from the same snapshot field the pick card shows (sl, else stop_loss)."""
+def test_verdict_alert_uses_the_app_stop(monkeypatch):
+    """The stop is the one the pick card shows: since 17 Dec 2026, 15% under the pick's price,
+    whatever ATR stop the scan saved (sl / stop_loss)."""
     b = dict(_pick("ALT.NS", 75, "BUY"), sl=None, stop_loss=93.0)
     sent = _setup(monkeypatch, [b], {"ALT.NS": "BUY"})
     assert ca.check_verdict_alerts({}, "2026-10-02") == 1
-    assert "BUY  <b>ALT</b>  ₹100.00 · stop ₹93.00" in sent[0]
+    assert "BUY  <b>ALT</b>  ₹100.00 · stop ₹85.00 (15% below)" in sent[0] and "93.00" not in sent[0]
 
 
 def test_digest_uses_the_verdict_word_and_one_footer(monkeypatch):
     sent = _setup(monkeypatch, [_pick("BBB.NS", 72, "BUY")], {"BBB.NS": "BUY"})
     monkeypatch.setattr(ca, "_verdict_of", lambda b: ("STRONG BUY", 79))
     ca.check_delivery_digest({}, "2026-10-02")
-    assert "STRONG BUY  <b>BBB</b>  ₹100.00 · stop ₹95.00" in sent[0]
+    assert "STRONG BUY  <b>BBB</b>  ₹100.00 · stop ₹85.00 (15% below)" in sent[0]
     assert sent[0].splitlines()[-1] == ca._FOOTER and "(79)" not in sent[0]
 
 
