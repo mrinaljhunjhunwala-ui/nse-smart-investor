@@ -1045,7 +1045,7 @@ def _order_for_open(ticker, ref, sl, tp, reason, key, account, msg_key) -> None:
     # Cloud's in-place redeploy only reloads dashboard/ modules, so an older
     # trading.watchlist_at_open (pre-#432, no default_limit) can stay in
     # sys.modules; the AttributeError stopped the page inside the first tab.
-    if not hasattr(_wao, "NEW_RULE_PLAN"):
+    if not all(hasattr(_wao, a) for a in ("default_limit", "NEW_RULE_PLAN")):
         import importlib
         _wao = importlib.reload(_wao)
 
