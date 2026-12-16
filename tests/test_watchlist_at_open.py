@@ -233,6 +233,6 @@ def test_source_split_scores_app_picks_apart_from_manual():
         {"ticker": "D.NS", "strategy": "Manual", "price": 50, "status": "OPEN", "exit_price": None},
     ])
     s = source_split(t, {"A.NS": 110})          # D has no price: left out of the average
-    assert s["App picks"] == {"n": 2, "closed": 1, "wins": 0, "avg_pct": 0.0}
+    assert s[wao.LABEL_OLD_RULE] == {"n": 2, "closed": 1, "wins": 0, "avg_pct": 0.0}
     assert s["My picks"] == {"n": 2, "closed": 1, "wins": 1, "avg_pct": 20.0}
     assert source_split(pd.DataFrame(), {}) == {}

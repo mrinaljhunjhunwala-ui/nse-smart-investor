@@ -18,6 +18,12 @@ closed, it becomes a pending order here instead of filling at the last close:
      An order without a limit (placed before limits existed) buys at the Open.
   3. trade_utils.reconcile_paper_exits closes later stop / target hits from daily bars.
 
+Hold till fade (owner, 17 Dec 2026): orders that fill from NEW_RULE_FROM on ignore the pick's
+stop and target. They get a stop 15% under the price paid, no target, and fade_exits sells them
+on the rule that won the Dec 2026 score face-off ("current score, fade + 15% stop"): the 0-90
+score below FADE_BELOW or a downtrend (Lab trend stage 4), checked on the week's last session,
+and MAX_SESSIONS at most. App picks filled earlier keep their old plan and run out.
+
 Only orders the owner places are traded; every pick is already graded in the verdict ledger
 (Verdict Calibration), which stays on the logged close. Stops and targets stay at the levels
 the pick was logged with (as a bracket order would). Nothing here sends a message.
@@ -44,6 +50,16 @@ LIMIT_BUFFER = 0.005             # default limit = logged close + 0.5%
 LAPSED_KEY = "tw_open_orders_lapsed"
 LAPSED_KEEP = 50
 LAPSE_AFTER_DAYS = 7           # no bar for the fill day this long after it → lapse
+
+NEW_RULE_FROM = _dt.date(2026, 12, 18)   # first fill day under hold-till-fade (approved 17 Dec)
+STOP_PCT = 0.15
+FADE_BELOW = 40.0
+MAX_SESSIONS = 120
+FADE_KEY = "tw_fade_checked"           # {"session": iso date, "ids": [trade ids checked that session]}
+LABEL_OLD_RULE = "App picks, old rule (winding down)"
+LABEL_NEW_RULE = "App picks (new rule from 17 Dec)"
+NEW_RULE_PLAN = (f"Hold while the score stays strong; sell if it falls below {FADE_BELOW:.0f} or the price "
+                 f"falls {STOP_PCT:.0%} below the buy price. In past tests good picks were held about 3–4 months.")
 
 REASON_GAP_STOP = "Opened at or below the stop: bought at the open, sold straight away"
 REASON_GAP_TARGET = "Opened at or above the target: bought at the open, sold straight away"
@@ -147,11 +163,13 @@ def fill_order(order: dict, bars: Optional[pd.DataFrame], today: _dt.date) -> di
     return {"status": "pending"}
 
 
-def _reason(order: dict) -> str:
+def _reason(order: dict, new_rule: bool = False) -> str:
     lim = f"; limit ₹{order['limit']:,.2f}" if order.get("limit") else ""
+    plan = (f"plan: stop {STOP_PCT:.0%} under the fill, sell when the score falls below {FADE_BELOW:.0f} "
+            f"or the trend turns down" if new_rule else
+            f"plan stop ₹{order['sl']:,.2f}, target ₹{order['tp']:,.2f}")
     return (f"{order.get('reason') or 'Tomorrow Watch'} · ordered after the "
-            f"{order['logged_date']} close (logged close ₹{order['ref_close']:,.2f}{lim}; plan stop "
-            f"₹{order['sl']:,.2f}, target ₹{order['tp']:,.2f})")
+            f"{order['logged_date']} close (logged close ₹{order['ref_close']:,.2f}{lim}; {plan})")
 
 
 def process_orders(today: Optional[_dt.date] = None,
@@ -188,8 +206,10 @@ def process_orders(today: Optional[_dt.date] = None,
     for o in orders:
         if not o.get("account"):
             continue        # queued automatically by the first version (every pick): dropped
+        new_rule = fill_day_of(o["logged_date"]) >= NEW_RULE_FROM
         try:
-            r = fill_order(o, history_fn(o["ticker"]), today)
+            # the new rule has no target, and its stop only exists once the fill price is known
+            r = fill_order(dict(o, sl=None, tp=None) if new_rule else o, history_fn(o["ticker"]), today)
         except Exception as e:
             _log.warning("watchlist_at_open: %s kept pending: %s", o.get("ticker"), e)
             keep.append(o)
@@ -212,13 +232,14 @@ def process_orders(today: Optional[_dt.date] = None,
             if r["exit_reason"]:
                 # open_trade rejects a stop above the entry, so the plan is kept in the reason
                 tid = _store.open_trade(o["ticker"], fill, int(o["qty"]), None, None,
-                                        reason=_reason(o), account=acct, strategy=STRATEGY,
+                                        reason=_reason(o, new_rule), account=acct, strategy=STRATEGY,
                                         timestamp=ts)
                 _store.close_trade(tid, r.get("exit_price") or fill, r["exit_reason"], exit_time=ts)
                 counts["gapped"] += 1
             else:
-                _store.open_trade(o["ticker"], fill, int(o["qty"]), o["sl"], o["tp"],
-                                  reason=_reason(o), account=acct, strategy=STRATEGY, timestamp=ts)
+                sl, tp = (round(fill * (1 - STOP_PCT), 2), None) if new_rule else (o["sl"], o["tp"])
+                _store.open_trade(o["ticker"], fill, int(o["qty"]), sl, tp,
+                                  reason=_reason(o, new_rule), account=acct, strategy=STRATEGY, timestamp=ts)
             counts["filled"] += 1
             _seen(acct).add((o["ticker"], r["fill_date"].isoformat()))
         except Exception as e:
@@ -233,6 +254,101 @@ def process_orders(today: Optional[_dt.date] = None,
     if len(keep) != len(orders) and not _store.kv_set(ORDERS_KEY, keep, user_id=KV_USER):
         _log.error("watchlist_at_open: order list not saved; next run skips the recorded fills")
     return counts
+
+
+def is_new_rule(trade) -> bool:
+    """An App pick filled on or after NEW_RULE_FROM (hold till fade + 15% stop)."""
+    if str(trade.get("strategy") or "") != STRATEGY:
+        return False
+    try:
+        return pd.Timestamp(trade.get("timestamp")).date() >= NEW_RULE_FROM
+    except Exception:
+        return False
+
+
+def _week_end(day: _dt.date) -> bool:
+    """The week's last trading day (same test as scripts/lab_daily.week_end)."""
+    from utils.nse_holidays import is_trading_day
+    nxt = next((day + _dt.timedelta(days=i) for i in range(1, 11) if is_trading_day(day + _dt.timedelta(days=i))),
+               day + _dt.timedelta(days=7))
+    return nxt.isocalendar()[:2] != day.isocalendar()[:2]
+
+
+def _live_score(ticker: str) -> Optional[float]:
+    from analysis.score import score_stock
+    s = score_stock(ticker)
+    return float(s.score) if s.action not in ("DATA_UNAVAILABLE", "ERROR") and s.score > 0 else None
+
+
+def fade_exits(now: Optional[_dt.datetime] = None, score_fn: Optional[Callable] = None,
+               history_fn: Optional[Callable] = None) -> list:
+    """Sell new-rule App picks the face-off rule says to sell, at the latest session's close.
+
+    Runs only while the market is shut, so the latest daily bar is a finished session.
+    On the week's last session: score (score_fn, the live 0-90 score) below FADE_BELOW, or the
+    Lab trend stage is 4 (downtrend). Any session: MAX_SESSIONS held. No score = no sale
+    (shortcut: the study also sold stocks that left the Nifty 500; not tracked live).
+    The 15% stop sits on the trade itself and is caught by the normal stop checks.
+    Each trade is checked once per session (FADE_KEY). Never raises."""
+    from analysis.lab.score100 import _trend_stage
+    from utils.nse_holidays import is_trading_day
+    now = now or _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=5, minutes=30)))
+    if is_trading_day(now.date()) and _dt.time(9, 15) <= now.time() < _dt.time(15, 30):
+        return []
+    score_fn = score_fn or _live_score
+    if history_fn is None:
+        def history_fn(tk):
+            from data.fetcher import fetch_single
+            return fetch_single(tk, period="2y", interval="1d")
+    out = []
+    try:
+        rows = _store.fetch_open()
+        done = _store.kv_get(FADE_KEY, {}, user_id=KV_USER) or {}
+    except Exception as e:
+        _log.warning("watchlist_at_open: fade check skipped: %s", e)
+        return out
+    if rows is None or rows.empty:
+        return out
+    checked = []
+    for r in rows.to_dict("records"):
+        if not is_new_rule(r):
+            continue
+        tk = str(r["ticker"])
+        try:
+            bars = history_fn(tk)
+            dates = _bar_dates(bars)
+            if dates.empty:
+                continue
+            day, close = dates.iloc[-1], _num(bars["Close"].iloc[-1])
+            if day > now.date() or close is None:
+                continue
+            if done.get("session") == day.isoformat() and int(r["id"]) in done.get("ids", []):
+                continue
+            entry = pd.Timestamp(r["timestamp"])
+            held = int((dates > entry.date()).sum()) + (entry.strftime("%H:%M") <= FILL_TIME)
+            why = None
+            if held > MAX_SESSIONS:
+                why = f"Held {MAX_SESSIONS} sessions, the longest the rule allows: sold at the close"
+            elif _week_end(day):
+                score = score_fn(tk)
+                if score is None:
+                    continue        # retried on the next run
+                checked.append((int(r["id"]), day.isoformat()))
+                stage = _trend_stage(bars["Close"].dropna())[1] if len(bars) >= 60 else None
+                if score < FADE_BELOW:
+                    why = f"Score faded to {score:.0f}/90 (below {FADE_BELOW:.0f}): sold at the close"
+                elif stage == 4:
+                    why = "Trend turned into a downtrend (stage 4): sold at the close"
+            if why and _store.close_trade(int(r["id"]), close, why, exit_time=f"{day.isoformat()}T15:30:00"):
+                out.append({"ticker": tk, "exit": close, "date": day, "reason": why, "account": r.get("account")})
+        except Exception as e:
+            _log.warning("watchlist_at_open: fade check for %s skipped: %s", tk, e)
+    if checked:
+        day_iso = max(d for _, d in checked)
+        ids = (done.get("ids", []) if done.get("session") == day_iso else []) + [i for i, d in checked if d == day_iso]
+        if not _store.kv_set(FADE_KEY, {"session": day_iso, "ids": ids}, user_id=KV_USER):
+            _log.warning("watchlist_at_open: fade check marker not saved; it reruns next time")
+    return out
 
 
 def lapsed_orders() -> list:
@@ -307,14 +423,17 @@ def gap_stats(table: pd.DataFrame) -> dict:
 
 def source_split(trades: pd.DataFrame, cur_prices: dict) -> dict:
     """Owner, 10 Dec 2026: score the app's own picks (STRATEGY) apart from hand-picked
-    trades in one account. {"App picks"|"My picks": {n, closed, wins, avg_pct}}; avg_pct
+    trades in one account. {LABEL_OLD_RULE|LABEL_NEW_RULE|"My picks": {n, closed, wins, avg_pct}}
+    (App picks split at NEW_RULE_FROM, 17 Dec 2026, so the old plan's record stays apart); avg_pct
     is the mean % return per trade, closed at exit price, open at ``cur_prices``
     (ticker -> price; an open trade without one is left out)."""
     out = {}
     if trades is None or trades.empty:
         return out
     app = trades.get("strategy", pd.Series("", index=trades.index)).astype(str) == STRATEGY
-    for label, g in (("App picks", trades[app]), ("My picks", trades[~app])):
+    new = trades.apply(is_new_rule, axis=1).astype(bool) if "timestamp" in trades.columns else app & False
+    for label, g in ((LABEL_OLD_RULE, trades[app & ~new]), (LABEL_NEW_RULE, trades[new]),
+                     ("My picks", trades[~app])):
         rets, wins, closed = [], 0, 0
         for _, r in g.iterrows():
             ep = float(r.get("price") or 0)

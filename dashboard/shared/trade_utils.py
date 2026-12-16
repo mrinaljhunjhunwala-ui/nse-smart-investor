@@ -1045,7 +1045,7 @@ def _order_for_open(ticker, ref, sl, tp, reason, key, account, msg_key) -> None:
     # Cloud's in-place redeploy only reloads dashboard/ modules, so an older
     # trading.watchlist_at_open (pre-#432, no default_limit) can stay in
     # sys.modules; the AttributeError stopped the page inside the first tab.
-    if not hasattr(_wao, "default_limit"):
+    if not hasattr(_wao, "NEW_RULE_PLAN"):
         import importlib
         _wao = importlib.reload(_wao)
 
@@ -1057,7 +1057,7 @@ def _order_for_open(ticker, ref, sl, tp, reason, key, account, msg_key) -> None:
         f"(last close ₹{float(ref or 0):,.2f}). You never pay more than your limit: if the stock "
         "opens at or below it, it buys at the 09:15 opening price; if it opens higher, it buys at "
         "your limit only if the price comes back down to it that day; otherwise nothing is bought. "
-        f"Stop ₹{float(sl or 0):,.2f} and target ₹{float(tp or 0):,.2f} stay as picked."
+        + _wao.NEW_RULE_PLAN + " The stop is set 15% under the price you actually pay; there is no fixed target."
     )
     limit = st.number_input(
         "Limit price (₹): the most you'll pay", min_value=0.01,
