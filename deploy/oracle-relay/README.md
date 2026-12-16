@@ -242,10 +242,27 @@ once-a-day sending), so a run on a holiday just logs "nothing to do".
 | `nse-job-lab-fundamentals` | Saturday 06:00 | none (VM only): `scripts/lab_fundamentals.py`, a few company numbers per lab stock from Screener.in (one page every 3 s, about an hour) for the lab books |
 | `nse-job-day-report` | 19:00 Mon-Fri | none (VM only): first the evening news and results reader (`--mode=news-evening`: rates the day's results, filings and headlines for holdings, watchlist and stocks scored 65+ as good / routine / bad, one Telegram digest, "Good news tonight" badge on Tomorrow's Watchlist, head-start tracking on the Filings tab; uses the Claude CLI login below if present, else rules only), then the day report. Run the reader alone with `sudo systemctl start nse-job@news-evening` |
 | `nse-job-price-store` | 18:30 Mon-Fri | `warm_price_store.yml` |
+| `nse-job-eod-refresh` | 20:15 and 22:15 Mon-Fri | `refresh-eod-data.yml` (FII/DII cash flows, then `tools/backfill_ledger.py`: the 1/5/20-day returns of the main app's past calls). GitHub's copy stays as a backup; running both is harmless (each run only fills what is still empty) |
 | `nse-job-weekly-digest` | Sunday 09:00 | `market-digest.yml` mode weekly-digest |
 
-(The verdict-ledger returns, `tools/backfill_ledger.py`, still run in GitHub's
-`refresh-eod-data.yml`.)
+### Switching on the main app's evening grading (one time, Dec 2026)
+
+GitHub ran the main app's evening grading hours late (the 15 Dec run fired 17 hours late), so
+the nightly Main vs Lab comparison used stale numbers. `nse-job-eod-refresh` runs it on this VM
+instead. The day after this change is merged (the VM fetches new code at 08:25), log in to the
+VM and paste these four lines, one at a time:
+
+```bash
+sudo install -m 644 /opt/nse-jobs/deploy/oracle-relay/nse-job-eod-refresh.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now nse-job-eod-refresh.timer
+systemctl list-timers nse-job-eod-refresh
+```
+
+The last line should show the next run at 20:15 India time. To try it at once:
+`sudo systemctl start nse-job@eod-refresh` (takes a few minutes), then
+`sudo journalctl -u nse-job@eod-refresh -n 40`; it should end with "forward returns: N of M rows
+updated". Nothing to change on GitHub: its workflow keeps running as a backup.
 
 If a job fails you get one Telegram line: "VM job <name> failed at <time>".
 

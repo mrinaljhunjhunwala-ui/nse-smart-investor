@@ -78,6 +78,8 @@ _STANDALONE_SCRIPTS = [
      ["main", "parse_full", "fill_cache", "regime_frame", "lag_table"]),
     ("research.regime_breadth_label",      "research/regime_breadth_label.py", ["main"]),
     ("tools.validate_valuation",            "tools/validate_valuation.py", ["main"]),
+    ("tools.main_vs_lab",                   "tools/main_vs_lab.py",
+     ["main", "collect", "render", "buy_stats", "ahead_line"]),
     ("tools.refresh_flags_batch",           "tools/refresh_flags_batch.py", ["main"]),
     ("tools.upstox_check",                 "tools/upstox_check.py", ["main"]),
     ("tools.composite_golden",              "tools/composite_golden.py", ["main", "build_snapshot", "run_case"]),

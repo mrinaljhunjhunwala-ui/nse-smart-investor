@@ -67,6 +67,13 @@ case "$JOB" in
     step timeout 5m "$PY" alerts/check_alerts.py --mode=filings
     step timeout 20m "$PY" alerts/check_alerts.py --mode=filings-enrich
     ;;
+  eod-refresh)
+    # refresh-eod-data.yml's own steps (GitHub's timer fired hours late; it stays as a backup).
+    # The NSE downloads it skips run in nse-eod-refresh.service. Both steps only fill what is
+    # missing, so a second run (22:15, or GitHub's) changes nothing already filled.
+    step timeout 5m "$PY" -c "from analysis.fii_dii import refresh; print(refresh(force=True))"
+    step heavy 20m "$PY" tools/backfill_ledger.py
+    ;;
   lab-daily)           heavy 25m "$PY" scripts/lab_daily.py ;;
   # Network-bound (one Screener page every 3 s, ~1 h), so it does not take the heavy lock.
   lab-fundamentals)    timeout 150m "$PY" scripts/lab_fundamentals.py ;;
