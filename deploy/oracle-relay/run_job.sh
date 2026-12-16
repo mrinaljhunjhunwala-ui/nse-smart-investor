@@ -57,6 +57,13 @@ case "$JOB" in
     echo "code at $(git rev-parse --short HEAD)"
     ;;
   day-report)
+    # The main app's evening grading rides here first (no extra timer to install; this is the
+    # latest installed job after the close): FII/DII, then the ledger's 1/5/20-day returns, so the
+    # day report and the laptop's ~20:30 calibration see today's results. Stock and Nifty returns
+    # fill now; average-stock returns wait for the 19:45 NSE downloads and fill on the next run.
+    # No heavy lock: waiting on it could push the whole job past the unit's 75 min cap.
+    step timeout 5m "$PY" -c "from analysis.fii_dii import refresh; print(refresh(force=True))"
+    step timeout 15m "$PY" tools/backfill_ledger.py
     # The evening news reader rides on the 19:00 day report, so it needs no extra timer on the VM.
     step timeout 20m "$PY" alerts/check_alerts.py --mode=news-evening
     step timeout 40m bash deploy/oracle-relay/day_report.sh
@@ -68,6 +75,7 @@ case "$JOB" in
     step timeout 20m "$PY" alerts/check_alerts.py --mode=filings-enrich
     ;;
   eod-refresh)
+    # Optional extra slot (20:15 / 22:15) for the grading that day-report already runs at 19:00.
     # refresh-eod-data.yml's own steps (GitHub's timer fired hours late; it stays as a backup).
     # The NSE downloads it skips run in nse-eod-refresh.service. Both steps only fill what is
     # missing, so a second run (22:15, or GitHub's) changes nothing already filled.

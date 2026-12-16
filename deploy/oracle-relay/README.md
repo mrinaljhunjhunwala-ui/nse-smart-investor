@@ -240,29 +240,24 @@ once-a-day sending), so a run on a holiday just logs "nothing to do".
 | `nse-job-tomorrow-watchlist` | 15:50 Mon-Fri | `warm_tomorrow_watchlist.yml` (plus end-of-day checks and portfolio) |
 | `nse-job-lab-daily` | 16:20 Mon-Fri | none (VM only): `scripts/lab_daily.py`, the lab app's run in lab-only storage (scans ~1,050 stocks and saves the scan for the lab pages, runs the ghost-trading books (fills/exits, next-open orders, equity after charges and tax), lab ledger calls + returns) |
 | `nse-job-lab-fundamentals` | Saturday 06:00 | none (VM only): `scripts/lab_fundamentals.py`, a few company numbers per lab stock from Screener.in (one page every 3 s, about an hour) for the lab books |
-| `nse-job-day-report` | 19:00 Mon-Fri | none (VM only): first the evening news and results reader (`--mode=news-evening`: rates the day's results, filings and headlines for holdings, watchlist and stocks scored 65+ as good / routine / bad, one Telegram digest, "Good news tonight" badge on Tomorrow's Watchlist, head-start tracking on the Filings tab; uses the Claude CLI login below if present, else rules only), then the day report. Run the reader alone with `sudo systemctl start nse-job@news-evening` |
+| `nse-job-day-report` | 19:00 Mon-Fri | none (VM only): first the main app's evening grading (FII/DII + `tools/backfill_ledger.py`, as `refresh-eod-data.yml`), then the evening news and results reader (`--mode=news-evening`: rates the day's results, filings and headlines for holdings, watchlist and stocks scored 65+ as good / routine / bad, one Telegram digest, "Good news tonight" badge on Tomorrow's Watchlist, head-start tracking on the Filings tab; uses the Claude CLI login below if present, else rules only), then the day report. Run the reader alone with `sudo systemctl start nse-job@news-evening` |
 | `nse-job-price-store` | 18:30 Mon-Fri | `warm_price_store.yml` |
-| `nse-job-eod-refresh` | 20:15 and 22:15 Mon-Fri | `refresh-eod-data.yml` (FII/DII cash flows, then `tools/backfill_ledger.py`: the 1/5/20-day returns of the main app's past calls). GitHub's copy stays as a backup; running both is harmless (each run only fills what is still empty) |
+| `nse-job-eod-refresh` (optional extra) | 20:15 and 22:15 Mon-Fri | `refresh-eod-data.yml` (FII/DII cash flows, then `tools/backfill_ledger.py`: the 1/5/20-day returns of the main app's past calls). GitHub's copy stays as a backup; running both is harmless (each run only fills what is still empty) |
 | `nse-job-weekly-digest` | Sunday 09:00 | `market-digest.yml` mode weekly-digest |
 
-### Switching on the main app's evening grading (one time, Dec 2026)
+### The main app's evening grading (Dec 2026): no manual step needed
 
 GitHub ran the main app's evening grading hours late (the 15 Dec run fired 17 hours late), so
-the nightly Main vs Lab comparison used stale numbers. `nse-job-eod-refresh` runs it on this VM
-instead. The day after this change is merged (the VM fetches new code at 08:25), log in to the
-VM and paste these four lines, one at a time:
+the nightly Main vs Lab comparison used stale numbers. It now runs as the first step of
+`nse-job-day-report` (19:00 Mon-Fri, already installed; the VM fetches new code at 08:25):
+FII/DII cash flows, then `tools/backfill_ledger.py`. Stock and Nifty returns are filled that
+evening; the average-stock returns need the 19:45 NSE downloads, so the newest day's fill on the
+next evening's run (or by GitHub's 22:00 backup run). Check it with
+`sudo journalctl -u nse-job@day-report -n 80 | grep "forward returns"`.
 
-```bash
-sudo install -m 644 /opt/nse-jobs/deploy/oracle-relay/nse-job-eod-refresh.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now nse-job-eod-refresh.timer
-systemctl list-timers nse-job-eod-refresh
-```
-
-The last line should show the next run at 20:15 India time. To try it at once:
-`sudo systemctl start nse-job@eod-refresh` (takes a few minutes), then
-`sudo journalctl -u nse-job@eod-refresh -n 40`; it should end with "forward returns: N of M rows
-updated". Nothing to change on GitHub: its workflow keeps running as a backup.
+Optional, not needed: `nse-job-eod-refresh.timer` adds runs at 20:15 and 22:15 (so average-stock
+returns fill the same evening). It switches on only if `install_jobs.sh` is run again on the VM;
+nothing breaks without it.
 
 If a job fails you get one Telegram line: "VM job <name> failed at <time>".
 

@@ -21,7 +21,7 @@ name: Refresh EOD market data
 # run on the Oracle relay VM instead (deploy/oracle-relay/eod_refresh.sh, same schedule).
 #
 # Dec 2026: GitHub fired this hours late or not at all (15 Dec: 17 h late), so the VM job
-# nse-job-eod-refresh runs the remaining steps (FII/DII + ledger returns) at 20:15 / 22:15 IST.
+# nse-job@day-report runs the remaining steps (FII/DII + ledger returns) first, at 19:00 IST.
 # This schedule stays as a backup; both runs only fill what is still empty, so twice is harmless.
 
 on:
