@@ -51,6 +51,9 @@ _NOISE_SVG_URI = (
 
 def apply_design():
     """Register Plotly template + inject CSS. Idempotent across pages."""
+    from dashboard.shared.fresh_code import refresh_if_deployed
+    if refresh_if_deployed():   # a merge landed: rerun so shared modules load the new code
+        st.rerun()
     # FIX LAYOUT-WIDE (2026-09-26): with pages/ routing, app.py's
     # set_page_config(layout="wide") is lost after st.switch_page, because
     # each page runs as its own script. Every page rendered in Streamlit's

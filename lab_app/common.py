@@ -94,6 +94,9 @@ GROUPS = (("🧪 Picks", ("pages/home.py", "pages/top_picks.py", "pages/analyze.
 
 def boot(title: str, em: str = "", sub: str = "") -> None:
     """Every lab page: lab storage, the main app's theme, the sidebar, then the serif page title."""
+    from dashboard.shared.fresh_code import refresh_if_deployed
+    if refresh_if_deployed():   # a merge landed: rerun so analysis/lab and friends load the new code
+        st.rerun()
     enable_lab_storage()
     from dashboard.shared.design import apply_design
     from lab_app import ui
