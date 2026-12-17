@@ -802,6 +802,18 @@ def _shown_stop(word: str, b: dict, price=None):
     return None, False
 
 
+def _under_bar(b: dict):
+    """Why a BUY / STRONG BUY pick is under the high bar (score 75+ AND uptrend, owner 17 Dec 2026,
+    analysis.high_bar, the same rule as the app's cards), or None when it clears it."""
+    from analysis.high_bar import high_bar_reason
+    return high_bar_reason(b.get("score"), b.get("lab_stage"))
+
+
+def _bar_word(word: str, b: dict) -> str:
+    """The action word after the high bar: a BUY / STRONG BUY under the bar goes out as WATCH."""
+    return "WATCH" if word in ("BUY", "STRONG BUY") and _under_bar(b) else word
+
+
 def _with_hold_line(lines: list, max_lines: int = 15) -> list:
     """The hold-till-fade plan as one line above the footer, while the message stays in 15 lines."""
     from trading.watchlist_at_open import HOLD_ALERT
@@ -1010,7 +1022,7 @@ def check_verdict_alerts(state: dict, today: str) -> int:
             print(f"[verdicts] {b.get('ticker')}: verdict failed: {e}")
             continue
         verdict = str(getattr(fv, "verdict", "") or "").upper()
-        if verdict in _VERDICT_ALERT_TIERS:
+        if verdict in _VERDICT_ALERT_TIERS and not _under_bar(b):   # under the bar: not a BUY call
             hits.append((verdict, b, fv))
     # Same call the app shows (audit 2026-11-25 F2): no separate score floor here.
     print(f"[verdicts] {len(hits)} BUY/STRONG BUY in scan at {_snapshot_ist_label(gen_at)}")
@@ -1447,17 +1459,20 @@ def _digest_lines(buys: list, gen_at, max_picks: int, header: "str | None" = Non
         v = _verdict_of(b)
         word = (verdict_display_label(v[0]) if v
                 else action_display_label(str(b.get("action", "")).replace("_", " ")))
+        under = _under_bar(b) if word in ("BUY", "STRONG BUY") else None
+        word = "WATCH" if under else word
         stop, hold = _shown_stop(word, b, price)
         line = _stock_line(word, tk, price, stop, hold=hold)
         lines.append(line)
         plan = [_h(x) for x in _plan_bits(b, price)] if hold and _NO_STOP_NOTE not in line else []
-        lines.append("   " + " · ".join(x for x in (sec, f"score {b.get('score', 0)}/90", *plan) if x))
+        bar = f"under the buy bar: {_h(under)}" if under else ""
+        lines.append("   " + " · ".join(x for x in (sec, f"score {b.get('score', 0)}/90", bar, *plan) if x))
 
     # BUY / STRONG BUY verdicts further down the scan than the top max_picks
     extra = []
     for b in buys[max_picks:]:
         v = _verdict_of(b)
-        if v and v[0] in _VERDICT_ALERT_TIERS and _has_stop(_pick_stop(b)):
+        if v and v[0] in _VERDICT_ALERT_TIERS and _has_stop(_pick_stop(b)) and not _under_bar(b):
             extra.append((v, b))
     if extra:
         extra.sort(key=lambda e: (e[0][0] != "STRONG BUY", -float(e[1].get("score") or 0)))
@@ -2008,7 +2023,11 @@ def _tomorrow_row(p: dict, word: str) -> str:
     sym = _base_symbol(p.get("ticker"))
     ref = p.get("entry")
     stop = p.get("sl")
-    if word == "BUY":
+    under = _under_bar(p) if word == "BUY" else None
+    if under:   # a breakout under the high bar is a watch: no stop line (owner, 17 Dec 2026)
+        word, stop = "WATCH", None
+        lead = f"under the buy bar: {_h(under)}"
+    elif word == "BUY":
         lead = f"above {_rs(ref)}" if ref else ""
         stop = _pick_stop(p, ref)
         if not _has_stop(stop):
@@ -2244,7 +2263,7 @@ def check_weekly_digest(state: dict, today: str) -> int:
     if buys:
         lines.append("<b>Top scores from the delivery scan</b>")
         for b in buys[:5]:
-            act = action_display_label(str(b.get("action", "")).replace("_", " "))
+            act = _bar_word(action_display_label(str(b.get("action", "")).replace("_", " ")), b)
             price = b.get("price") or b.get("last_price")
             _px = price if isinstance(price, (int, float)) else None
             _stop, _hold = _shown_stop(act, b, _px)

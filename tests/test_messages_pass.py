@@ -46,8 +46,9 @@ def test_digest_lines_carry_the_plan_but_no_stop_names_do_not():
     is 15% under the pick's price, so only a pick with no price has none."""
     import alerts.check_alerts as CA
     buys = [{"ticker": "AAA.NS", "price": 100, "sl": 95, "tp": 110, "score": 78, "sector": "IT",
-             "action": "STRONG BUY"},
-            {"ticker": "BBB.NS", "price": None, "sl": None, "tp": 56, "score": 60, "sector": "IT", "action": "BUY"}]
+             "action": "STRONG BUY", "lab_stage": 2},   # clears the high bar (75+ and uptrend)
+            {"ticker": "BBB.NS", "price": None, "sl": None, "tp": 56, "score": 80, "sector": "IT", "action": "BUY",
+             "lab_stage": 2}]
     text = "\n".join(CA._digest_lines(buys, "2026-11-17T03:13:00+00:00", 5))
     a, b = text.split("BBB")[0], text.split("BBB")[1]
     assert "stop ₹85.00 (15% below)" in a and "hold till score below 40" in a and "target" not in a
