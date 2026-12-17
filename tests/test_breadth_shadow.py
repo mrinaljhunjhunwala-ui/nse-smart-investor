@@ -120,3 +120,21 @@ def test_ledger_sub_scores_null_when_writer_lacks_them(monkeypatch):
     row = vl.load_ledger(ticker="HCLTECH.NS").iloc[0]
     assert all(pd.isna(row[c]) for c in ("technical_score", "momentum_score", "volume_score",
                                          "sentiment_score", "market_regime"))
+
+
+def test_ledger_saves_high_bar_shadow(monkeypatch):
+    """HIGH_BAR_2026-12: lab stage + shadow 'main + 52-week high' score saved beside the live score."""
+    _reset_shadow(monkeypatch, None)
+    import analysis.score as score
+    monkeypatch.setattr(score, "_live_regime_label", lambda: None)
+    fv = combine(composite_score=62.0, composite_action="Bullish")
+    pick = {"technical": 30.5, "momentum": 18.0, "volume": 9.0, "sentiment": 4.5, "score": 62.0,
+            "lab_stage": 2, "high_tight": 14.5}
+    assert vl.log_verdict(ticker="INFY.NS", final_verdict=fv, composite_score=62.0, sub_scores=pick,
+                          source="shadow_auto")
+    row = vl.load_ledger(ticker="INFY.NS").iloc[0]
+    assert row["lab_stage"] == 2 and row["shadow_main_52w"] == 76.5
+    assert row["composite_score"] == 62.0
+    assert vl.log_verdict(ticker="TCS.NS", final_verdict=fv, sub_scores={"score": 62.0}, source="shadow_auto")
+    row = vl.load_ledger(ticker="TCS.NS").iloc[0]
+    assert pd.isna(row["lab_stage"]) and pd.isna(row["shadow_main_52w"])

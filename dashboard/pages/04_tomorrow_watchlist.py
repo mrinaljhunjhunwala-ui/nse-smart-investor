@@ -264,17 +264,27 @@ def _is_bullish_item(it: dict, kind: str) -> bool:
     return kind == "breakout" or (kind == "reversal" and "Bearish" not in str(it.get("signal_type")))
 
 
+def _not_buy_reason(it: dict):
+    """Owner, 17 Dec 2026 (HIGH_BAR_2026-12): a BUY up-call is a buy only at score 75+ AND in an
+    uptrend (lab trend stage 2). Returns why it is not a buy yet, or None."""
+    from analysis.high_bar import high_bar_reason
+    return high_bar_reason(it.get("score"), it.get("lab_stage"))
+
+
 def _can_order(it: dict, kind: str) -> bool:
-    """Only up-calls the composite also labels BUY get an order button; a
-    bullish divergence on a REDUCE / CAUTION stock is a watch, not a buy."""
-    return _is_bullish_item(it, kind) and it.get("action") in ("STRONG BUY", "BUY")
+    """Only up-calls the composite also labels BUY, and that clear the high bar, get an order
+    button; a bullish divergence on a REDUCE / CAUTION stock is a watch, not a buy."""
+    return (_is_bullish_item(it, kind) and it.get("action") in ("STRONG BUY", "BUY")
+            and _not_buy_reason(it) is None)
 
 
 def _header_label(it: dict, kind: str) -> str:
     """Card-header action: a bearish setup never reads BUY; a non-BUY up-call reads WATCH."""
     if not _is_bullish_item(it, kind):
         return "WATCH · bearish setup"
-    return _display_label(it["action"]) if _can_order(it, kind) else "WATCH"
+    if _can_order(it, kind):
+        return _display_label(it["action"])
+    return "WATCH · under the buy bar" if it.get("action") in ("STRONG BUY", "BUY") else "WATCH"
 
 
 def _conviction(score, bullish: bool = False) -> tuple:
@@ -826,6 +836,9 @@ def _render_detail(it: dict, rank: int, kind: str, key_prefix: str) -> None:
         + f'<div style="font-size:11px;color:{accent};font-weight:600;margin-top:3px">'
         f'{it["signal_type"]} · key level {it["key_level"]}</div>'
         f'<div style="font-size:12px;color:var(--ink-mid);margin-top:2px">{html.escape(_headline_card)}</div>'
+        + (f'<div style="font-size:11px;color:var(--amber);margin-top:3px">⏸ Not a buy yet: '
+           f'{html.escape(_not_buy_reason(it) or "")}. Buys need a score of 75+ and an uptrend.</div>'
+           if _bull and it.get("action") in ("STRONG BUY", "BUY") and _not_buy_reason(it) else "")
         + (
             f'<div style="font-size:11px;color:var(--azure);margin-top:2px">⏱ '
             f'{html.escape(_hold().NEW_RULE_PLAN)}</div>'

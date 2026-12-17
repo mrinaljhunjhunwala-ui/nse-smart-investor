@@ -365,6 +365,10 @@ class CompositeScore:
     is_fno:             bool            = False # FIX POS1: True when the ticker is F&O-eligible per data.fno_universe
     technical_raw:      Optional[float] = None  # FIX BEAR-NEUTRAL: pre-neutralisation technical pts (descriptive uses: thesis, ledger tags)
     overlay_score:      Optional[int]   = None  # FIX OVERLAY1 (Task 3.3): TQS x valuation sidecar, 0-100. NEVER blended into .score.
+    # HIGH_BAR_2026-12 sidecars, NEVER blended into .score: lab trend stage (1-4; the buy bar needs 2) and the
+    # lab's "near 52-week high + tightening" part (0-20), saved as a shadow "main + 52w" score in the ledger.
+    lab_stage:          Optional[int]   = None
+    high_tight:         Optional[float] = None
     # FIX DATA-COVERAGE (2026-11-09): which score inputs were actually measured.
     # Keys: sma200, r60d, momentum_history, rs_vs_nifty, sector_rank -> True when
     # measured, False when missing (held neutral / not measured). Empty dict on
@@ -431,6 +435,20 @@ _OVERLAY_MODIFIERS: Dict[str, float] = {
     "DEMANDING_VS_ROE":                 0.75,
     "INSUFFICIENT_EVIDENCE":            0.85,
 }
+
+
+def _lab_sidecar(df) -> tuple:
+    """(lab trend stage, lab 52-week-high part) from the same bars, or (None, None). Never raises."""
+    try:
+        from analysis.lab import score100 as _lab
+        d = df[df["Close"].notna()][["High", "Low", "Close"]].astype(float)
+        if len(d) < _lab.MIN_BARS:
+            return None, None
+        d = d.assign(High=d["High"].fillna(d["Close"]), Low=d["Low"].fillna(d["Close"]))
+        return int(_lab._trend_stage(d["Close"])[1]), round(float(_lab._high_tight(d)[0]), 1)
+    except Exception as _e:
+        _log.debug("lab sidecar skipped: %s", _e)
+        return None, None
 
 
 def compute_overlay_score(tqs: Optional[float],
@@ -1955,6 +1973,7 @@ def score_dataframe(
         except Exception as _dispersion_e:
             _log.debug("dispersion narrative append skipped: %s", _dispersion_e)
 
+    _lab_side = _lab_sidecar(df)
     return CompositeScore(
         ticker            = ticker,
         price             = entry,
@@ -1978,6 +1997,8 @@ def score_dataframe(
         positioning_score = positioning_pts if _positioning_on else None,
         is_fno            = _fno_flag,
         overlay_score     = compute_overlay_score(tqs, valuation_posture),
+        lab_stage         = _lab_side[0],
+        high_tight        = _lab_side[1],
         entry             = entry,
         stop_loss         = sl,
         target            = tp,

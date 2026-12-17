@@ -729,6 +729,13 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
                             else "linear-gradient(135deg,var(--sunken),var(--sunken))")
             _score_color = "var(--amber)" if _is_watch_tier else "var(--bull)"
             _tier_badge = chip_pill("Watchlist-grade", tone="warn") if _is_watch_tier else ""
+            # Owner, 17 Dec 2026 (HIGH_BAR_2026-12): BUY only at score 75+ AND in an uptrend.
+            _not_buy = _b.get("not_buy_reason")
+            _action_lbl = "WATCH · under the buy bar" if _not_buy else _display_label(_b["action"])
+            _not_buy_html = (
+                f'<div style="font-size:11px;color:var(--amber);margin-top:3px">⏸ Not a buy yet: '
+                f'{_html.escape(_not_buy)}. Buys need a score of 75+ and an uptrend.</div>'
+            ) if _not_buy else ""
 
             # FIX FV-PILL — surface the ONE-verdict answer on the pick card.
             # Horizon is inferred from the pick's own "horizon" hint so a
@@ -755,6 +762,8 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
                 import logging
                 logging.getLogger("dashboard.command_centre").debug(
                     "FinalVerdict pill failed for %s: %s", _b.get("ticker"), _fv_pill_e)
+            if _not_buy:   # one answer per card: no "Read: BUY" pill beside the WATCH label
+                _fv_pill = ""
 
             # FIX CC-LIVE1: live price if the batch fetch resolved this
             # ticker, otherwise the same honest "(last close)" fallback as
@@ -824,8 +833,9 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
                 f'<div style="display:flex;justify-content:space-between;align-items:center">'
                 f'<span><span style="font-size:16px;font-weight:700;color:var(--ink)">{_bl_hover}</span>{_grade_html}{_tier_badge}{_fv_pill}</span>'
                 f'<span style="font-size:13px;font-weight:700;color:{_score_color}">{_b["score"]:.0f}/90 · '
-                f'{_display_label(_b["action"])}</span>'
+                f'{_action_lbl}</span>'
                 f'</div>'
+                f'{_not_buy_html}'
                 f'<div style="font-size:11px;color:{_tt_col};font-weight:600;margin-top:3px">{_tt_emo} {_tt_lbl} setup</div>'
                 f'<div style="font-size:12px;color:var(--ink-mid);margin-top:2px">'
                 f'{_html.escape(str(_b["headline"]))}</div>'
