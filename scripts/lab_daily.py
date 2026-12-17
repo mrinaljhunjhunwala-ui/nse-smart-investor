@@ -328,6 +328,18 @@ def add_score3(rows: list, members: set) -> int:
     return len(ranks)
 
 
+def add_blend(rows: list, main: dict) -> int:
+    """The blend book's score (HIGH_BAR_2026-12): the main app's 0-90 score + the lab's 52-week part
+    (0-20), stored as row["score"]["blend"] when both are known. Returns how many stocks got one."""
+    n = 0
+    for r in rows:
+        hi = (r["score"].get("parts") or {}).get("high_tight")
+        if r["ticker"] in main and hi is not None:
+            r["score"]["blend"] = round(main[r["ticker"]] + float(hi), 1)
+            n += 1
+    return n
+
+
 def market_falling(history_fn: Callable) -> bool:
     """Nifty below its 200-day average. In the replay buy signals barely worked then."""
     try:
@@ -498,6 +510,7 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
     out["market_falling"] = falling
     n500, signal = nifty500(), month_start(today)
     step("score3", add_score3, rows, n500)   # before the save: Top Picks shows it, the exits use it
+    step("blend", add_blend, rows, c.main_scores(today))   # the blend book's entry and fade score
     step("saved", c.save_scan, dict(scan, market_falling=falling), today)
     from analysis import verdict_ledger as vl
     step("trades", fill_and_manage, today, scores, history_fn, B.BOOKS, week_end(today), n500)

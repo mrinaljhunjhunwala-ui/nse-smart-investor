@@ -483,3 +483,22 @@ def test_main_account_buys_weekly_and_old_trades_keep_their_rules(monkeypatch):
     assert df.loc[old, "status"] == "CLOSED" and df.loc[old, "exit_reason"] == "Target hit at ₹110.00"
     main = df[df["strategy"] == ld.STRATEGY]
     assert len(main) == 10 and set(main["status"]) == {"OPEN"} and set(main["sl"]) == {85.0}
+
+
+def test_blend_score_adds_main_score_and_52_week_part():
+    rows = [dict(_row("A.NS", "BUY", 90), score=dict(_row("A.NS", "BUY", 90)["score"], parts={"high_tight": 15.0})),
+            dict(_row("B.NS", "BUY", 90), score=dict(_row("B.NS", "BUY", 90)["score"], parts={"high_tight": 9.0})),
+            dict(_row("C.NS", "BUY", 90), score=dict(_row("C.NS", "BUY", 90)["score"], parts={}))]
+    assert ld.add_blend(rows, {"A.NS": 77.5, "C.NS": 80.0}) == 1
+    assert rows[0]["score"]["blend"] == 92.5
+    assert "blend" not in rows[1]["score"] and "blend" not in rows[2]["score"]
+
+
+def test_main_scores_reads_todays_main_snapshot_only(monkeypatch):
+    from lab_app import common
+    snap = {"generated_at": "2026-12-18T10:05:00+00:00", "data": {"A.NS": {"score": 77.5}, "B.NS": {"x": 1}}}
+    monkeypatch.setattr(common, "main_kv", lambda key, user: snap if key == "all_scored_snapshot" else None)
+    assert common.main_scores(dt.date(2026, 12, 18)) == {"A.NS": 77.5}
+    assert common.main_scores(dt.date(2026, 12, 19)) == {}     # yesterday's scan: no blend today
+    monkeypatch.setattr(common, "main_kv", lambda key, user: None)
+    assert common.main_scores(dt.date(2026, 12, 18)) == {}

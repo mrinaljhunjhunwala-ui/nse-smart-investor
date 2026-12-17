@@ -415,3 +415,19 @@ def test_summary_numbers():
 def test_summary_empty_book():
     s = bs.summary("x", pd.DataFrame(), {}, {}, dt.date(2026, 12, 4))
     assert s["equity"] == B.CAPITAL and s["closed"] == 0 and s["win_rate"] is None and s["month_pct"] == 0
+
+
+def test_blend_book_buys_90_plus_in_an_uptrend_and_fades_below_50():
+    """HIGH_BAR_2026-12 (c): main 0-90 score + the lab's 52-week part (0-20); buy 90+ and stage 2."""
+    bl = BOOK["blend"]
+    assert bl.weekly and bl.score_key == "blend" and bl.max_open == 10 and bl.stop_pct == 0.15
+    assert bl.account == "Lab: Blend: main + 52-week + high bar" and not bl.retired
+    row = dict(_srow("WATCH", 60), score=dict(_row("WATCH", 60)["score"], blend=92.0))
+    assert B.entry_rule(bl, row, None).startswith("main + 52-week score 92 (needs 90+)")
+    assert B.entry_rule(bl, dict(row, score=dict(row["score"], blend=89.0)), None) is None
+    assert B.entry_rule(bl, dict(row, score=dict(row["score"], stage=3)), None) is None
+    assert B.entry_rule(bl, dict(row, score=dict(_row("WATCH", 60)["score"])), None) is None   # no main score
+    t = dict(_trade(85.0), price=100.0)
+    assert B.exit_on_bar(bl, t, _bar(), TUE, {"total": 90, "blend": 45.0, "stage": 2}) == (
+        100.0, "Main + 52-week score faded to 45/110 (below 50): sold at the close")
+    assert B.exit_on_bar(bl, t, _bar(), TUE, {"total": 30, "blend": 70.0, "stage": 2}) is None
