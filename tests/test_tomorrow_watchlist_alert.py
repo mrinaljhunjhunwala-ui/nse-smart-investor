@@ -1,7 +1,18 @@
 """check_tomorrow_watchlist — after-close Telegram from the watchlist snapshot."""
 import datetime as dt
 
+import pytest
+
 import alerts.check_alerts as ca
+
+
+_REAL_UNDER_BAR = ca._under_bar
+
+
+@pytest.fixture(autouse=True)
+def _bar_off(monkeypatch):
+    """These cases predate the high bar (score 75+ AND uptrend, 17 Dec 2026); its own tests switch it back on."""
+    monkeypatch.setattr(ca, "_under_bar", lambda b: None)
 
 
 def _p(tk, score, sig):
@@ -85,3 +96,14 @@ def test_breakout_buy_with_no_stop_reads_watch():
     # the 15% stop comes from the entry, so only a breakout with no entry has none
     row = ca._tomorrow_row({"ticker": "NOSL.NS", "entry": None, "sl": None, "score": 72}, "BUY")
     assert row.startswith("WATCH  <b>NOSL</b>") and "no stop available" in row and "BUY" not in row
+
+
+def test_breakout_under_the_high_bar_reads_watch(monkeypatch):
+    """Owner, 17 Dec 2026: a breakout is a BUY only at score 75+ AND in an uptrend (same rule as the card)."""
+    monkeypatch.setattr(ca, "_under_bar", _REAL_UNDER_BAR)
+    ok = ca._tomorrow_row(dict(_p("UP.NS", 80, "🚀 Breakout"), lab_stage=2), "BUY")
+    assert ok.startswith("BUY  <b>UP</b>  above ₹100.00 · stop ₹85.00 (15% below)")
+    low = ca._tomorrow_row(dict(_p("LOW.NS", 72, "🚀 Breakout"), lab_stage=2), "BUY")
+    assert low == "WATCH  <b>LOW</b>  under the buy bar: Score 72 is under the 75 buy bar · score 72/90"
+    new = ca._tomorrow_row(_p("NEW.NS", 80, "🚀 Breakout"), "BUY")
+    assert new.startswith("WATCH  <b>NEW</b>  under the buy bar: Trend not checked yet") and "stop" not in new

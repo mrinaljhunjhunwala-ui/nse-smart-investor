@@ -1,7 +1,18 @@
 """check_verdict_alerts — BUY/STRONG BUY verdicts from the Top Picks snapshot."""
 import datetime as dt
 
+import pytest
+
 import alerts.check_alerts as ca
+
+
+_REAL_UNDER_BAR = ca._under_bar
+
+
+@pytest.fixture(autouse=True)
+def _bar_off(monkeypatch):
+    """These cases predate the high bar (score 75+ AND uptrend, 17 Dec 2026); its own tests switch it back on."""
+    monkeypatch.setattr(ca, "_under_bar", lambda b: None)
 
 
 def _pick(tk, score, action):
@@ -232,3 +243,28 @@ def test_buy_verdict_under_70_is_sent_as_the_app_shows_it(monkeypatch):
     assert "3 new BUY calls" in sent[0] and "BUY  <b>LO</b>" in sent[0]
     assert state.get("verdict_buy_LO") == "2026-10-02"           # same dedupe key as before
     assert not hasattr(ca, "_floor_word")
+
+
+# ── high bar (owner, 17 Dec 2026): BUY only at score 75+ AND lab trend stage 2, as on the cards ──
+def test_verdict_alert_skips_buys_under_the_bar(monkeypatch):
+    monkeypatch.setattr(ca, "_under_bar", _REAL_UNDER_BAR)
+    buys = [dict(_pick("OK.NS", 80, "BUY"), lab_stage=2), dict(_pick("LOW.NS", 72, "BUY"), lab_stage=2),
+            dict(_pick("FLAT.NS", 85, "STRONG BUY"), lab_stage=3), _pick("NEW.NS", 80, "BUY")]   # NEW: stage unknown
+    sent = _setup(monkeypatch, buys, {b["ticker"]: "BUY" for b in buys})
+    assert ca.check_verdict_alerts({}, "2026-12-18") == 1
+    assert "<b>OK</b>" in sent[0] and not any(f"<b>{x}</b>" in sent[0] for x in ("LOW", "FLAT", "NEW"))
+
+
+def test_digest_reads_watch_under_the_bar_with_no_stop(monkeypatch):
+    monkeypatch.setattr(ca, "_under_bar", _REAL_UNDER_BAR)
+    buys = [dict(_pick("OK.NS", 80, "BUY"), lab_stage=2), dict(_pick("LOW.NS", 72, "BUY"), lab_stage=2)]
+    sent = _setup(monkeypatch, buys, {})
+    monkeypatch.setattr(ca, "_verdict_of", lambda b: ("BUY", 80))
+    assert ca.check_delivery_digest({}, "2026-12-18") == 1
+    msg = sent[0]
+    from tests.test_alert_copy_no_advice import _assert_descriptive
+    _assert_descriptive(msg)
+    assert "BUY  <b>OK</b>  ₹100.00 · stop ₹85.00" in msg
+    low = msg[msg.index("<b>LOW</b>") - 7:]
+    assert low.startswith("WATCH  <b>LOW</b>") and "stop" not in low.splitlines()[0]
+    assert "under the buy bar: Score 72 is under the 75 buy bar" in msg

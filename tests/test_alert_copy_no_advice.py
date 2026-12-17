@@ -35,6 +35,12 @@ from analysis.portfolio_posture import (
     format_portfolio_message,
 )
 
+
+@pytest.fixture(autouse=True)
+def _bar_off(monkeypatch):
+    """These cases predate the high bar (score 75+ AND uptrend, 17 Dec 2026); its own tests switch it back on."""
+    monkeypatch.setattr(ca, "_under_bar", lambda b: None)
+
 MAX_LINES, MAX_LINES_WEEKLY, MAX_LINE_CHARS = 15, 20, 110
 RAW_TAGS = re.compile(r"\b(EXIT_WATCH|TRIM_WATCH|ADD_WATCH|STOP_HIT|TARGET_HIT|TRAIL_TIGHTER|STOPPED_OUT)\b|_WATCH\]")
 JARGON = re.compile(r"model read|conviction|invalidation|model reference levels", re.I)
