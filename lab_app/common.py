@@ -233,10 +233,32 @@ def nifty500() -> list:
 def main_news() -> list:
     """The evening news reader's ratings (data/news_log.py, kv news_ratings) from the MAIN app's storage.
     Read-only: one SELECT on the main table; the lab never writes there. [] when missing or unreadable."""
+    from data.news_log import KV_KEY, KV_USER
+    rows = main_kv(KV_KEY, KV_USER)
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+def main_scores(day: _dt.date) -> dict:
+    """{ticker: main 0-90 score} from the MAIN app's latest all-scored scan (scripts/warm_top_picks.py), only
+    when that scan ran on `day` (IST). {} otherwise. Read-only, for the blend book (HIGH_BAR_2026-12)."""
+    snap = main_kv("all_scored_snapshot", "_system")
+    try:
+        gen = pd.Timestamp(snap["generated_at"])
+        gen = gen.tz_localize("UTC") if gen.tzinfo is None else gen
+        if gen.tz_convert("Asia/Kolkata").date() != day:
+            return {}
+        return {t: float(d["score"]) for t, d in snap["data"].items()
+                if isinstance(d, dict) and isinstance(d.get("score"), (int, float))}
+    except Exception:
+        return {}
+
+
+def main_kv(key: str, user: str):
+    """One kv value from the MAIN app's storage (read-only; the lab never writes there). None when missing."""
     import json
     from contextlib import closing
 
-    from data.news_log import KV_KEY, KV_USER
+    KV_KEY, KV_USER = key, user
     sql = "SELECT v FROM {}user_kv WHERE user_id={} AND k={}"
     try:
         if _store._is_pg():   # the lab connection's search_path is lab: name the main schema
@@ -248,13 +270,12 @@ def main_news() -> list:
             d, name = os.path.split(_store._SQLITE_PATH)
             path = os.path.join(d, name.removeprefix("lab_"))
             if not os.path.exists(path):
-                return []
+                return None
             with closing(__import__("sqlite3").connect(f"file:{path}?mode=ro", uri=True)) as conn:
                 row = conn.execute(sql.format("", "?", "?"), (KV_USER, KV_KEY)).fetchone()
-        rows = json.loads(row[0]) if row and row[0] else []
+        return json.loads(row[0]) if row and row[0] else None
     except Exception:
-        return []
-    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+        return None
 
 
 def save_scan(scan: dict, day: _dt.date) -> bool:

@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from analysis.lab import fundamentals as fund
 
 CAPITAL = 1_000_000.0
-SCORE_WORDS = {"total": "lab score", "score3": "steady-rise score"}
+SCORE_WORDS = {"total": "lab score", "score3": "steady-rise score", "blend": "main + 52-week score"}
+SCORE_MAX = {"blend": 110}   # main 0-90 + the lab's 52-week part 0-20; the others are out of 100
 BUYS = ("STRONG BUY", "BUY")
 HUNTER_MOMENTUM = 16.0   # momentum part (out of 20) that counts as "strong momentum"
 
@@ -114,6 +115,20 @@ BOOKS = (
                  "to 36% from a peak in 2017-2026 and 74% in 2005-2016. Its lead over the lab score was not "
                  "reliable in both halves of the data. Past results, not a promise.",
           **_WINNER),
+    _book("blend", "Blend: main + 52-week + high bar",
+          "The main app's 0-90 score plus the lab's 'near its 52-week high, price swings tightening' part "
+          "(0-20), so 0-110. Buys only at 90+ and in an uptrend (stage 2); otherwise the same rules as the main "
+          "account: 10 slots, weekly buys, sell at 15% below the buy price, when this score falls below 50, on a "
+          "downtrend or after 120 sessions. The main score comes from the main app's last scan of the day; on a "
+          "day it is missing, this book neither buys nor fades.",
+          score_key="blend", actions=(),
+          replay="In the Dec 2026 replay (HIGH_BAR_2026-12) this book grew 14.5% a year after charges in "
+                 "2017-2026 (the main app's 75+ high bar 13.6%, the lab score 16.5%, the average stock 11.7%) "
+                 "and 16.4% in 2005-2016 (main high bar 14.1%, lab score 25.4%, average stock 10.3%). It fell "
+                 "up to 29% from a peak in 2017-2026 and 50% in 2008. Its lead over the main high bar is small "
+                 "and not proven month by month, and the lab score did better in both periods. Past results, "
+                 "not a promise.",
+          **dict(_WINNER, min_score=90, fade_below=50)),
     _book("quick", "Control (old quick-trade rule)",
           "The app's original quick-trade rule, kept as a yardstick with its own ₹10 lakh: buys STRONG BUY and BUY "
           "(only STRONG BUY when Nifty is below its 200-day average), stop 2×ATR below, target 3×ATR above, out "
@@ -213,7 +228,8 @@ BOOKS = (
          account="Lab", strategy="Lab main: your picks", orders_key="lab_hand_orders", retired=True,
          stop_pct=0.15, **_FADE),
 )
-MAIN, CONTROL, MINE = BOOKS[0], BOOKS[3], BOOKS[-1]   # CONTROL: the winding-down old trades; MINE: your picks
+# CONTROL: the winding-down old trades; MINE: your picks
+MAIN, CONTROL, MINE = BOOKS[0], next(b for b in BOOKS if b.key == "control"), BOOKS[-1]
 
 
 def _breakout(row: dict):
@@ -383,7 +399,8 @@ def exit_on_bar(book: Book, trade: dict, bar, today: _dt.date, score: dict | Non
     v = s.get(book.score_key)
     if book.fade_below is not None and v is not None and float(v) < book.fade_below:
         word = "Score" if book.score_key == "total" else SCORE_WORDS[book.score_key].capitalize()
-        return c, f"{word} faded to {float(v):.0f}/100 (below {book.fade_below:.0f}): sold at the close"
+        return c, (f"{word} faded to {float(v):.0f}/{SCORE_MAX.get(book.score_key, 100)} "
+                   f"(below {book.fade_below:.0f}): sold at the close")
     if book.exit_stage4 and s.get("stage") == 4:
         return c, "Trend turned into a downtrend (stage 4): sold at the close"
     if s.get("action") in book.exit_actions:
