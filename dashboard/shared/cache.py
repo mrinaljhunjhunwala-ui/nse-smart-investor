@@ -721,6 +721,9 @@ def _score_to_dict(s, extended: bool = False) -> dict:
         "sl":       s.stop_loss,
         "tp":       s.target,
         "rr":       s.risk_reward,
+        # HIGH_BAR_2026-12: the buy bar needs the lab trend stage; high_tight feeds the ledger shadow score
+        "lab_stage":  getattr(s, "lab_stage", None),
+        "high_tight": getattr(s, "high_tight", None),
     }
     if extended:
         base.update({
@@ -1096,6 +1099,11 @@ def _home_top_picks(vix_regime: str = "normal", n: int = 20, sector_ranks: tuple
             # made every scan read as if it were all weak backfill, which is
             # what looked like "no positive-return stocks" to the user.
             s["tier"] = "watch" if act == "WATCHLIST" else "strong"
+            if act != "WATCHLIST":   # owner, 17 Dec 2026: a buy needs score 75+ AND an uptrend
+                from analysis.high_bar import high_bar_reason
+                _why = high_bar_reason(sc, s.get("lab_stage"))
+                if _why:
+                    s["tier"], s["not_buy_reason"] = "watch", _why
             buys.append(s)
         elif act in ("EXIT", "CAUTION"):
             sells.append(s)
@@ -1442,6 +1450,8 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
                     "technical": s.technical_score, "momentum": s.momentum_score,
                     "volume": s.volume_score,
                     "prior_high_20": getattr(s, "prior_high_20", None),
+                    "lab_stage": getattr(s, "lab_stage", None),
+                    "high_tight": getattr(s, "high_tight", None),
                     # FIX HZ1-WL: score_stock() already computes a horizon label
                     # ("Swing (3-10 trading days)" / "Positional (2-6 weeks)")
                     # and a valid_until date for every stock it scores, but this
@@ -1475,7 +1485,8 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
                 "rr": s.get("rr"),
                 "horizon": s.get("horizon", ""), "valid_until": s.get("valid_until", ""),
                 # composite parts, stored on the ledger row (not shown)
-                **{k: s.get(k) for k in ("technical", "momentum", "volume", "sentiment")}}
+                **{k: s.get(k) for k in ("technical", "momentum", "volume", "sentiment",
+                                         "lab_stage", "high_tight")}}
 
     # FIX C1: track how many stocks would have matched more than one bucket,
     # so threshold overlap drift is visible in logs.

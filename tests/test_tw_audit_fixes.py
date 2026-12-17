@@ -120,22 +120,26 @@ def _page_funcs():
     path = os.path.join(_ROOT, "dashboard", "pages", "04_tomorrow_watchlist.py")
     tree = ast.parse(open(path, encoding="utf-8").read())
     keep = [n for n in tree.body if isinstance(n, ast.FunctionDef)
-            and n.name in ("_is_bullish_item", "_can_order", "_header_label")]
+            and n.name in ("_is_bullish_item", "_not_buy_reason", "_can_order", "_header_label")]
     ns = {"_display_label": lambda a: a}
     exec(compile(ast.Module(body=keep, type_ignores=[]), path, "exec"), ns)
     return ns
 
 
-@pytest.mark.parametrize("kind, sig, action, can, label", [
-    ("breakout", "🚀 Breakout setup", "BUY", True, "BUY"),
-    ("reversal", "🔄 Bullish divergence", "BUY", True, "BUY"),
-    ("reversal", "🔄 Bullish divergence", "REDUCE", False, "WATCH"),
-    ("reversal", "🔄 Bullish divergence", "CAUTION", False, "WATCH"),
-    ("reversal", "🔄 Bearish divergence", "BUY", False, "WATCH · bearish setup"),
-    ("breakdown", "🔻 Breakdown risk", "EXIT", False, "WATCH · bearish setup"),
+@pytest.mark.parametrize("kind, sig, action, score, stage, can, label", [
+    ("breakout", "🚀 Breakout setup", "BUY", 80, 2, True, "BUY"),
+    ("reversal", "🔄 Bullish divergence", "BUY", 75, 2, True, "BUY"),
+    ("reversal", "🔄 Bullish divergence", "REDUCE", 80, 2, False, "WATCH"),
+    ("reversal", "🔄 Bullish divergence", "CAUTION", 80, 2, False, "WATCH"),
+    ("reversal", "🔄 Bearish divergence", "BUY", 80, 2, False, "WATCH · bearish setup"),
+    ("breakdown", "🔻 Breakdown risk", "EXIT", 80, 2, False, "WATCH · bearish setup"),
+    # high bar (owner, 17 Dec 2026): a BUY needs score 75+ AND lab trend stage 2
+    ("breakout", "🚀 Breakout setup", "BUY", 70, 2, False, "WATCH · under the buy bar"),
+    ("breakout", "🚀 Breakout setup", "STRONG BUY", 85, 3, False, "WATCH · under the buy bar"),
+    ("breakout", "🚀 Breakout setup", "BUY", 80, None, False, "WATCH · under the buy bar"),
 ])
-def test_order_gate_and_header(kind, sig, action, can, label):
+def test_order_gate_and_header(kind, sig, action, score, stage, can, label):
     f = _page_funcs()
-    it = {"signal_type": sig, "action": action}
+    it = {"signal_type": sig, "action": action, "score": score, "lab_stage": stage}
     assert f["_can_order"](it, kind) is can
     assert f["_header_label"](it, kind) == label

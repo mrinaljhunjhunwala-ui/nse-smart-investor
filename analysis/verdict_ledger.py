@@ -253,7 +253,10 @@ def ensure_schema() -> None:
                         # component can be graded on its own. NULL when the writer lacks them.
                         ("technical_score", real), ("momentum_score", real),
                         ("volume_score", real), ("sentiment_score", real),
-                        ("market_regime", "TEXT"))
+                        ("market_regime", "TEXT"),
+                        # 2026-12-17 (HIGH_BAR_2026-12): lab trend stage + SHADOW "main + 52-week high"
+                        # score (composite + lab high_tight part). Recorded for a March 2027 re-check only.
+                        ("lab_stage", "INTEGER"), ("shadow_main_52w", real))
         if is_pg:
             for c, t in _shadow_cols:
                 cur.execute(f"ALTER TABLE verdict_log ADD COLUMN IF NOT EXISTS {c} {t}")
@@ -401,6 +404,10 @@ def log_verdict(*,
             logged_date = session_date(now).isoformat()
             shadow = _breadth_shadow()     # SHADOW: recorded only, never read by scoring
         parts = tuple(_num(sub_scores, k) for k in _SUB_SCORE_KEYS)
+        _stage, _ht, _sc = (v if v == v else None   # NaN (a pandas row) counts as missing
+                            for v in (_num(sub_scores, k) for k in ("lab_stage", "high_tight", "score")))
+        lab_shadow = (int(_stage) if _stage is not None else None,
+                      round(_sc + _ht, 1) if _sc is not None and _ht is not None else None)
         regime = _regime_at_log(as_of)
         row = (
             logged_at,
@@ -427,13 +434,15 @@ def log_verdict(*,
             ((backfill_note or "")[:500] or None) if as_of is not None else None,
             *parts,
             regime,
+            *lab_shadow,
         )
         cols = ("logged_at,logged_date,ticker,entry_price,verdict,conviction,"
                 "confidence,horizon,composite_score,composite_action,tqs,"
                 "valuation_posture,thesis_verdict,thesis_score,quality_score,"
                 "quality_flags,limiting_gate,primary_reason,source,"
                 "breadth_label,breadth_pct_above_50dma,backfilled,backfill_note,"
-                "technical_score,momentum_score,volume_score,sentiment_score,market_regime")
+                "technical_score,momentum_score,volume_score,sentiment_score,market_regime,"
+                "lab_stage,shadow_main_52w")
         placeholders = ",".join(["?"] * len(row))
 
         with _store._get_conn() as conn:
