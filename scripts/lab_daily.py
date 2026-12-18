@@ -514,7 +514,7 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
     step("saved", c.save_scan, dict(scan, market_falling=falling), today)
     from analysis import verdict_ledger as vl
     step("trades", fill_and_manage, today, scores, history_fn, B.BOOKS, week_end(today), n500)
-    step("returns", vl.backfill_returns)
+    step("returns", grade_all, vl)
     picks = [r for r in rows if r["score"].get("action") in _BUY][:20]   # what Top Picks shows
     step("calls", c.log_lab_calls, picks)
     step("watchlist", log_watchlist, rows)
@@ -534,6 +534,23 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
     step("equity", record_equity, today, rows)
     step("review", review_trades, today, history_fn)   # after the exits and today's average-stock level
     return out
+
+
+def grade_all(vl, max_passes: int = 20) -> dict:
+    """Grade every due call, 200 at a time. One pass graded only the newest 200, and the
+    ~385 watchlist rows a day left the 20 Top Picks ungraded (18 Dec 2026)."""
+    attempted: set = set()
+    total = {"passes": 0, "scanned": 0, "updated": 0}
+    for _ in range(max_passes):
+        s = vl.backfill_returns(attempted=attempted)
+        if not s.get("scanned"):
+            break
+        total["passes"] += 1
+        total["scanned"] += s["scanned"]
+        total["updated"] += s.get("updated", 0)
+        if not s.get("tickers_fetched"):   # prices down: stop, the next run retries
+            break
+    return total
 
 
 def main() -> int:
