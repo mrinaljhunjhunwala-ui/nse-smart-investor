@@ -502,3 +502,19 @@ def test_main_scores_reads_todays_main_snapshot_only(monkeypatch):
     assert common.main_scores(dt.date(2026, 12, 19)) == {}     # yesterday's scan: no blend today
     monkeypatch.setattr(common, "main_kv", lambda key, user: None)
     assert common.main_scores(dt.date(2026, 12, 18)) == {}
+
+
+def test_grade_all_runs_until_nothing_left():
+    import types
+    from scripts.lab_daily import grade_all
+    left = [200, 200, 37, 0]   # 437 due calls: three passes, not one
+    seen = []
+
+    def fake(attempted):
+        seen.append(len(attempted))
+        n = left.pop(0)
+        attempted.update(range(len(attempted), len(attempted) + n))
+        return {"scanned": n, "updated": n, "tickers_fetched": 5}
+    out = grade_all(types.SimpleNamespace(backfill_returns=fake))
+    assert out == {"passes": 3, "scanned": 437, "updated": 437}
+    assert seen == [0, 200, 400, 437]   # each pass skips rows already tried; the 4th finds none
