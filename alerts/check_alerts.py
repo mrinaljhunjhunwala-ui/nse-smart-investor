@@ -51,6 +51,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from analysis.action_labels import action_display_label, verdict_display_label  # noqa: E402
+from utils.telegram import bots  # noqa: E402
 
 _ALERTS_CSV  = os.path.join(_ROOT, "data", "alerts.csv")
 _STATE_JSON  = os.path.join(_ROOT, "data", "alert_state.json")
@@ -124,14 +125,23 @@ def _stock_line(word: str, symbol, price=None, stop=None, target=None, extra: st
     return parts[0] + ("  " + " · ".join(tail) if tail else "")
 
 
-def send_telegram(text: str) -> bool:
-    """Send an HTML message to the configured Telegram chat."""
-    token   = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-    if not token or not chat_id:
+def send_telegram(text: str, model: bool = False) -> bool:
+    """Send an HTML message to Telegram. model=True: the "Model report" bot (scorecards,
+    job health), falling back to the main "Market & calls" bot."""
+    pairs = bots(model)
+    if not pairs:
         print("[telegram] TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set — printing instead:")
         print(text)
         return False
+    for i, (token, chat_id) in enumerate(pairs):
+        if i:
+            print("[telegram] model bot failed — sending on the main bot")
+        if _tg_post(token, chat_id, text):
+            return True
+    return False
+
+
+def _tg_post(token: str, chat_id: str, text: str) -> bool:
     try:
         url  = f"https://api.telegram.org/bot{token}/sendMessage"
         data = urllib.parse.urlencode({
@@ -208,7 +218,7 @@ def _subject_from_message(msg: str, fallback: str) -> str:
     return (first[:120] + "...") if len(first) > 120 else first
 
 
-def dispatch(msg: str, *, subject: str = "NSE Smart Investor alert") -> bool:
+def dispatch(msg: str, *, subject: str = "NSE Smart Investor alert", model: bool = False) -> bool:
     """Fan one alert out to every configured channel. Returns True if at
     least one channel accepted the message (so the de-dup marker gets
     set), False only if BOTH channels failed AND neither was in console-
@@ -216,7 +226,7 @@ def dispatch(msg: str, *, subject: str = "NSE Smart Investor alert") -> bool:
     count as delivered locally (matching prior behaviour so a local dev
     run still marks the state file)."""
     _subj = _subject_from_message(msg, fallback=subject)
-    _tg_ok    = send_telegram(msg)
+    _tg_ok    = send_telegram(msg, model=model)
     _gmail_ok = send_gmail(_subj, msg)
     # Name the alert in the run log — "1 alert(s) sent" alone didn't say which.
     print(f"[sent] {_subj} (telegram={'ok' if _tg_ok else 'fail'}, "
@@ -1455,7 +1465,7 @@ def check_eod_scorecard(state: dict, today: str) -> int:
                      user_id="_system")
     except Exception as e:                                  # noqa: BLE001
         print(f"[eod] could not save the scorecard: {e}")
-    if dispatch("\n".join(lines), subject="Today's calls — end-of-day check"):
+    if dispatch("\n".join(lines), subject="Today's calls — end-of-day check", model=True):
         _mark_fired(state, key, today)
         return 1
     return 0
@@ -1818,6 +1828,10 @@ def check_test_alert(state: dict, today: str) -> int:
     _gmail_ok = send_gmail(subject, body_html)
 
     print(f"[test] Telegram send returned: {_tg_ok}")
+    if len(bots(model=True)) > 1:   # second bot configured: prove it too
+        send_telegram("🧪 <b>Test — Model report bot</b>\nScorecards and job health arrive here. If you "
+                      "see this in the Market &amp; calls chat instead, the new token or chat id is wrong, "
+                      "or you have not pressed Start in the new bot.", model=True)
     print(f"[test] Gmail    send returned: {_gmail_ok}")
 
     if _tg_ok or _gmail_ok:
@@ -2254,13 +2268,13 @@ def check_weekly_scorecard(state: dict, today: str, now: datetime.datetime | Non
             lines[-1:-1] = [*extra, ""]
     except Exception as e:
         print(f"[scorecard] catalyst record skipped: {e}")
-    if dispatch("\n".join(lines), subject="Weekly report card — NSE Smart Investor"):
+    if dispatch("\n".join(lines), subject="Weekly report card — NSE Smart Investor", model=True):
         _mark_fired(state, key, today)
         try:    # the longer record, as its own short message so the card stays within its line cap
             from analysis.calibration_summary import record_summary
             more = longer_record_lines(record_summary(ledger))
             if more:
-                dispatch("\n".join(more), subject="Longer record — NSE Smart Investor")
+                dispatch("\n".join(more), subject="Longer record — NSE Smart Investor", model=True)
         except Exception as e:
             print(f"[scorecard] longer record skipped: {e}")
         return 1
@@ -2519,7 +2533,7 @@ def check_relay_heartbeat(state: dict, today: str, now: datetime.datetime | None
         err = str(hb.get("last_error") or "").strip()
         msg = (f"⚠️ <b>Live price relay stopped at {when}</b> — prices fall back to Yahoo "
                "(can lag ~15 min)." + (f"\nLast error: {_h(err[:120])}" if err else ""))
-        if send_telegram(msg):
+        if send_telegram(msg, model=True):
             _mark_fired(state, key, today)
             return 1
     except Exception as e:                                  # noqa: BLE001

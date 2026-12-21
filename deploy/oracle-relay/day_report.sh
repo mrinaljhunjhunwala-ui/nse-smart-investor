@@ -84,7 +84,7 @@ fi
 import sys
 from utils.telegram import TelegramAlerter
 text = open(sys.argv[1], encoding="utf-8").read()
-t = TelegramAlerter()
+t = TelegramAlerter(model=True)
 for i in range(0, len(text), 3800):
     t.send_text(text[i:i + 3800])
 EOF

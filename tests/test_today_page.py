@@ -97,12 +97,12 @@ def test_ticker_tape_is_nifty50_gainers_then_losers(monkeypatch):
 def test_dispatch_logs_sent_alerts(monkeypatch):
     import alerts.check_alerts as ca
     import trade_store as store
-    monkeypatch.setattr(ca, "send_telegram", lambda msg: True)
+    monkeypatch.setattr(ca, "send_telegram", lambda msg, **k: True)
     monkeypatch.setattr(ca, "send_gmail", lambda subj, msg: False)
     assert ca.dispatch("📡 <b>Movers radar</b> · 11:00\n▲ <b>A&amp;B</b> +5%", subject="Movers radar")
     log = store.kv_get(f"alerts_sent:{dt.datetime.now(IST):%Y-%m-%d}", None, user_id="_system")
     assert log[-1]["text"].startswith("📡 Movers radar") and "A&B" in log[-1]["text"]
-    monkeypatch.setattr(ca, "send_telegram", lambda msg: False)
+    monkeypatch.setattr(ca, "send_telegram", lambda msg, **k: False)
     n = len(log)
     assert not ca.dispatch("nope")
     assert len(store.kv_get(f"alerts_sent:{dt.datetime.now(IST):%Y-%m-%d}", None, user_id="_system")) == n

@@ -103,6 +103,7 @@ Fill in after each `=` (no spaces, no quotes):
 | `ANGEL_TOTP_SECRET` | The TOTP secret (the long code from enabling TOTP, not the 6 digits) |
 | `DATABASE_URL` | Exactly the same `DATABASE_URL` as in your Streamlit / GitHub secrets |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Optional: remove the `#` and fill in to get one message a day if the relay gets no prices |
+| `TELEGRAM_MODEL_BOT_TOKEN`, `TELEGRAM_MODEL_CHAT_ID` | Optional second bot ("Model report"): day report, weekly review and job-failure notes go there. Without it they stay on the bot above |
 
 Save with **Ctrl+O, Enter**, exit with **Ctrl+X**. The file is readable only by the
 administrator (permission 600) and never leaves the VM.

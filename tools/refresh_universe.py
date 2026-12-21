@@ -359,7 +359,7 @@ def notify(text: str) -> None:
     print(text)
     try:
         from utils.telegram import TelegramAlerter
-        alerter = TelegramAlerter()
+        alerter = TelegramAlerter(model=True)
         alerter.send_text(alerter._escape_md(text))
     except Exception as exc:  # noqa: BLE001 — a missing/broken Telegram must not fail the job
         print(f"  [Telegram] unavailable: {exc}", file=sys.stderr)

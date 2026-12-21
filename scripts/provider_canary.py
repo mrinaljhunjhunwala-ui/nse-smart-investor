@@ -487,7 +487,7 @@ def send_telegram(text: str, alerter_factory: Optional[Callable[[], Any]] = None
     try:
         if alerter_factory is None:
             from utils.telegram import TelegramAlerter
-            alerter_factory = TelegramAlerter
+            alerter_factory = lambda: TelegramAlerter(model=True)  # noqa: E731
         return bool(alerter_factory().send_text(text))
     except Exception as e:
         print(f"[provider_canary] Telegram send failed (ignored): {type(e).__name__}: {e}")

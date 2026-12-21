@@ -359,14 +359,18 @@ class Relay:
 
 
 def telegram_notify(text: str) -> bool:
-    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-    chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-    if not token or not chat:
-        return False
-    data = urllib.parse.urlencode({"chat_id": chat, "text": text}).encode()
-    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
-    with urllib.request.urlopen(req, timeout=15) as r:
-        return r.status == 200
+    """Job health: the "Model report" bot, else the main bot."""
+    from utils.telegram import bots
+    for token, chat in bots(model=True):
+        data = urllib.parse.urlencode({"chat_id": chat, "text": text}).encode()
+        req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                if r.status == 200:
+                    return True
+        except Exception as e:                              # noqa: BLE001
+            _log.debug("notify failed: %s", type(e).__name__)
+    return False
 
 
 def run_forever(relay: Relay, *, sleep: Callable[[float], None] = time.sleep,

@@ -514,7 +514,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         try:
             from alerts.check_alerts import dispatch
             dispatch("\n".join(telegram_lines(res["summary"], res["sessions"])),
-                     subject="Results / news calls replayed")
+                     subject="Results / news calls replayed", model=True)
         except Exception as e:                                  # noqa: BLE001
             print(f"[replay] Telegram send failed (ignored): {type(e).__name__}: {e}")
     return 0
