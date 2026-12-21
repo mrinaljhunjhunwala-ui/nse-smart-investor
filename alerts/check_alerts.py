@@ -499,6 +499,44 @@ def check_paper_targets(state: dict, today: str) -> int:
     return 1
 
 
+def check_rebuy_watch(state: dict, today: str) -> int:
+    """Once a day from 15:00 (the alert job's last runs): paper BUYs stopped out in the last 30 sessions that have
+    recovered (8%+ off the low, back in an uptrend) get one plain-words message each
+    (trading.rebuy_watch); every signal is logged and graded 5/10/20 sessions later."""
+    if _already_fired(state, "rebuy_watch", today) or _now_hm() < "15:00":
+        return 0
+    try:
+        import trade_store as store
+        from analysis.score import score_stock
+        from data.fetcher import fetch_single
+        from data.news_feed import fetch_news
+        from trading import rebuy_watch as RW
+    except Exception as e:
+        print(f"[rebuy] import failed: {e}")
+        return 0
+
+    def _nifty(day):
+        try:
+            c = fetch_single("^NSEI", period="6mo")["Close"].dropna()
+            c.index = pd_index_days(c.index)
+            i = list(c.index).index(day)
+            return (float(c.iloc[i]) / float(c.iloc[i - 1]) - 1) * 100 if i > 0 else None
+        except Exception:
+            return None
+
+    n = RW.run(store, today, send=lambda m: dispatch(m, subject="Re-buy watch — NSE Smart Investor"),
+               bars_fn=lambda tk: fetch_single(tk, period="6mo"), score_fn=score_stock,
+               news_fn=lambda tk: [x.get("title", "") for x in fetch_news(tk, max_items=3)], nifty_fn=_nifty)
+    _mark_fired(state, "rebuy_watch", today)
+    return n
+
+
+def pd_index_days(idx) -> list:
+    """A price index as 'YYYY-MM-DD' strings."""
+    import pandas as pd
+    return [pd.Timestamp(d).strftime("%Y-%m-%d") for d in idx]
+
+
 def paper_stop_exit(price, low, sl):
     """Exit price for a long trade whose stop was hit, else None. At or below the
     stop now: filled at the current price (a gap down fills lower). Only the day's
@@ -2574,6 +2612,7 @@ def main() -> int:
             "movers":    _movers_radar(state, today),
             "guard":     _holding_guard(state, today),
             "paper":     check_paper_targets(state, today),
+            "rebuy":     check_rebuy_watch(state, today),
             "relay":     check_relay_heartbeat(state, today),
         }
         print("[main] per-check: " + ", ".join(f"{k}={v}" for k, v in _counts.items()))
