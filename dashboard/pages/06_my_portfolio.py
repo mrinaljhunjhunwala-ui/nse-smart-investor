@@ -109,6 +109,7 @@ from dashboard.shared.chart_helpers import _ROOT, render_top_bar, rdylgn_bg, tic
 from dashboard.shared.squareoff_monitor import render_squareoff_monitor
 from dashboard.shared.cache import STOCK_SEARCH_MAP  # FIX MH6
 from analysis.portfolio_concentration import analyze_concentration, concentration_grade
+from utils.portfolios import BROKER as _PF_BROKER, NAMES as _PF_NAMES  # noqa: E402
 from analysis.portfolio_fundamentals import (
     batch_fetch_fundamentals, compute_quality_score, quality_score_coverage,
 )
@@ -175,7 +176,6 @@ def _holdings_csv_tmpfile(df: pd.DataFrame) -> str:
 # ════════════════════════════════════════════════════════════════════════
 # FIX MH1 — MANUAL HOLDINGS: add / edit / remove
 # ════════════════════════════════════════════════════════════════════════
-from utils.portfolios import BROKER as _PF_BROKER, NAMES as _PF_NAMES
 _pf_name = st.segmented_control("Portfolio", _PF_NAMES, default=_PF_NAMES[0], key="pf_picker") or _PF_NAMES[0]
 if _pf_name == _PF_BROKER:
     st.caption("Filled from your Angel One account once a day; it always matches what the broker holds.")
