@@ -1710,7 +1710,15 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
     if as_of is not None:
         out["point_in_time"]["ledger_rows_added"] = _logged
 
+    # Owner, 22 Dec 2026 (TW timing study): bullish reversals lost to the average stock live and in two
+    # studies. They stay logged above (graded as tw:reversal_bull) but are not shown, sent or bought.
+    out["reversal_watch"] = [p for p in out["reversal_watch"] if not is_bull_reversal(p)]
     return out
+
+
+def is_bull_reversal(p: dict) -> bool:
+    """A reversal-watch pick that points up (bullish divergence)."""
+    return "Bearish" not in str(p.get("signal_type"))
 
 
 _TW_KV_KEY  = "tomorrow_watchlist_snapshot"
@@ -1771,7 +1779,7 @@ def _tw_session_from_ledger(today: "datetime.date") -> dict:
         data = {"breakout_candidates": [], "reversal_watch": [], "breakdown_watch": []}
         for r in df.to_dict("records"):
             b = bk.get(int(r["id"]))
-            if b is None:       # untagged legacy row: bucket unknown, do not guess "breakout"
+            if b is None or b == "reversal_bull":   # untagged legacy row / hidden bucket (22 Dec 2026)
                 continue
             key = ("breakdown_watch" if b == "breakdown" else
                    "reversal_watch" if b.startswith("reversal") else "breakout_candidates")

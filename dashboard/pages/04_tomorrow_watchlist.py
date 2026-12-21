@@ -55,10 +55,11 @@ from dashboard.shared.nav import render_sidebar
 from dashboard.shared.chart_helpers import render_top_bar
 from dashboard.shared.cache import (
     _tomorrow_watchlist, get_tomorrow_watchlist, get_display_name,
-    get_tw_ledger, get_regime_snapshot, _picks_live_prices,
+    get_tw_ledger, get_regime_snapshot, _picks_live_prices, is_bull_reversal,
 )
 from analysis.tw_scorecard import (
-    MOVE_BAND, follow_through_rate, prior_picks, row_direction, settle_stats, settled_triples,
+    MOVE_BAND, buy_cell, buy_vs_avg, follow_through_rate, prior_picks, row_direction, settle_stats,
+    settled_triples,
     split_by_market, verdict,
 )
 from dashboard.shared.trade_utils import (
@@ -225,7 +226,8 @@ if _TW_TRADED:
 
 _brk_items = _wl.get("breakout_candidates", []) or []
 _bdn_items = _wl.get("breakdown_watch", []) or []
-_rev_items = _wl.get("reversal_watch", []) or []
+# Bullish reversals are hidden (owner, 22 Dec 2026); also drops them from snapshots saved before that.
+_rev_items = [p for p in (_wl.get("reversal_watch", []) or []) if not is_bull_reversal(p)]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -307,17 +309,31 @@ def _setup_name(signal_type: str) -> str:
     return s
 
 
-# 🟢 "Good news tonight": names the evening news reader (alerts/news_evening.py) rated good.
-# A reading of the news only; it does not change any score or setup.
+# 🟢 "Good news tonight" / 🔴 "Bad news": the evening news reader's ratings (alerts/news_evening.py).
+# 🔴 lasts 30 days, the Lab's rule (analysis/lab/hints.news_badge; owner, 22 Dec 2026). A reading of the
+# news only; it does not change any score or setup.
 try:
-    from data.news_log import good_tonight as _good_tonight
-    _GOOD_NEWS = _good_tonight()
+    import datetime as _dt
+    from analysis.lab.hints import news_badge as _hint_badge
+    from data.news_log import good_tonight as _good_tonight, load as _load_news
+    _NEWS_ROWS = _load_news()
+    _GOOD_NEWS = _good_tonight(_NEWS_ROWS)
+    _NEWS_DAY = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=5, minutes=30))).date()
 except Exception:
-    _GOOD_NEWS = {}
+    _NEWS_ROWS, _GOOD_NEWS, _hint_badge = [], {}, None
+
+
+def _bad_news(ticker) -> "str | None":
+    """The reason when the news reader rated this name 🔴 bad in the last 30 days, else None."""
+    b = _hint_badge(_NEWS_ROWS, str(ticker or ""), _NEWS_DAY) if _hint_badge and _NEWS_ROWS else None
+    return b[1] if b and b[0] == "🔴" else None
 
 
 def _news_badge(ticker) -> str:
-    """Escaped pill HTML for a good-news name, else ''."""
+    """Escaped pill HTML for a bad-news (wins) or good-news name, else ''."""
+    bad = _bad_news(ticker)
+    if bad is not None:
+        return chip_pill("🔴 Bad news", "bad", title=html.escape(bad))
     reason = _GOOD_NEWS.get(str(ticker or "").upper().replace(".NS", ""))
     return chip_pill("🟢 Good news tonight", "good", title=html.escape(reason)) if reason is not None else ""
 
@@ -352,14 +368,7 @@ def _gate_cells() -> list:
         ("Split", f"{len(_brk_items)} · {len(_bdn_items)} · {len(_rev_items)}",
          "breakout · breakdown · reversal"),
     ]
-    _ft, _ft_n, _ft_s = _follow_through_rate(_ledger)
-    _beat = _ft_s.get("beat_rate") if _ft is not None else None
-    cells.append(("5D follow-through",
-                  f"{_ft:.0f}%" if _ft is not None else "–",
-                  (f"n={_ft_n} · ≥{_MOVE_BAND:.0f}% with the setup"
-                   + (f" · {_beat:.0f}% beat Nifty" if _beat is not None else ""))
-                  if _ft is not None
-                  else f"{_ft_n} settled so far, needs 5"))
+    cells.append(buy_cell(buy_vs_avg(_ledger), _follow_through_rate(_ledger)[0]))
     try:
         _reg = get_regime_snapshot() or {}
     except Exception:
@@ -831,7 +840,9 @@ def _render_detail(it: dict, rank: int, kind: str, key_prefix: str) -> None:
         f'{it["score"]:.0f}/90 · {html.escape(_header_label(it, kind))}</span>'
         f'</div>'
         f'{_flag_badge}'
-        + (f'<div style="font-size:12px;color:var(--bull);margin-top:3px">🟢 Good news tonight: '
+        + (f'<div style="font-size:12px;color:var(--bear);margin-top:3px">🔴 Bad news: '
+           f'{html.escape(_bad_news(_lbl) or "")}</div>' if _bad_news(_lbl) is not None
+           else f'<div style="font-size:12px;color:var(--bull);margin-top:3px">🟢 Good news tonight: '
            f'{html.escape(_GOOD_NEWS.get(_lbl.upper(), ""))}</div>' if _lbl.upper() in _GOOD_NEWS else "")
         + f'<div style="font-size:11px;color:{accent};font-weight:600;margin-top:3px">'
         f'{it["signal_type"]} · key level {it["key_level"]}</div>'
@@ -1009,7 +1020,7 @@ st.markdown(
 )
 st.caption(
     "**How to read this page:** green card = breakout (bullish idea) · red card = breakdown "
-    "(warning, not a buy) · purple card = reversal (possible turnaround) · 🟢 good news / 🔴 bad news "
+    "(warning, not a buy) · purple card = bearish reversal (warning, not a buy) · 🟢 good news / 🔴 bad news "
     "from the evening news reader (information only) · 🌅 = your paper orders that fill at the next 09:15 open. "
     "Breakout here means: rated BUY / STRONG BUY with good momentum and volume, and the price is above its "
     "20-day high."
@@ -1035,8 +1046,8 @@ with _t2:
     _render_bucket(_bdn_items, "breakdown", "tw_bdn")
 with _t3:
     st.caption(
-        "Divergences: price and momentum disagreeing (a potential turn). Confirm before "
-        "acting; these are watch-only, not signals."
+        "Bearish divergences: price rising while momentum fades (a possible turn down); watch-only. "
+        "Bullish reversals are no longer shown: they did worse than the average stock in two checks (Dec 2026)."
     )
     _render_bucket(_rev_items, "reversal", "tw_rev")
 with _t4:

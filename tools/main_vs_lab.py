@@ -8,8 +8,10 @@ over the same dates (from the day both apps have results):
   1. BUY + STRONG BUY calls after 1, 5 and 20 days, against Nifty and against the average
      stock (equal-weight scan universe, the main app's universe_ew_returns for both).
      Main: every verdict_ledger source except lab_*; Lab: lab_top_picks in the lab schema.
-  2. Tomorrow's Watchlist follow-through after 5 days, Hit / Miss / Flat over ±2%
-     (analysis/tw_scorecard.py). Main: tomorrow_watchlist; Lab: lab_tomorrow_watchlist.
+  2. Tomorrow's Watchlist buy names after 5 days against the average stock, after 0.3% charges
+     (analysis/tw_scorecard.buy_vs_avg; owner, 22 Dec 2026: the ±2% hit rate rewarded AVOID calls in a
+     falling market). The old hit rate stays as a small column. Main: tomorrow_watchlist; Lab:
+     lab_tomorrow_watchlist.
   3. Paper books after charges (before tax): closed trades' average net % and the same
      minus the average stock over each trade's days (lab kv lab_books_daily levels).
      Main: App picks vs My picks (trading.watchlist_at_open.STRATEGY); Lab: each book.
@@ -101,12 +103,14 @@ def buy_stats(ledger: pd.DataFrame) -> dict:
 
 
 def tw_stats(ledger: pd.DataFrame) -> dict:
-    """5-day follow-through of Tomorrow's Watchlist picks (tw_scorecard.follow_through_rate)."""
-    from analysis.tw_scorecard import follow_through_rate
+    """Tomorrow's Watchlist after 5 days: buy names vs the average stock after charges (the headline),
+    plus the old ±2% hit rate over every pick (tw_scorecard.follow_through_rate)."""
+    from analysis.tw_scorecard import buy_vs_avg, follow_through_rate
     _, n, s = follow_through_rate(ledger)
     s = s or {}
-    return {"n": n, "hit": s.get("hit", 0), "miss": s.get("miss", 0), "flat": s.get("flat", 0),
-            "hit_rate": s.get("hit_rate"), "mean_vs_nifty": s.get("mean_vs_nifty")}
+    b = buy_vs_avg(ledger)
+    return {"n": n, "hit_rate": s.get("hit_rate"), "buy_n": b["n"], "buy_sessions": b["sessions"],
+            "net_vs_avg": b["net_vs_avg"], "beat_pct": b["beat_pct"]}
 
 
 def trade_stats(trades: pd.DataFrame, daily: dict) -> dict:
@@ -193,12 +197,15 @@ def render(d: dict) -> str:
             L.append(f"| {app} | {h} | {s['n']} ({s['sessions']} days) | {_p(s['vs_nifty'])} | "
                      f"{_p(s['ahead_nifty'], True)} | {_p(s['vs_avg'])} | {_p(s['ahead_avg'], True)} |")
     tw_start = d.get("tw_start") or "n/a"
-    L += ["", f"### Tomorrow's Watchlist, 5 days later (±2%, from {tw_start})", "",
-          "| App | Settled | Hit | Miss | Flat | Hit rate | vs Nifty |", "|---|---|---|---|---|---|---|"]
+    L += ["", f"### Tomorrow's Watchlist buy names, 5 days later (from {tw_start})", "",
+          "Buy names only, against the average stock after 0.3% charges. The old hit rate (±2%, every pick "
+          "including AVOID calls) is in the last column: it mostly follows the market.", "",
+          "| App | Buy picks | vs avg stock after charges | % ahead after charges | Old hit rate (all picks) |",
+          "|---|---|---|---|---|"]
     for app in ("Main", "Lab"):
         s = d["tw"][app]
-        L.append(f"| {app} | {s['n']} | {s['hit']} | {s['miss']} | {s['flat']} | "
-                 f"{_p(s['hit_rate'], True)} | {_p(s['mean_vs_nifty'])} |")
+        L.append(f"| {app} | {s['buy_n']} ({s['buy_sessions']} days) | {_p(s['net_vs_avg'])} | "
+                 f"{_p(s['beat_pct'], True)} | {_p(s['hit_rate'], True)} of {s['n']} |")
     L += ["", "### Paper books after charges (closed trades, before tax)", "",
           "| App | Book | Trades | Open | Closed | Won | Avg net % | vs avg stock |",
           "|---|---|---|---|---|---|---|---|"]
@@ -300,7 +307,8 @@ def collect() -> dict:
     return {"start": start, "tw_start": tw_start, "notes": notes,
             "buy": {"Main": buy_stats(fill_ew(since(main_led, start), ew)),
                     "Lab": buy_stats(fill_ew(since(lab_led, start), ew))},
-            "tw": {"Main": tw_stats(since(main_tw, tw_start)), "Lab": tw_stats(since(lab_tw, tw_start))},
+            "tw": {"Main": tw_stats(fill_ew(since(main_tw, tw_start), ew)),
+                   "Lab": tw_stats(fill_ew(since(lab_tw, tw_start), ew))},
             "books": books, "equity": [(names.get(k, k), *rest) for k, *rest in book_equity(daily)]}
 
 

@@ -16,7 +16,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 import streamlit as st  # noqa: E402
 
 from analysis.tw_scorecard import (  # noqa: E402
-    MOVE_BAND, follow_through_rate, prior_picks, row_direction, settle_stats, settled_triples, verdict,
+    MOVE_BAND, buy_cell, buy_vs_avg, follow_through_rate, prior_picks, row_direction, settle_stats, settled_triples,
+    verdict,
 )
 from dashboard.shared.cache import _picks_live_prices, get_regime_snapshot, get_tw_ledger  # noqa: E402
 from dashboard.shared.ui_components import chip_delta, chip_pill, follow_card, signal_table  # noqa: E402
@@ -112,8 +113,7 @@ def _setup(r: dict, d: int) -> str:
 def _strip() -> None:
     n_sc = len(scan["rows"])
     n_short = sum(len(v) for v in items.values())
-    ft, ft_n, ft_s = follow_through_rate(ledger)
-    beat = ft_s.get("beat_rate") if ft is not None else None
+    ft = follow_through_rate(ledger)[0]
     try:
         reg = get_regime_snapshot() or {}
     except Exception:
@@ -125,9 +125,7 @@ def _strip() -> None:
         ("Scanned", f"{n_sc:,}", "stocks the lab scored"),
         ("Shortlisted", str(n_short), f"{n_short / n_sc * 100:.1f}% made a list" if n_sc else "no scan"),
         ("Split", " · ".join(str(len(items[k])) for k in TABS), "dip · breakout · breakdown"),
-        ("5D follow-through", f"{ft:.0f}%" if ft is not None else "–",
-         (f"n={ft_n} · ≥{MOVE_BAND:.0f}% with the setup" + (f" · {beat:.0f}% beat Nifty" if beat is not None else ""))
-         if ft is not None else f"{ft_n} settled so far, needs 5"),
+        buy_cell(buy_vs_avg(ledger, ew=c.main_ew()), ft),
         ("Regime", f'<span style="color:var(--{tone})">{ui.esc(lab.replace("_", " ").title())}</span>',
          f"{ui.esc(conf)} confidence" if conf else ("live snapshot" if reg else "feed unavailable")),
     ])
