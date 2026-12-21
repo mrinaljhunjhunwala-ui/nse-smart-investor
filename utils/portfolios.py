@@ -1,10 +1,11 @@
 """utils/portfolios.py — the owner's named portfolios (no Streamlit).
 
-kv `portfolios` (user default) = {"Angel One": [rows], "Papa": [rows]}, row =
+kv `portfolios` (user default) = {"Mrinal's Holdings": [rows], "Papa": [rows]}, row =
 {"ticker": "X.NS", "quantity": float, "avg_buy_price": float, "date_bought": "YYYY-MM-DD" or ""}.
-"Angel One" mirrors the broker (the alerts job syncs it daily); "Papa" is entered by hand and never
-touched by the sync. The older single list `manual_portfolio_holdings` is read once as "Angel One"
-when that entry is missing, and kept as a mirror of it for older readers.
+"Mrinal's Holdings" mirrors the Angel One broker account (the alerts job syncs it daily) and is short
+term; "Papa" is entered by hand, never touched by the sync, and long term (dividends plus growth). The
+older single list `manual_portfolio_holdings` is read once as the broker portfolio when that entry is
+missing, and kept as a mirror of it for older readers. An entry saved as "Angel One" is renamed.
 """
 from __future__ import annotations
 
@@ -12,8 +13,24 @@ from typing import Dict, List, Optional
 
 KEY = "portfolios"
 LEGACY_KEY = "manual_portfolio_holdings"
-BROKER = "Angel One"
+BROKER = "Mrinal's Holdings"
+OLD_BROKER_NAMES = ("Angel One",)
 NAMES = (BROKER, "Papa")
+LONG_TERM = frozenset({"Papa"})       # no trailing line, no sell pressure from a low momentum score
+
+
+def _renamed(d: dict) -> dict:
+    for old in OLD_BROKER_NAMES:
+        if old in d:
+            rows = d.pop(old)
+            d.setdefault(BROKER, rows)
+    return d
+
+
+def is_long_term(names) -> bool:
+    """True when every portfolio holding the stock is a long-term one."""
+    names = list(names or [])
+    return bool(names) and all(n in LONG_TERM for n in names)
 
 
 def _store():
@@ -30,6 +47,7 @@ def load() -> Dict[str, List[dict]]:
     try:
         raw = _store().kv_get(KEY, None)
         out = {k: list(v) for k, v in raw.items() if isinstance(v, list)} if isinstance(raw, dict) else {}
+        _renamed(out)
         if BROKER not in out:
             legacy = _store().kv_get(LEGACY_KEY, None)
             if isinstance(legacy, list):
@@ -45,7 +63,7 @@ def save(name: str, rows: List[dict]) -> bool:
     """Replace one portfolio's rows; the others are re-read and kept as they are."""
     store = _store()
     raw = store.kv_get(KEY, None)
-    cur = dict(raw) if isinstance(raw, dict) else {}
+    cur = _renamed(dict(raw)) if isinstance(raw, dict) else {}
     if BROKER not in cur and name != BROKER:              # migrate the old list before writing
         legacy = store.kv_get(LEGACY_KEY, None)
         if isinstance(legacy, list):
@@ -74,7 +92,7 @@ def where_held(pf: Optional[Dict[str, List[dict]]] = None) -> Dict[str, List[str
 
 
 def mirror_broker(rows: List[dict], broker: List[dict]) -> tuple:
-    """New "Angel One" rows from broker holdings (symbol / qty / avg_price): broker quantity and
+    """New broker-portfolio rows from broker holdings (symbol / qty / avg_price): broker quantity and
     average price win, a known date_bought is kept, rows the broker no longer holds are dropped.
     Returns (rows, added, removed, changed) symbol lists."""
     old = {base(r.get("ticker")): r for r in rows if isinstance(r, dict)}

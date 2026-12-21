@@ -1684,30 +1684,77 @@ if _csv_source is not None:
                     _kr_scored = {}
                 from utils.portfolios import where_held as _kr_where
                 _kr_held = set(_kr_where())
-                for r in _kr_rows:
-                    _tl = _kr_line(r["symbol"], _kr_start.get(r["symbol"], "")) if _kr_start.get(r["symbol"]) else None
-                    r["act_line"] = _tl[1] if _tl else None
-                    r["swap"] = ""
-                    if r["line"] == _kr.REVIEW and _kr_scored:
-                        _sec = (_kr_scored.get(f"{r['symbol']}.NS") or {}).get("sector")
-                        r["swap"] = ", ".join(_kr.replacements(_kr_scored, _kr_held, _sec))
-                st.dataframe(pd.DataFrame([{
-                    "Stock": r["symbol"], "Weight %": r["weight"], "Gain since bought %": r["pnl_pct"],
-                    "Score /90": r["score"], "Trend": r["posture"],
-                    "Fundamentals /100": r["quality"], "Alert or bad news": r["flag"] or "—",
-                    "Line to act ₹": r["act_line"], "Read": r["line"],
-                    "Could replace with": r["swap"] or ("—" if r["line"] != _kr.REVIEW else "none clear the bar today"),
-                } for r in _kr_rows]).style.format({
-                    "Line to act ₹": "{:,.2f}",
-                    "Weight %": "{:.1f}", "Gain since bought %": "{:+.1f}", "Score /90": "{:.0f}",
-                    "Fundamentals /100": "{:.0f}"}, na_rep="—"), hide_index=True, width="stretch")
-                st.caption("The app's model output, not advice. Trend = today's composite score; "
-                           "fundamentals = the quality score above (banks, NBFCs and insurers on ROE, "
-                           "no ROCE). Press 📊 above to add fundamentals. Each week's list is saved and "
-                           "checked after 1 and 3 months against the average stock. Line to act = 8% under "
-                           "the highest close since you bought (or since the app first saw the stock); a close "
-                           "under it sends one holding alert. 'Could replace with' = today's stocks at score 75+ "
-                           "in an uptrend, other sectors first, not already held.")
+                from utils.portfolios import LONG_TERM as _kr_lt_names
+                _kr_long = _pf_name in _kr_lt_names
+                _kr_fmt = {"Weight %": "{:.1f}", "Gain since bought %": "{:+.1f}", "Score /90": "{:.0f}",
+                           "Fundamentals /100": "{:.0f}"}
+                if _kr_long:
+                    # Long term (Papa): business quality, dividend and the long-run trend; no trailing
+                    # line and no sell pressure from a low momentum score.
+                    @st.cache_data(ttl=3600, show_spinner=False)
+                    def _kr_trend(sym: str):
+                        from data.fetcher import fetch_single
+                        try:
+                            return _kr.long_run_trend(fetch_single(f"{sym}.NS", period="2y")["Close"].dropna())
+                        except Exception:  # noqa: BLE001
+                            return None, None
+                    _kr_fund = (_kr_store.kv_get("lab_fundamentals", {}, user_id="_system") or {}).get("rows") or {}
+                    for r in _kr_rows:
+                        _ab, _r1 = _kr_trend(r["symbol"])
+                        _dy = (_kr_fund.get(f"{r['symbol']}.NS") or _kr_fund.get(r["symbol"]) or {}).get("dy")
+                        r.update(above_200d=_ab, ret_1y=_r1, div_yield=_dy,
+                                 line=_kr.long_term_label(r["quality"], _dy, _ab, _r1, bool(r["flag"])))
+                    st.dataframe(pd.DataFrame([{
+                        "Stock": r["symbol"], "Weight %": r["weight"], "Gain since bought %": r["pnl_pct"],
+                        "Fundamentals /100": r["quality"], "Dividend yield %": r["div_yield"],
+                        "Over 200-day average": {True: "yes", False: "no"}.get(r["above_200d"], "—"),
+                        "1-year %": r["ret_1y"], "Alert or bad news": r["flag"] or "—", "Read": r["line"],
+                    } for r in _kr_rows]).style.format(dict(_kr_fmt, **{
+                        "Dividend yield %": "{:.1f}", "1-year %": "{:+.1f}"}), na_rep="—"),
+                        hide_index=True, width="stretch")
+                    st.caption("The app's model output, not advice. Papa's portfolio is long term (dividends "
+                               "plus growth), so a low short-term score is not a reason to sell here: the read "
+                               "uses business quality (press 📊 above; banks on ROE, no ROCE), dividend yield "
+                               "and the long-run trend (200-day average, 1 year). Holding alerts still warn on "
+                               "sharp falls, bad filings and bad news.")
+                    if any(r["line"] == _kr.LT_REVIEW for r in _kr_rows):
+                        _kr_ideas = _kr.long_term_ideas(_kr_fund, _kr_scored, _kr_held)
+                        st.markdown("**Long-term ideas to compare with the 'review' names** "
+                                    "(the app's model output, not advice)")
+                        _ki1, _ki2 = st.columns(2)
+                        for _col, _key, _ttl in ((_ki1, "dividend", "Dividend + steady growth"),
+                                                 (_ki2, "growth", "Long-term growth companies")):
+                            _col.markdown(f"*{_ttl}*")
+                            for _s, _why in _kr_ideas[_key] or [("—", "none pass the checks this week")]:
+                                _col.markdown(f"- **{_s}**: {_why}")
+                        st.caption("From the weekly company-numbers cache: last year's sales and profit growth, "
+                                   "P/E (P/B for banks), debt/equity and dividend yield; growth names also need "
+                                   "a long-run uptrend. Not already held.")
+                else:
+                    for r in _kr_rows:
+                        _st = _kr_start.get(r["symbol"])
+                        _tl = _kr_line(r["symbol"], _st) if _st else None
+                        r["act_line"] = _tl[1] if _tl else None
+                        r["swap"] = ""
+                        if r["line"] == _kr.REVIEW and _kr_scored:
+                            _sec = (_kr_scored.get(f"{r['symbol']}.NS") or {}).get("sector")
+                            r["swap"] = ", ".join(_kr.replacements(_kr_scored, _kr_held, _sec))
+                    st.dataframe(pd.DataFrame([{
+                        "Stock": r["symbol"], "Weight %": r["weight"], "Gain since bought %": r["pnl_pct"],
+                        "Score /90": r["score"], "Trend": r["posture"],
+                        "Fundamentals /100": r["quality"], "Alert or bad news": r["flag"] or "—",
+                        "Line to act ₹": r["act_line"], "Read": r["line"],
+                        "Could replace with": r["swap"] or ("none clear the bar today"
+                                                            if r["line"] == _kr.REVIEW else "—"),
+                    } for r in _kr_rows]).style.format(dict(_kr_fmt, **{"Line to act ₹": "{:,.2f}"}),
+                                                        na_rep="—"), hide_index=True, width="stretch")
+                    st.caption("The app's model output, not advice. Short term (may sell within about a month). "
+                               "Trend = today's composite score; fundamentals = the quality score above (banks, "
+                               "NBFCs and insurers on ROE, no ROCE). Press 📊 above to add fundamentals. Line to "
+                               "act = 8% under the highest close since you bought (or since the app first saw the "
+                               "stock); a close under it sends one holding alert. 'Could replace with' = today's "
+                               "stocks at score 75+ in an uptrend, other sectors first, not already held.")
+                st.caption("Each week's list is saved and checked after 1 and 3 months against the average stock.")
                 # Save this week's read once per portfolio, for grading later.
                 _kr_iso = _dt.date.today().isocalendar()
                 _kr_wk = f"{_kr_iso[0]}-W{_kr_iso[1]:02d}"

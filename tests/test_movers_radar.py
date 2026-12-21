@@ -237,7 +237,7 @@ def test_radar_quiet_outside_window_and_at_daily_cap(wired):
 
 def test_holding_guard_sends_only_trouble_once(wired, monkeypatch):
     ma, sent, kv = wired
-    monkeypatch.setattr(ma, "_where_held", lambda: {"RELIANCE": ["Angel One"], "PFC": ["Papa"], "COALINDIA": ["Papa"]})
+    monkeypatch.setattr(ma, "_where_held", lambda: {"RELIANCE": ["Mrinal's Holdings"], "PFC": ["Papa"], "COALINDIA": ["Papa"]})
     quotes = {"RELIANCE": {"price": 1400, "chg_pct": -6.2}, "PFC": {"price": 400, "chg_pct": -1.0},
               "COALINDIA": {"price": 380, "chg_pct": -0.5}}
     import utils.live_price as lp
@@ -255,7 +255,7 @@ def test_holding_guard_sends_only_trouble_once(wired, monkeypatch):
 def test_guard_catches_a_two_day_slide_and_bad_news(wired, monkeypatch):
     """VOGL, Dec 2026: 28.05 -> 26.68 -> 24.97, each day under the one-day level."""
     ma, sent, kv = wired
-    monkeypatch.setattr(ma, "_where_held", lambda: {"VOGL": ["Angel One"], "PFC": ["Papa"]})
+    monkeypatch.setattr(ma, "_where_held", lambda: {"VOGL": ["Mrinal's Holdings"], "PFC": ["Papa"]})
     import utils.live_price as lp
     monkeypatch.setattr(lp, "get_live_quote", lambda s: {"VOGL": {"price": 24.97, "chg_pct": -6.4},
                                                          "PFC": {"price": 400, "chg_pct": -0.5}}[s])
@@ -264,7 +264,7 @@ def test_guard_catches_a_two_day_slide_and_bad_news(wired, monkeypatch):
     now = dt.datetime(2026, 12, 21, 11, 0, tzinfo=IST)
     assert ma.check_holding_guard({}, "2026-12-21", now=now) == 1
     assert "down -11.0% over the last 2 sessions" in sent[0] and "news: PFC shares slump" in sent[0]
-    assert "in Angel One" in sent[0] and "in Papa" in sent[0]
+    assert "in Mrinal's Holdings" in sent[0] and "in Papa" in sent[0]
 
 
 def test_multi_day_drop_and_grading():
@@ -296,10 +296,10 @@ def test_portfolio_migration_keeps_papa(kvstore):
                     "manual_portfolio_holdings": [{"ticker": "VOGL.NS", "quantity": 100.0,
                                                    "avg_buy_price": 41.63, "date_bought": ""}]})
     pf = P.load()
-    assert pf["Papa"] == papa and pf["Angel One"][0]["ticker"] == "VOGL.NS"
-    assert P.where_held(pf) == {"VOGL": ["Angel One"], "ITC": ["Papa"]}
+    assert pf["Papa"] == papa and pf["Mrinal's Holdings"][0]["ticker"] == "VOGL.NS"
+    assert P.where_held(pf) == {"VOGL": ["Mrinal's Holdings"], "ITC": ["Papa"]}
     assert P.save("Papa", papa + [{"ticker": "TCS.NS", "quantity": 1.0, "avg_buy_price": 1.0, "date_bought": ""}])
-    assert set(kvstore["portfolios"]) == {"Papa", "Angel One"}      # migrated on first save
+    assert set(kvstore["portfolios"]) == {"Papa", "Mrinal's Holdings"}      # migrated on first save
     assert len(kvstore["portfolios"]["Papa"]) == 2
 
 
@@ -313,13 +313,14 @@ def test_broker_sync_mirrors_angel_one_and_never_touches_papa(kvstore, monkeypat
     monkeypatch.setattr(af, "get_holdings", lambda: [{"symbol": "ANGELONE", "qty": 9, "avg_price": 1900.0},
                                                      {"symbol": "VOGL", "qty": 100, "avg_price": 41.63}])
     assert ma.sync_broker_holdings() == ["VOGL"]
-    ao = kvstore["portfolios"]["Angel One"]
+    ao = kvstore["portfolios"]["Mrinal's Holdings"]
+    assert "Angel One" not in kvstore["portfolios"]
     assert ao == [{"ticker": "ANGELONE.NS", "quantity": 9.0, "avg_buy_price": 1900.0, "date_bought": "2026-01-01"},
                   {"ticker": "VOGL.NS", "quantity": 100.0, "avg_buy_price": 41.63, "date_bought": ""}]
     assert kvstore["portfolios"]["Papa"] == papa and kvstore["manual_portfolio_holdings"] == ao
     for down in (lambda: None, lambda: []):                        # unreachable / empty: no change
         monkeypatch.setattr(af, "get_holdings", down)
-        assert ma.sync_broker_holdings() == [] and kvstore["portfolios"]["Angel One"] == ao
+        assert ma.sync_broker_holdings() == [] and kvstore["portfolios"]["Mrinal's Holdings"] == ao
 
 
 def test_default_run_includes_radar_and_guard():
@@ -400,3 +401,24 @@ def test_line_break_flags_once_per_peak(monkeypatch):
     hit = ma.line_breaks("2026-12-18")          # first seen today: the high since then is 44
     assert "under its 8% line ₹40.48" in hit["VOGL"] and kv["holding_first_seen"] == {"VOGL": "2026-12-18"}
     assert ma.line_breaks("2026-12-21") == {}   # same peak: flagged once
+    monkeypatch.setattr(ma, "_where_held", lambda: {"VOGL": ["Papa"]})
+    kv.pop("guard_line_flagged")
+    assert ma.line_breaks("2026-12-21") == {}   # long-term (Papa): no trailing line
+
+
+def test_long_term_reads_and_ideas():
+    from analysis import holding_review as R
+    assert R.long_term_label(None, None, None, None) == R.LT_WATCH
+    assert R.long_term_label(30, None, True, 5) == R.LT_WATCH          # weak numbers, trend intact
+    assert R.long_term_label(30, None, False, -25) == R.LT_REVIEW
+    assert R.long_term_label(70, 3.0, True, 10) == R.LT_KEEP
+    assert R.long_term_label(50, 3.0, True, 10) == R.LT_KEEP           # dividend payer, numbers OK
+    up = pd.Series(range(1, 301), dtype=float)
+    assert R.long_run_trend(up) == (True, pytest.approx(round((300 / 51 - 1) * 100, 1)))
+    fund = {"ITC.NS": {"dy": 3.2, "pe": 25, "np_yoy": 8, "sales_yoy": 6},
+            "CUPID.NS": {"pe": 45, "np_yoy": 60, "sales_yoy": 40, "de": 0.1},
+            "SBIN.NS": {"dy": 2.5, "pb": 1.4, "financial": True},
+            "HELD.NS": {"dy": 9, "pe": 5, "np_yoy": 1, "sales_yoy": 1}}
+    ideas = R.long_term_ideas(fund, {"CUPID.NS": {"lab_stage": 2}}, {"HELD"})
+    assert [s for s, _ in ideas["dividend"]] == ["ITC", "SBIN"]
+    assert ideas["growth"] == [("CUPID", "sales +40%, profit +60%, debt/equity 0.1, P/E 45, in an uptrend")]

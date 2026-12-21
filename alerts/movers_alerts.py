@@ -313,9 +313,13 @@ def line_breaks(today: str) -> Dict[str, str]:
     """Holdings whose last close is under their line to act (8% under the highest close since bought),
     flagged once per peak. {symbol: plain-words reason}."""
     from analysis.holding_review import LINE_PCT, trailing_line
+    from utils.portfolios import is_long_term
     flagged = _kv(LINE_FLAG_KEY) or {}
+    where = _where_held()
     out = {}
     for sym, start in _holding_starts(today).items():
+        if is_long_term(where.get(sym)):          # Papa: held for years, no trailing line
+            continue
         c = _past_closes(sym, today)
         tl = trailing_line(c, start) if c is not None else None
         if not tl or flagged.get(sym) == tl[0] or float(c.iloc[-1]) >= tl[1]:
@@ -399,7 +403,7 @@ def grade_guard_log() -> int:
 
 
 def sync_broker_holdings() -> List[str]:
-    """Make the "Angel One" portfolio mirror the broker: add new symbols, update quantity and average
+    """Make "Mrinal's Holdings" mirror the broker: add new symbols, update quantity and average
     price, drop sold ones. "Papa" is never touched. Skips quietly when the broker is not reachable or
     returns nothing (an empty answer is more often a glitch than a sold-out account)."""
     try:

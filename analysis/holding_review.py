@@ -79,3 +79,66 @@ def replacements(scored: Dict[str, Dict[str, Any]], held: set, sector: Optional[
     ok = [(s, d) for s, d in ok if s not in held]
     ok.sort(key=lambda x: (bool(sector) and x[1].get("sector") == sector, -float(x[1].get("score") or 0)))
     return [s for s, _ in ok[:n]]
+
+
+# ── Long-term portfolios (Papa): business quality, dividend and the long-run trend ───────────────
+LT_KEEP, LT_WATCH, LT_REVIEW = ("Sound business — keep", "Mixed — watch",
+                                "Weak business and long-run trend — review")
+DIV_DECENT = 2.0        # % dividend yield
+
+
+def long_term_label(quality: Optional[float], div_yield: Optional[float], above_200d: Optional[bool],
+                    ret_1y: Optional[float], flagged: bool = False) -> str:
+    """No sell pressure from a low momentum score: REVIEW only when the business looks weak AND the
+    long-run trend is broken (under its 200-day average, or down 20%+ over a year), or the business
+    looks weak and a holding alert fired. KEEP when the business is sound (or pays a decent dividend
+    without weak numbers) and the long-run trend is not broken."""
+    fund_weak = quality is not None and quality < QUALITY_WEAK
+    trend_broken = above_200d is False or (ret_1y is not None and ret_1y <= -20)
+    if fund_weak and (trend_broken or flagged):
+        return LT_REVIEW
+    sound = (quality is not None and quality >= QUALITY_GOOD) or \
+        (div_yield is not None and div_yield >= DIV_DECENT and not fund_weak)
+    if sound and not trend_broken and not flagged:
+        return LT_KEEP
+    return LT_WATCH
+
+
+def long_run_trend(closes) -> tuple:
+    """(above its 200-day average?, 1-year return %) from daily closes; Nones when too short."""
+    if closes is None or len(closes) < 200:
+        return None, None
+    c = [float(v) for v in closes.values if v == v]
+    above = c[-1] > sum(c[-200:]) / 200
+    ret = (c[-1] / c[-250] - 1) * 100 if len(c) >= 250 and c[-250] > 0 else None
+    return above, (round(ret, 1) if ret is not None else None)
+
+
+def long_term_ideas(fund: Dict[str, Dict[str, Any]], scored: Dict[str, Dict[str, Any]], held: set,
+                    n: int = 3) -> Dict[str, List[tuple]]:
+    """Two lists of (symbol, plain reason) from the weekly company-numbers cache (lab_fundamentals):
+    "dividend": decent yield, profit and sales growing, reasonable valuation;
+    "growth": strong sales and profit growth, sound balance sheet, reasonable valuation, uptrend."""
+    def g(d, k):
+        v = d.get(k)
+        return float(v) if isinstance(v, (int, float)) else None
+    div, gro = [], []
+    for t, d in (fund or {}).items():
+        s = str(t).replace(".NS", "")
+        if s in held or not isinstance(d, dict):
+            continue
+        dy, pe, pb = g(d, "dy"), g(d, "pe"), g(d, "pb")
+        sales, prof, de = g(d, "sales_yoy"), g(d, "np_yoy"), g(d, "de")
+        fin = bool(d.get("financial"))
+        cheap = (pb is not None and pb <= 3) if fin else (pe is not None and 0 < pe <= 30)
+        if dy and dy >= DIV_DECENT and cheap and (fin or ((prof or 0) > 0 and (sales or 0) > 0)):
+            why = f"yield {dy:.1f}%" + (f", profit {prof:+.0f}%" if prof is not None else "") + \
+                (f", P/B {pb:.1f}" if fin else f", P/E {pe:.0f}")
+            div.append((dy, s, why))
+        stage = (scored.get(t) or scored.get(f"{s}.NS") or {}).get("lab_stage")
+        if (not fin and sales is not None and prof is not None and sales >= 15 and prof >= 15
+                and de is not None and de <= 1 and pe is not None and 0 < pe <= 60 and stage == 2):
+            gro.append((prof, s, f"sales {sales:+.0f}%, profit {prof:+.0f}%, debt/equity {de:.1f}, "
+                                 f"P/E {pe:.0f}, in an uptrend"))
+    return {"dividend": [(s, w) for _, s, w in sorted(div, reverse=True)[:n]],
+            "growth": [(s, w) for _, s, w in sorted(gro, reverse=True)[:n]]}
