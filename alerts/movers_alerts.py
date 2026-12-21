@@ -44,7 +44,11 @@ SCAN_MAX_AGE_H = 3
 MSG_CHAR_BUDGET = 3800       # Telegram caps a message at 4096 characters
 RADAR_FOOTER = ("<i>Reasons come from filings and volume only. 'Similar past moves' is history, "
                 "not a promise. A big up-day is often a poor entry.</i>")
-GUARD_FOOTER = "<i>Only sharp falls and bad filings are sent for holdings; daily moves stay quiet.</i>"
+GUARD_FOOTER = ("<i>Only sharp falls (one day, or over 2-3 days), bad filings and clearly bad news "
+                "are sent for holdings; ordinary moves stay quiet.</i>")
+GUARD_LOG_KEY = "holding_guard_log"     # learning log: every guard hit, graded 5/10/20 sessions later
+GUARD_LOG_MAX = 300
+NEWS_MAX_AGE_H = 48
 
 
 def radar_kv_key(day: str) -> str:
@@ -266,13 +270,118 @@ def _paper_symbols() -> List[str]:
         return []
 
 
+def _prev_closes(sym: str, today: str) -> List[float]:
+    """Daily closes before today, oldest first (cached fetcher); [] when unavailable."""
+    try:
+        from data.fetcher import fetch_single
+        df = fetch_single(f"{sym}.NS", period="1mo")
+        c = df["Close"].dropna()
+        return [float(v) for d, v in c.items() if str(d)[:10] < today][-5:]
+    except Exception:                                       # noqa: BLE001
+        return []
+
+
+def _bad_headlines(sym: str, now: _dt.datetime) -> List[str]:
+    """Clearly negative headlines (keyword sentiment) from the last 48 hours; [] on any failure."""
+    try:
+        from alerts.news_evening import _pub
+        from data.news_feed import fetch_news
+        from utils.news import _quick_sentiment
+        out = []
+        for n in fetch_news(sym, max_items=8):
+            when, title = _pub(n.get("pub_date")), str(n.get("title") or "").strip()
+            if when and (now - when).total_seconds() <= NEWS_MAX_AGE_H * 3600 \
+                    and _quick_sentiment(title) == "negative":
+                out.append(title[:140])
+        return out[:1]
+    except Exception:                                       # noqa: BLE001
+        return []
+
+
+def _log_guard_hits(today: str, hits: list) -> None:
+    log = _kv(GUARD_LOG_KEY) or []
+    for sym, _band, price, why in hits:
+        log.append({"date": today, "symbol": sym, "reason": why,
+                    "price": float(price) if price else None})
+    _kv_set(GUARD_LOG_KEY, log[-GUARD_LOG_MAX:])
+
+
+def grade_guard_log() -> int:
+    """Fill 5/10/20-session outcomes (after charges, vs the average stock) on the learning log."""
+    try:
+        from analysis.lab.book_stats import DAILY_KEY
+        from analysis.movers import GUARD_LOG_HORIZONS, grade_guard_hit
+        from data.fetcher import fetch_single
+        log = _kv(GUARD_LOG_KEY) or []
+        daily = _kv(DAILY_KEY) or {}
+        avg = {d: r.get("avg_stock") for d, r in daily.items() if isinstance(r, dict) and r.get("avg_stock")}
+        n = 0
+        for i, e in enumerate(log):
+            if all(e.get(f"ret_{h}") is not None for h in GUARD_LOG_HORIZONS):
+                continue
+            try:
+                closes = fetch_single(f"{e['symbol']}.NS", period="3mo")["Close"]
+            except Exception:                               # noqa: BLE001
+                continue
+            g = grade_guard_hit(e, closes, avg)
+            n += g != e
+            log[i] = g
+        if n:
+            _kv_set(GUARD_LOG_KEY, log)
+        return n
+    except Exception as e:                                  # noqa: BLE001
+        print(f"[holding-guard] grading failed: {type(e).__name__}: {e}")
+        return 0
+
+
+def sync_broker_holdings() -> List[str]:
+    """Add broker (Angel One) holdings missing from My Portfolio. Only adds, never deletes or
+    overwrites a manual row. Skips quietly when the broker is not reachable."""
+    try:
+        from data.angel_fetcher import get_holdings
+        broker = get_holdings() or []
+    except Exception:                                       # noqa: BLE001
+        return []
+    if not broker:
+        return []
+    import trade_store as store
+    rows = store.kv_get("manual_portfolio_holdings", None)
+    if rows is not None and not isinstance(rows, list):
+        return []
+    rows = list(rows or [])
+    have = set(_holdings())
+    added = []
+    for h in broker:
+        sym = str(h.get("symbol") or "").upper().replace(".NS", "").replace(".BO", "").strip()
+        if not sym or sym in have or float(h.get("qty") or 0) <= 0:
+            continue
+        rows.append({"ticker": f"{sym}.NS", "quantity": float(h["qty"]),
+                     "avg_buy_price": float(h.get("avg_price") or 0), "date_bought": ""})
+        have.add(sym)
+        added.append(sym)
+    if added and store.kv_set("manual_portfolio_holdings", rows):
+        print(f"[holding-sync] added from broker: {', '.join(added)}")
+        return added
+    return []
+
+
+def guard_upkeep(state: dict, today: str) -> None:
+    """Once a day: copy new broker holdings into My Portfolio, then grade the learning log."""
+    if state.get("guard_upkeep") == today:
+        return
+    sync_broker_holdings()
+    grade_guard_log()
+    state["guard_upkeep"] = today
+
+
 def check_holding_guard(state: dict, today: str, now: Optional[_dt.datetime] = None) -> int:
     try:
         from alerts.check_alerts import _h, dispatch
         from analysis import catalysts as C
-        from analysis.movers import BAND_LABEL, cap_band, guard_reason
+        from analysis.movers import BAND_LABEL, cap_band, guard_reason, multi_day_drop
 
         n = _now(now)
+        guard_upkeep(state, today)
         held = [s for s in _holdings() if state.get(f"guard_{s}") != today]
         if not held:
             return 0
@@ -302,9 +411,12 @@ def check_holding_guard(state: dict, today: str, now: Optional[_dt.datetime] = N
                     except Exception:                       # noqa: BLE001
                         results_score = None
             band = cap_band(sym, bands)
-            why = guard_reason(pct, band, negative_filings=negs, results_score=results_score)
+            price = q.get("price") if isinstance(q, dict) else None
+            closes = _prev_closes(sym, today)
+            multi = multi_day_drop(closes, price or (closes[-1] if closes else None))
+            why = guard_reason(pct, band, negative_filings=negs, results_score=results_score,
+                               multi_drop=multi, bad_news=_bad_headlines(sym, n))
             if why:
-                price = q.get("price") if isinstance(q, dict) else None
                 hits.append((sym, band, price, why))
         if not hits:
             return 0
@@ -318,6 +430,7 @@ def check_holding_guard(state: dict, today: str, now: Optional[_dt.datetime] = N
             return 0
         for sym, *_ in hits:
             state[f"guard_{sym}"] = today
+        _log_guard_hits(today, hits)
         return 1
     except Exception as e:                                  # noqa: BLE001
         print(f"[holding-guard] failed: {type(e).__name__}: {e}")

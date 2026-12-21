@@ -1850,3 +1850,28 @@ else:
         Price has broken below key averages or momentum has turned negative.
         </div>
         """, unsafe_allow_html=True)
+
+# Holding-alert learning log (alerts/movers_alerts.py writes it; graded 5/10/20 sessions later).
+with st.expander("🛡️ Holding alerts: what happened next", expanded=False):
+    try:
+        import trade_store as _ga_store
+        _ga_log = _ga_store.kv_get("holding_guard_log", [], user_id="_system") or []
+    except Exception:  # noqa: BLE001
+        _ga_log = []
+    if not _ga_log:
+        st.caption("No holding alerts yet. Each alert (sharp fall, bad filing or bad news) is "
+                   "listed here, then checked 5, 10 and 20 trading days later.")
+    else:
+        def _ga_cell(e, h):
+            r, a = e.get(f"ret_{h}"), e.get(f"avg_{h}")
+            if r is None:
+                return "waiting"
+            return f"{r:+.1f}%" + (f" (avg stock {a:+.1f}%)" if a is not None else "")
+        st.caption("Each % is what keeping the stock from the alert price gave, after ~0.3% charges, "
+                   "next to what the average stock did over the same days. A minus means selling at "
+                   "the alert would have been better.")
+        st.dataframe(pd.DataFrame([{
+            "Date": e.get("date"), "Stock": e.get("symbol"),
+            "Price": e.get("price"), "Why": e.get("reason"),
+            "5 days": _ga_cell(e, 5), "10 days": _ga_cell(e, 10), "20 days": _ga_cell(e, 20),
+        } for e in reversed(_ga_log[-20:])]), hide_index=True, width="stretch")
