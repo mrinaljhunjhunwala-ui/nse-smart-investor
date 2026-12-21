@@ -174,6 +174,9 @@ def wired(monkeypatch):
     monkeypatch.setattr(ma, "_fresh", lambda snap, h: snap)
     monkeypatch.setattr(ma, "_bands", lambda: {"RELIANCE": "Large"})
     monkeypatch.setattr(ma, "_events_by_symbol", lambda now, days=3: {})
+    monkeypatch.setattr(ma, "_prev_closes", lambda sym, today: [])
+    monkeypatch.setattr(ma, "_bad_headlines", lambda sym, now: [])
+    monkeypatch.setattr(ma, "guard_upkeep", lambda state, today: None)
     return ma, sent, kv
 
 
@@ -245,6 +248,53 @@ def test_holding_guard_sends_only_trouble_once(wired, monkeypatch):
     msg = sent[0]
     assert "RELIANCE" in msg and "COALINDIA" in msg and "PFC" not in msg
     assert ma.check_holding_guard(state, "2026-11-17", now=now) == 0
+    assert [e["symbol"] for e in kv[ma.GUARD_LOG_KEY]] == ["RELIANCE", "COALINDIA"]
+
+
+def test_guard_catches_a_two_day_slide_and_bad_news(wired, monkeypatch):
+    """VOGL, Dec 2026: 28.05 -> 26.68 -> 24.97, each day under the one-day level."""
+    ma, sent, kv = wired
+    monkeypatch.setattr(ma, "_holdings", lambda: ["VOGL", "PFC"])
+    import utils.live_price as lp
+    monkeypatch.setattr(lp, "get_live_quote", lambda s: {"VOGL": {"price": 24.97, "chg_pct": -6.4},
+                                                         "PFC": {"price": 400, "chg_pct": -0.5}}[s])
+    monkeypatch.setattr(ma, "_prev_closes", lambda s, t: [27.0, 28.05, 26.68] if s == "VOGL" else [401, 402])
+    monkeypatch.setattr(ma, "_bad_headlines", lambda s, n: ["PFC shares slump on probe"] if s == "PFC" else [])
+    now = dt.datetime(2026, 12, 21, 11, 0, tzinfo=IST)
+    assert ma.check_holding_guard({}, "2026-12-21", now=now) == 1
+    assert "down -11.0% over the last 2 sessions" in sent[0] and "news: PFC shares slump" in sent[0]
+
+
+def test_multi_day_drop_and_grading():
+    assert M.multi_day_drop([28.05, 26.68], 24.97) == (-11.0, 2)
+    assert M.multi_day_drop([100, 98, 96], 92) is None                # -8% is not a slide
+    assert M.multi_day_drop([], 50) is None and M.multi_day_drop([10, 9], None) is None
+    closes = pd.Series([25.0, 26.0, 24.0, 23.0, 22.5, 22.0],
+                       index=pd.to_datetime(["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24",
+                                             "2026-12-28", "2026-12-29"]))
+    avg = {"2026-12-21": 100.0, "2026-12-29": 102.0}
+    g = M.grade_guard_hit({"date": "2026-12-21", "price": 25.0}, closes, avg)
+    assert g["ret_5"] == pytest.approx(-12.3) and g["avg_5"] == pytest.approx(2.0)
+    assert "ret_10" not in g
+
+
+def test_broker_sync_only_adds(monkeypatch):
+    import alerts.movers_alerts as ma
+    import data.angel_fetcher as af
+    import trade_store as store
+    kv = {"manual_portfolio_holdings": [{"ticker": "ANGELONE.NS", "quantity": 5.0,
+                                         "avg_buy_price": 2000.0, "date_bought": "2026-01-01"}]}
+    monkeypatch.setattr(store, "kv_get", lambda k, d=None, user_id="default": kv.get(k, d))
+    monkeypatch.setattr(store, "kv_set", lambda k, v, user_id="default", compact=False: kv.__setitem__(k, v) or True)
+    monkeypatch.setattr(ma, "_kv", lambda key, user="_system": kv.get(key))
+    monkeypatch.setattr(af, "get_holdings", lambda: [{"symbol": "ANGELONE", "qty": 9, "avg_price": 1.0},
+                                                     {"symbol": "VOGL", "qty": 100, "avg_price": 41.63}])
+    assert ma.sync_broker_holdings() == ["VOGL"]
+    rows = kv["manual_portfolio_holdings"]
+    assert rows[0]["avg_buy_price"] == 2000.0 and rows[1] == {
+        "ticker": "VOGL.NS", "quantity": 100.0, "avg_buy_price": 41.63, "date_bought": ""}
+    monkeypatch.setattr(af, "get_holdings", lambda: None)          # broker unreachable
+    assert ma.sync_broker_holdings() == []
 
 
 def test_default_run_includes_radar_and_guard():

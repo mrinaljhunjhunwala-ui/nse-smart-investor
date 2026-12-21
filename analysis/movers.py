@@ -48,6 +48,11 @@ MIN_TURNOVER_CR = 1.0         # ₹1 crore traded today, when the feed gives tur
 
 # Holding guard: a fall this sharp in one day, or a negative filing / weak results.
 GUARD_DROP_PCT: Dict[str, float] = {"Large": -5.0, "Mid": -7.0, "Small": -8.0, "Micro": -8.0}
+# ...or a slide over the last 2-3 sessions, each day under the one-day level (VOGL, Dec 2026: -11%
+# over two sessions went unnoticed).
+GUARD_MULTI_DROP_PCT = -10.0
+GUARD_LOG_HORIZONS = (5, 10, 20)
+GUARD_CHARGES_PCT = 0.3       # round-trip charges, so the learning log grades what a holder kept
 
 WATCHLIST_BUCKETS = (
     ("breakout_candidates", "Breakout", +1),
@@ -383,8 +388,48 @@ def evidence_phrase(stats: Optional[Mapping[str, Any]]) -> str:
 
 # ── Holding guard ──────────────────────────────────────────────────────────────────────────────
 
+def multi_day_drop(prev_closes: Sequence[float], price: Optional[float]) -> Optional[Tuple[float, int]]:
+    """(pct, sessions) of the worst fall from the close 2 or 3 sessions back to `price`, when it is
+    GUARD_MULTI_DROP_PCT or worse; else None. prev_closes: earlier sessions' closes, oldest first,
+    today's bar not included (VOGL: [.., 28.05, 26.68] and 24.97 now -> (-11.0, 2))."""
+    if not price or price <= 0:
+        return None
+    worst: Optional[Tuple[float, int]] = None
+    for k in (2, 3):
+        if len(prev_closes) >= k and prev_closes[-k] and prev_closes[-k] > 0:
+            pct = (float(price) / float(prev_closes[-k]) - 1) * 100
+            if pct <= GUARD_MULTI_DROP_PCT and (worst is None or pct < worst[0]):
+                worst = (round(pct, 1), k)
+    return worst
+
+
+def grade_guard_hit(entry: Dict[str, Any], closes: Optional[pd.Series],
+                    avg_levels: Dict[str, float]) -> Dict[str, Any]:
+    """Fill ret_{h} (holder's return after charges, %) and avg_{h} (the average stock, %) for each
+    horizon h sessions after the hit day, once that session has traded. closes: daily closes, date
+    index; avg_levels: {"YYYY-MM-DD": equal-weight average-stock level}. Returns a new dict."""
+    out = dict(entry)
+    p0 = entry.get("price")
+    if closes is None or closes.empty or not p0:
+        return out
+    idx = pd.to_datetime(closes.index)
+    c = pd.Series(closes.values, index=(idx.tz_localize(None) if idx.tz is not None else idx).normalize())
+    after = c[c.index > pd.Timestamp(entry["date"])].dropna()
+    days = sorted(avg_levels)
+    base = [avg_levels[d] for d in days if d <= entry["date"]]
+    for h in GUARD_LOG_HORIZONS:
+        if out.get(f"ret_{h}") is not None or len(after) < h:
+            continue
+        out[f"ret_{h}"] = round((float(after.iloc[h - 1]) / float(p0) - 1) * 100 - GUARD_CHARGES_PCT, 2)
+        d_h = after.index[h - 1].strftime("%Y-%m-%d")
+        lvl = [avg_levels[d] for d in days if d <= d_h]
+        out[f"avg_{h}"] = round((lvl[-1] / base[-1] - 1) * 100, 2) if base and lvl and base[-1] else None
+    return out
+
+
 def guard_reason(pct: Optional[float], band: str, *, negative_filings: Sequence[str] = (),
-                 results_score: Optional[float] = None) -> Optional[str]:
+                 results_score: Optional[float] = None, multi_drop: Optional[Tuple[float, int]] = None,
+                 bad_news: Sequence[str] = ()) -> Optional[str]:
     """Why a holding needs a look today, or None. Only real trouble counts: a sharp one-day fall
     for its tier, a negative filing (fraud, auditor exit, regulatory order, ...), or results that
     came in clearly weak (surprise score at or below -20)."""
@@ -392,7 +437,10 @@ def guard_reason(pct: Optional[float], band: str, *, negative_filings: Sequence[
     drop = GUARD_DROP_PCT.get(band, GUARD_DROP_PCT["Micro"])
     if pct is not None and pct <= drop:
         parts.append(f"down {pct:.1f}% today (alert level {drop:.0f}% for a {BAND_LABEL[band].lower()})")
+    elif multi_drop:
+        parts.append(f"down {multi_drop[0]:.1f}% over the last {multi_drop[1]} sessions")
     if results_score is not None and results_score <= -20:
         parts.append("weak quarterly results")
     parts += [f"filing: {s}" for s in negative_filings if s]
+    parts += [f"news: {s}" for s in bad_news if s]
     return " · ".join(parts) if parts else None
