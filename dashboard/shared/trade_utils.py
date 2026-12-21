@@ -1390,37 +1390,27 @@ def save_signal_monitor_state(actions: dict) -> None:
 # FIX MH1 — Manual portfolio holdings persistence (replaces CSV upload)
 # ─────────────────────────────────────────────────────────────────────────────
 
-_MANUAL_HOLDINGS_KV_KEY = "manual_portfolio_holdings"
+def load_manual_holdings(portfolio: str | None = None) -> list:
+    """Holdings rows from the kv store (utils/portfolios.py): one named portfolio ("Angel One",
+    "Papa"), or every portfolio together when `portfolio` is None.
 
-
-def load_manual_holdings() -> list:
-    """Load the user's manually-entered portfolio holdings from the kv store.
-
-    FIX MH1: replaces the old portfolio.csv / file-upload / Angel-One-import
-    flow. Holdings are entered by hand on the My Portfolio page (ticker, qty,
-    avg buy price, date bought — no price/qty auto-suggestion) and persisted
-    here so they survive refreshes and new tabs, same pattern as TU5's
-    signal-monitor state.
-
-    Returns a list of dicts: [{"ticker": "...", "quantity": float,
-    "avg_buy_price": float, "date_bought": "YYYY-MM-DD"}, ...]
+    Row: {"ticker": "...", "quantity": float, "avg_buy_price": float, "date_bought": "YYYY-MM-DD"}
+    (the combined list also carries "portfolio").
     """
+    from utils import portfolios as _pf
     try:
-        _kv = _store.kv_get(_MANUAL_HOLDINGS_KV_KEY, None)
-        if isinstance(_kv, list):
-            return _kv
+        pf = _pf.load()
+        return _pf.all_rows(pf) if portfolio is None else pf.get(portfolio, [])
     except Exception as _e:
         _log.debug("trade_utils.load_manual_holdings kv read: %s", _e)
-    return st.session_state.get("_manual_holdings", [])
+    return st.session_state.get(f"_manual_holdings_{portfolio}", [])
 
 
-def save_manual_holdings(holdings: list) -> None:
-    """Persist the user's manually-entered portfolio holdings to the kv store.
-
-    FIX MH1: called after every add / edit / delete on the My Portfolio page.
-    """
-    st.session_state["_manual_holdings"] = holdings
+def save_manual_holdings(holdings: list, portfolio: str = "Angel One") -> None:
+    """Persist one portfolio's rows (called after every add / edit / delete on My Portfolio)."""
+    from utils import portfolios as _pf
+    st.session_state[f"_manual_holdings_{portfolio}"] = holdings
     try:
-        _store.kv_set(_MANUAL_HOLDINGS_KV_KEY, holdings)
+        _pf.save(portfolio, holdings)
     except Exception as _e:
         _log.debug("trade_utils.save_manual_holdings kv write: %s", _e)

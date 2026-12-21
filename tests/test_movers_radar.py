@@ -177,6 +177,7 @@ def wired(monkeypatch):
     monkeypatch.setattr(ma, "_prev_closes", lambda sym, today: [])
     monkeypatch.setattr(ma, "_bad_headlines", lambda sym, now: [])
     monkeypatch.setattr(ma, "guard_upkeep", lambda state, today: None)
+    monkeypatch.setattr(ma, "line_breaks", lambda today: {})
     return ma, sent, kv
 
 
@@ -236,7 +237,7 @@ def test_radar_quiet_outside_window_and_at_daily_cap(wired):
 
 def test_holding_guard_sends_only_trouble_once(wired, monkeypatch):
     ma, sent, kv = wired
-    monkeypatch.setattr(ma, "_holdings", lambda: ["RELIANCE", "PFC", "COALINDIA"])
+    monkeypatch.setattr(ma, "_where_held", lambda: {"RELIANCE": ["Mrinal's Holdings"], "PFC": ["Papa"], "COALINDIA": ["Papa"]})
     quotes = {"RELIANCE": {"price": 1400, "chg_pct": -6.2}, "PFC": {"price": 400, "chg_pct": -1.0},
               "COALINDIA": {"price": 380, "chg_pct": -0.5}}
     import utils.live_price as lp
@@ -254,7 +255,7 @@ def test_holding_guard_sends_only_trouble_once(wired, monkeypatch):
 def test_guard_catches_a_two_day_slide_and_bad_news(wired, monkeypatch):
     """VOGL, Dec 2026: 28.05 -> 26.68 -> 24.97, each day under the one-day level."""
     ma, sent, kv = wired
-    monkeypatch.setattr(ma, "_holdings", lambda: ["VOGL", "PFC"])
+    monkeypatch.setattr(ma, "_where_held", lambda: {"VOGL": ["Mrinal's Holdings"], "PFC": ["Papa"]})
     import utils.live_price as lp
     monkeypatch.setattr(lp, "get_live_quote", lambda s: {"VOGL": {"price": 24.97, "chg_pct": -6.4},
                                                          "PFC": {"price": 400, "chg_pct": -0.5}}[s])
@@ -263,6 +264,7 @@ def test_guard_catches_a_two_day_slide_and_bad_news(wired, monkeypatch):
     now = dt.datetime(2026, 12, 21, 11, 0, tzinfo=IST)
     assert ma.check_holding_guard({}, "2026-12-21", now=now) == 1
     assert "down -11.0% over the last 2 sessions" in sent[0] and "news: PFC shares slump" in sent[0]
+    assert "in Mrinal's Holdings" in sent[0] and "in Papa" in sent[0]
 
 
 def test_multi_day_drop_and_grading():
@@ -278,23 +280,47 @@ def test_multi_day_drop_and_grading():
     assert "ret_10" not in g
 
 
-def test_broker_sync_only_adds(monkeypatch):
-    import alerts.movers_alerts as ma
-    import data.angel_fetcher as af
+@pytest.fixture
+def kvstore(monkeypatch):
     import trade_store as store
-    kv = {"manual_portfolio_holdings": [{"ticker": "ANGELONE.NS", "quantity": 5.0,
-                                         "avg_buy_price": 2000.0, "date_bought": "2026-01-01"}]}
+    kv = {}
     monkeypatch.setattr(store, "kv_get", lambda k, d=None, user_id="default": kv.get(k, d))
     monkeypatch.setattr(store, "kv_set", lambda k, v, user_id="default", compact=False: kv.__setitem__(k, v) or True)
-    monkeypatch.setattr(ma, "_kv", lambda key, user="_system": kv.get(key))
-    monkeypatch.setattr(af, "get_holdings", lambda: [{"symbol": "ANGELONE", "qty": 9, "avg_price": 1.0},
+    return kv
+
+
+def test_portfolio_migration_keeps_papa(kvstore):
+    from utils import portfolios as P
+    papa = [{"ticker": "ITC.NS", "quantity": 10.0, "avg_buy_price": 400.0, "date_bought": ""}]
+    kvstore.update({"portfolios": {"Papa": papa},
+                    "manual_portfolio_holdings": [{"ticker": "VOGL.NS", "quantity": 100.0,
+                                                   "avg_buy_price": 41.63, "date_bought": ""}]})
+    pf = P.load()
+    assert pf["Papa"] == papa and pf["Mrinal's Holdings"][0]["ticker"] == "VOGL.NS"
+    assert P.where_held(pf) == {"VOGL": ["Mrinal's Holdings"], "ITC": ["Papa"]}
+    assert P.save("Papa", papa + [{"ticker": "TCS.NS", "quantity": 1.0, "avg_buy_price": 1.0, "date_bought": ""}])
+    assert set(kvstore["portfolios"]) == {"Papa", "Mrinal's Holdings"}      # migrated on first save
+    assert len(kvstore["portfolios"]["Papa"]) == 2
+
+
+def test_broker_sync_mirrors_angel_one_and_never_touches_papa(kvstore, monkeypatch):
+    import alerts.movers_alerts as ma
+    import data.angel_fetcher as af
+    papa = [{"ticker": "VOGL.NS", "quantity": 7.0, "avg_buy_price": 50.0, "date_bought": ""}]
+    kvstore["portfolios"] = {"Papa": papa, "Angel One": [
+        {"ticker": "ANGELONE.NS", "quantity": 5.0, "avg_buy_price": 2000.0, "date_bought": "2026-01-01"},
+        {"ticker": "SOLD.NS", "quantity": 1.0, "avg_buy_price": 10.0, "date_bought": ""}]}
+    monkeypatch.setattr(af, "get_holdings", lambda: [{"symbol": "ANGELONE", "qty": 9, "avg_price": 1900.0},
                                                      {"symbol": "VOGL", "qty": 100, "avg_price": 41.63}])
     assert ma.sync_broker_holdings() == ["VOGL"]
-    rows = kv["manual_portfolio_holdings"]
-    assert rows[0]["avg_buy_price"] == 2000.0 and rows[1] == {
-        "ticker": "VOGL.NS", "quantity": 100.0, "avg_buy_price": 41.63, "date_bought": ""}
-    monkeypatch.setattr(af, "get_holdings", lambda: None)          # broker unreachable
-    assert ma.sync_broker_holdings() == []
+    ao = kvstore["portfolios"]["Mrinal's Holdings"]
+    assert "Angel One" not in kvstore["portfolios"]
+    assert ao == [{"ticker": "ANGELONE.NS", "quantity": 9.0, "avg_buy_price": 1900.0, "date_bought": "2026-01-01"},
+                  {"ticker": "VOGL.NS", "quantity": 100.0, "avg_buy_price": 41.63, "date_bought": ""}]
+    assert kvstore["portfolios"]["Papa"] == papa and kvstore["manual_portfolio_holdings"] == ao
+    for down in (lambda: None, lambda: []):                        # unreachable / empty: no change
+        monkeypatch.setattr(af, "get_holdings", down)
+        assert ma.sync_broker_holdings() == [] and kvstore["portfolios"]["Mrinal's Holdings"] == ao
 
 
 def test_default_run_includes_radar_and_guard():
@@ -327,3 +353,72 @@ def test_radar_now_pct_blank_when_unknown_and_caption_is_honest():
     assert T.now_pct({"AAA": {"chg_pct": None}}, "AAA") is None
     assert T.now_pct({}, "AAA") is None
     assert "not every stock that moved" in T.CAPTION
+
+
+def test_parse_pasted_portfolio_rows():
+    from utils.portfolios import parse_rows
+    rows, bad = parse_rows("ticker,qty,avg\nITC, 50, 412.5\n\nTCS.NS\t2\t₹3500\nOOPS,x,1")
+    assert [r["ticker"] for r in rows] == ["ITC.NS", "TCS.NS"] and rows[1]["avg_buy_price"] == 3500.0
+    assert bad == ["OOPS,x,1"]
+
+
+def test_keep_or_review_lines_and_concentration():
+    from analysis import holding_review as R
+    assert R.review_label(70, 65) == R.KEEP
+    assert R.review_label(70, 65, flagged=True) == R.WATCH
+    assert R.review_label(30, 30) == R.REVIEW and R.review_label(30, None, flagged=True) == R.REVIEW
+    assert R.review_label(30, None) == R.WATCH and R.review_label(None, None) == R.WATCH
+    rows = R.build_rows([{"symbol": "BALRAMCHIN", "value": 39.0, "score": 50},
+                         {"symbol": "ITC", "value": 61.0, "score": 70}], {"ITC": 80}, {"BALRAMCHIN": "down 12%"})
+    assert [r["symbol"] for r in rows] == ["ITC", "BALRAMCHIN"] and rows[1]["line"] == R.WATCH
+    warn = R.concentration_warnings(rows)
+    assert len(warn) == 2 and warn[1].startswith("BALRAMCHIN is 39%")
+
+
+def test_line_to_act_and_replacements():
+    from analysis import holding_review as R
+    c = pd.Series([50.0, 60.0, 55.0, 40.0], index=pd.to_datetime(["2026-06-01", "2026-07-06", "2026-08-01", "2026-12-01"]))
+    assert R.trailing_line(c, "2026-07-05") == (60.0, 55.2)
+    assert R.trailing_line(c, "") == (60.0, 55.2) and R.trailing_line(c, "2027-01-01") is None
+    scored = {"A.NS": {"score": 80, "lab_stage": 2, "sector": "Energy"},
+              "B.NS": {"score": 90, "lab_stage": 2, "sector": "Energy"},
+              "C.NS": {"score": 78, "lab_stage": 2, "sector": "IT"},
+              "D.NS": {"score": 95, "lab_stage": 3, "sector": "IT"},
+              "E.NS": {"score": 85, "lab_stage": 2, "sector": "IT"}}
+    assert R.replacements(scored, {"E"}, "Energy") == ["C", "B", "A"]
+
+
+def test_line_break_flags_once_per_peak(monkeypatch):
+    import alerts.movers_alerts as ma
+    kv = {}
+    monkeypatch.setattr(ma, "_kv", lambda key, user="_system": kv.get(key))
+    monkeypatch.setattr(ma, "_kv_set", lambda key, value: kv.__setitem__(key, value))
+    monkeypatch.setattr(ma, "_holdings", lambda: ["VOGL"])
+    import utils.portfolios as P
+    monkeypatch.setattr(P, "all_rows", lambda pf=None: [{"ticker": "VOGL.NS", "date_bought": ""}])
+    c = pd.Series([41.0, 44.0, 39.0], index=pd.to_datetime(["2026-12-18", "2026-12-19", "2026-12-20"]))
+    monkeypatch.setattr(ma, "_past_closes", lambda s, t: c)
+    hit = ma.line_breaks("2026-12-18")          # first seen today: the high since then is 44
+    assert "under its 8% line ₹40.48" in hit["VOGL"] and kv["holding_first_seen"] == {"VOGL": "2026-12-18"}
+    assert ma.line_breaks("2026-12-21") == {}   # same peak: flagged once
+    monkeypatch.setattr(ma, "_where_held", lambda: {"VOGL": ["Papa"]})
+    kv.pop("guard_line_flagged")
+    assert ma.line_breaks("2026-12-21") == {}   # long-term (Papa): no trailing line
+
+
+def test_long_term_reads_and_ideas():
+    from analysis import holding_review as R
+    assert R.long_term_label(None, None, None, None) == R.LT_WATCH
+    assert R.long_term_label(30, None, True, 5) == R.LT_WATCH          # weak numbers, trend intact
+    assert R.long_term_label(30, None, False, -25) == R.LT_REVIEW
+    assert R.long_term_label(70, 3.0, True, 10) == R.LT_KEEP
+    assert R.long_term_label(50, 3.0, True, 10) == R.LT_KEEP           # dividend payer, numbers OK
+    up = pd.Series(range(1, 301), dtype=float)
+    assert R.long_run_trend(up) == (True, pytest.approx(round((300 / 51 - 1) * 100, 1)))
+    fund = {"ITC.NS": {"dy": 3.2, "pe": 25, "np_yoy": 8, "sales_yoy": 6},
+            "CUPID.NS": {"pe": 45, "np_yoy": 60, "sales_yoy": 40, "de": 0.1},
+            "SBIN.NS": {"dy": 2.5, "pb": 1.4, "financial": True},
+            "HELD.NS": {"dy": 9, "pe": 5, "np_yoy": 1, "sales_yoy": 1}}
+    ideas = R.long_term_ideas(fund, {"CUPID.NS": {"lab_stage": 2}}, {"HELD"})
+    assert [s for s, _ in ideas["dividend"]] == ["ITC", "SBIN"]
+    assert ideas["growth"] == [("CUPID", "sales +40%, profit +60%, debt/equity 0.1, P/E 45, in an uptrend")]

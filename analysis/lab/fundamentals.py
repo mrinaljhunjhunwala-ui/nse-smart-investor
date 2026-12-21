@@ -51,7 +51,9 @@ def snapshot(cf, sector) -> dict | None:
         return None
     fin = not shows_roce_and_leverage(classify_sector(sector, name=cf.company_name))
     r = cf.ratios
-    out = {"roe": an.roe(cf).value, "pb": r.pb if r else None, "pe": r.pe if r else None}
+    from analysis.research_notes import dividend_yield_pct
+    out = {"roe": an.roe(cf).value, "pb": r.pb if r else None, "pe": r.pe if r else None,
+           "dy": dividend_yield_pct(cf)}
     latest = (_annual(cf) or [None])[0]
     if not fin:
         out.update(sales_yoy=yoy(cf, "revenue"), op_yoy=yoy(cf, "operating_income"),

@@ -47,6 +47,11 @@ def my_symbols() -> set:
             out |= {s.upper().replace(".NS", "").replace(".BO", "").strip() for s in syms}
         except Exception as e:                              # noqa: BLE001
             print(f"[filings] could not read {key}: {type(e).__name__}: {e}")
+    try:
+        from utils.portfolios import where_held
+        out |= set(where_held())                    # every portfolio (Angel One, Papa)
+    except Exception as e:                              # noqa: BLE001
+        print(f"[filings] could not read portfolios: {type(e).__name__}: {e}")
     out.discard("")
     return out
 
