@@ -1269,7 +1269,8 @@ def _render_rebuy_watch() -> None:
 try:
     _render_rebuy_watch()
 except Exception as _rw_e:
-    import logging; logging.getLogger("dashboard.paper_trades").warning("Re-buy watch failed: %s", _rw_e)
+    import logging
+    logging.getLogger("dashboard.paper_trades").warning("Re-buy watch failed: %s", _rw_e)
 
 
 # ── Settings (moved to the bottom, 2026-11-25 UX review #20) ──────────────────
