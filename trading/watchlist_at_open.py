@@ -102,6 +102,8 @@ def queue_order(ticker: str, ref_close: float, sl: float, tp: float, qty: int, a
     if not (ref and sl_v and tp_v and sl_v < ref < tp_v) or int(qty) < 1:
         raise ValueError(f"need stop < close < target and qty >= 1 (got {sl}/{ref_close}/{tp}, {qty})")
     lim = _num(limit) if limit is not None else default_limit(ref)
+    if lim and sl_v:   # the fill is at most the limit, so this keeps the stop within 8% of it
+        sl_v = _store.cap_buy_stop(lim, sl_v)
     if not (lim and sl_v < lim < tp_v):
         raise ValueError(f"limit {limit} must be above the stop {sl_v} and below the target {tp_v}")
     ld = (logged_date or session_date()).isoformat()

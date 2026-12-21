@@ -357,7 +357,8 @@ def _paper_trade_suggestions(ticker: str) -> dict:
         ).max(axis=1)
         atr = float(tr.rolling(14).mean().dropna().iloc[-1])
         result["atr"] = atr
-        result["sl"]  = max(0.01, round(price - 1.5 * atr, 2))
+        from trade_store import cap_buy_stop
+        result["sl"]  = cap_buy_stop(price, max(0.01, round(price - 1.5 * atr, 2)))
         result["tp"]  = round(price + 3.0 * atr, 2)
 
         # RSI (14)

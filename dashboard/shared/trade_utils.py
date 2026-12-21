@@ -310,7 +310,8 @@ def paper_open_trade(
     account: str = "My Account",
     path: str = "trades.db",
 ) -> int:
-    return _store.open_trade(ticker, price, qty, sl, tp, reason=reason, account=account)
+    return _store.open_trade(ticker, price, qty, _store.cap_buy_stop(price, sl), tp,
+                             reason=reason, account=account)
 
 
 def paper_close_trade(

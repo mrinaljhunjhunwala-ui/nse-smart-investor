@@ -53,3 +53,47 @@ def test_market_closed_does_nothing(env, monkeypatch):
     closed, sent = env
     monkeypatch.setattr(ca, "_is_market_hours", lambda: False)
     assert ca.check_paper_targets({}, "2026-11-17") == 0 and closed == [] and sent == []
+
+
+def test_stop_exit_and_warning_rules():
+    assert ca.paper_stop_exit(90.0, 91.0, 92.0) == 90.0       # gapped below: fills at price
+    assert ca.paper_stop_exit(95.0, 91.5, 92.0) == 92.0       # touched between runs: fills at stop
+    assert ca.paper_stop_exit(95.0, 93.0, 92.0) is None
+    assert ca.paper_warning(100, 92, 96.0, 100) == "half"
+    assert ca.paper_warning(100, 92, 97.0, 100) is None
+    assert ca.paper_warning(100, 92, 104.0, 110) == "giveback"
+    assert ca.paper_warning(100, 92, 104.0, 107) is None      # never up 8%
+
+
+def test_stop_closes_and_warning_fires_once(monkeypatch):
+    import trade_store
+    import utils.live_price as lp
+    rows = pd.DataFrame([
+        {"id": 7, "ticker": "EEE.NS", "action": "BUY", "price": 100.0, "quantity": 10, "sl": 92.0, "tp": 120.0,
+         "account": "My Account", "timestamp": "2026-11-10T10:00"},
+        {"id": 8, "ticker": "FFF.NS", "action": "BUY", "price": 100.0, "quantity": 10, "sl": 92.0, "tp": 120.0,
+         "account": "My Account", "timestamp": "2026-11-10T10:00"},
+    ])
+    quotes = {"EEE.NS": {"price": 93.0, "high": 95.0, "low": 91.0},
+              "FFF.NS": {"price": 95.5, "high": 97.0, "low": 95.0}}
+    kv, closed, sent = {}, [], []
+    monkeypatch.setattr(ca, "_is_market_hours", lambda: True)
+    monkeypatch.setattr(trade_store, "fetch_open", lambda *a, **k: rows)
+    monkeypatch.setattr(trade_store, "kv_get", lambda key, default=None, **k: kv.get(key, "CNC" if key.startswith("acct_type") else default))
+    monkeypatch.setattr(trade_store, "kv_set", lambda key, v, **k: kv.__setitem__(key, v) or True)
+    monkeypatch.setattr(trade_store, "close_trade", lambda tid, px, reason="": closed.append((tid, px, reason)) or True)
+    monkeypatch.setattr(lp, "get_live_prices_batch", lambda syms, **k: quotes)
+    monkeypatch.setattr(ca, "dispatch", lambda msg, **k: sent.append(msg) or True)
+    assert ca.check_paper_targets({}, "2026-11-17") == 1
+    assert closed == [(7, 92.0, "Stop-loss hit (alerts job)")]
+    assert "halfway" in sent[0] and "FFF" in sent[0]
+    rows = rows[rows.id == 8]
+    monkeypatch.setattr(trade_store, "fetch_open", lambda *a, **k: rows)
+    assert ca.check_paper_targets({}, "2026-11-17") == 0       # same warning not sent twice
+
+
+def test_new_buy_stop_capped_at_8pct():
+    import trade_store
+    assert trade_store.cap_buy_stop(1000, 850) == 920.0
+    assert trade_store.cap_buy_stop(1000, 950) == 950
+    assert trade_store.cap_buy_stop(1000, None) is None

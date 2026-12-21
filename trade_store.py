@@ -382,6 +382,16 @@ def delete_account(name: str) -> None:
 # Trades
 # ─────────────────────────────────────────────────────────────────────────────
 
+MAX_BUY_STOP_PCT = 8.0   # owner, 21 Dec 2026: a paper BUY never risks more than 8% to its stop
+
+
+def cap_buy_stop(price, sl):
+    """Raise a BUY stop that sits more than MAX_BUY_STOP_PCT below the entry up to that line."""
+    if not sl or not price:
+        return sl
+    return max(float(sl), round(float(price) * (1 - MAX_BUY_STOP_PCT / 100), 2))
+
+
 def open_trade(
     ticker:   str,
     price:    float,
