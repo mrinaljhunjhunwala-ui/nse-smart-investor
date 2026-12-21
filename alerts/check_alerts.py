@@ -428,9 +428,10 @@ def paper_target_exit(price, high, tp):
 
 
 def check_paper_targets(state: dict, today: str) -> int:
-    """Close open delivery (CNC) paper BUY trades whose target was met, even
-    with the app closed. Stops are not acted on here (owner, 17 Nov: delivery
-    trades only, close on target). Sends one message listing the closes."""
+    """Watch open delivery (CNC) paper BUY trades even with the app closed: close
+    them at the target or at the stop (owner, 21 Dec 2026: stops now close here
+    too, so a loss is not found days later), and warn once when a trade has
+    fallen halfway to its stop or given back half of a 8%+ gain. One message."""
     if not _is_market_hours():
         return 0
     try:
@@ -443,7 +444,8 @@ def check_paper_targets(state: dict, today: str) -> int:
     if rows is None or rows.empty:
         return 0
     recs = [r for r in rows.to_dict("records")
-            if str(r.get("action", "BUY")).upper() == "BUY" and float(r.get("tp") or 0) > 0]
+            if str(r.get("action", "BUY")).upper() == "BUY"
+            and (float(r.get("tp") or 0) > 0 or float(r.get("sl") or 0) > 0)]
     _types: dict = {}
     for r in recs:
         a = str(r.get("account") or "My Account")
@@ -466,25 +468,89 @@ def check_paper_targets(state: dict, today: str) -> int:
         # The day's high only counts for trades opened before today: a high made
         # before a same-day entry was never reachable by that trade.
         _hi = q.get("high") if str(r.get("timestamp") or "")[:10] < today else None
+        _lo = q.get("low") if str(r.get("timestamp") or "")[:10] < today else None
+        name = _h(str(r["ticker"]).replace(".NS", ""))
+        ep, qty = float(r.get("price") or 0), int(r.get("quantity") or 0)
         ex = paper_target_exit(q.get("price"), _hi, r.get("tp"))
+        word, why = "🎯", f"target ₹{float(r.get('tp') or 0):,.2f} met"
         if ex is None:
+            ex = paper_stop_exit(q.get("price"), _lo, r.get("sl"))
+            word, why = "🛑", f"stop ₹{float(r.get('sl') or 0):,.2f} hit"
+        if ex is None:
+            warn = _paper_warning(store, r, q, ep)
+            if warn:
+                lines.append(f"⚠️ <b>{name}</b>  {warn}")
             continue
         try:
-            ok = store.close_trade(int(r["id"]), ex, reason="Target hit (alerts job)")
+            ok = store.close_trade(int(r["id"]), ex, reason=("Target hit" if word == "🎯" else "Stop-loss hit")
+                                   + " (alerts job)")
         except Exception as e:
             print(f"[paper] close #{r.get('id')} failed: {e}")
             continue
         if ok:
-            ep, qty = float(r.get("price") or 0), int(r.get("quantity") or 0)
             pct = (ex / ep - 1) * 100 if ep else 0.0
-            lines.append(f"🎯 <b>{_h(str(r['ticker']).replace('.NS', ''))}</b>  target ₹{float(r['tp']):,.2f} met · "
+            lines.append(f"{word} <b>{name}</b>  {why} · "
                          f"closed at ₹{ex:,.2f} · {qty} @ ₹{ep:,.2f} · {pct:+.1f}% (₹{(ex - ep) * qty:+,.0f})")
     if not lines:
         return 0
-    print(f"[paper] closed {len(lines)} paper trade(s) at target")
-    dispatch("\n".join(["📂 <b>Paper trades closed at target</b>"] + lines),
-             subject="Paper trades closed at target — NSE Smart Investor")
+    print(f"[paper] {len(lines)} paper trade update(s)")
+    dispatch("\n".join(["📂 <b>Paper trades update</b>"] + lines),
+             subject="Paper trades update — NSE Smart Investor")
     return 1
+
+
+def paper_stop_exit(price, low, sl):
+    """Exit price for a long trade whose stop was hit, else None. At or below the
+    stop now: filled at the current price (a gap down fills lower). Only the day's
+    low reached it between runs: filled at the stop."""
+    try:
+        sl = float(sl or 0)
+    except (TypeError, ValueError):
+        return None
+    if sl <= 0:
+        return None
+    if price and float(price) <= sl:
+        return float(price)
+    if low and float(low) <= sl:
+        return sl
+    return None
+
+
+def paper_warning(ep, sl, price, peak):
+    """Which early warning an open long trade has earned: 'half' (fallen halfway to
+    its stop) or 'giveback' (was up 8%+, has given back half of that gain), else None."""
+    if not (ep and price):
+        return None
+    if sl and float(sl) < ep and price <= ep - (ep - float(sl)) / 2:
+        return "half"
+    if peak and peak >= ep * 1.08 and price <= ep + (peak - ep) / 2:
+        return "giveback"
+    return None
+
+
+def _paper_warning(store, r: dict, q: dict, ep: float):
+    """Message for a newly earned warning (each kind once per trade), else None.
+    The trade's best price so far is kept in kv so the giveback check survives runs."""
+    price = q.get("price")
+    try:
+        tid = int(r["id"])
+        peak_key, seen_key = f"paper_peak:{tid}", f"paper_warned:{tid}"
+        peak = max(float(store.kv_get(peak_key, 0) or 0), float(q.get("high") or 0), float(price or 0))
+        store.kv_set(peak_key, peak)
+        kind = paper_warning(ep, r.get("sl"), float(price or 0), peak)
+        seen = list(store.kv_get(seen_key, []) or [])
+        if not kind or kind in seen:
+            return None
+        store.kv_set(seen_key, seen + [kind])
+    except Exception as e:
+        print(f"[paper] warning check #{r.get('id')} failed: {e}")
+        return None
+    pct = (float(price) / ep - 1) * 100
+    if kind == "half":
+        return (f"is halfway to its stop: ₹{float(price):,.2f} ({pct:+.1f}%), stop ₹{float(r['sl']):,.2f}. "
+                "Check it in Paper Trades.")
+    return (f"was up {(peak / ep - 1) * 100:+.1f}% and has given back half: now ₹{float(price):,.2f} "
+            f"({pct:+.1f}%). Consider closing or raising the stop.")
 
 
 def check_price_alerts(state: dict, today: str) -> int:
