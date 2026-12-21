@@ -236,6 +236,55 @@ if _ledger.empty:
     )
     st.stop()
 
+# ── App scorecard (owner review, 21 Dec 2026): one answer per part of the app ─
+def _render_app_scorecard() -> None:
+    import datetime as _dt
+
+    from analysis import app_scorecard as _as
+    from analysis.lab import book_stats as _bs
+    from analysis.lab.books import BOOKS as _books
+
+    def _kv(key, user="default"):
+        try:
+            return _store.kv_get(key, None, user_id=user)
+        except Exception:
+            return None
+    daily = _store.lab_kv_get(_bs.DAILY_KEY, None, user_id="_system") or _kv(_bs.DAILY_KEY, "_system") or {}
+    levels = _as.ew_levels(_ledger_all, _as.avg_levels(daily))
+    try:
+        paper = _store.load_by_account("My Account")
+    except Exception:
+        paper = None
+    rows = (_as.paper_rows(paper, levels, _dt.date.today())
+            + _as.main_buy_rows(_ledger_all)
+            + _as.watchlist_rows(_vl.with_list_buckets(_ledger_all))
+            + _as.lab_rows(daily, {b.key: b.name.split(":")[0] for b in _books})
+            + _as.kv_ledger_rows(_kv("rebuy_ledger"), "Re-buy watch signals", "r{h}", "avg{h}", (5, 10, 20))
+            + _as.kv_ledger_rows(_kv("holding_guard_log", "_system"), "Holding-guard flags", "ret_{h}", "avg_{h}",
+                                 (5, 10, 20), direction=-1,
+                                 note="A flag 'made money' if the stock then fell; it beats when the "
+                                      "stock did worse than the average stock (selling helped).")
+            + _as.portfolio_rows(_kv(_as.PORTFOLIO_VALUE_KEY), levels))
+    section_header("Is each part of the app making money?",
+                   "After ~0.3% charges, before tax, against the average NSE stock (equal weight), not the Nifty.")
+    st.dataframe(_as.table(rows), hide_index=True, use_container_width=True,
+                 column_config={"Note": st.column_config.TextColumn("Note", width="medium")})
+    st.caption("Calls: 1 week = 5 trading days after the call, 1 month = 20, since start = the longest "
+               "graded period of each call. Paper trades: closed in the last 7 / 30 days / ever. Lab books "
+               "and portfolios: change over the last 5 / 20 recorded days / since tracking began. "
+               "'About level' = within 0.5 points of the average stock. Real portfolios are tracked daily "
+               "from 21 Dec 2026, so they read 'Too early' for a while.")
+    with st.expander("Full numbers"):
+        for _k, _lab in _as.WINDOWS:
+            st.markdown(f"**{_lab}**")
+            st.dataframe(_as.detail(rows, _k), hide_index=True, use_container_width=True)
+
+
+try:
+    _render_app_scorecard()
+except Exception as _e:   # the scorecard must never take the page down
+    st.info(f"The app scorecard could not load right now ({type(_e).__name__}).")
+
 # ── Freshness (audit 2026-12-06 #13) ─────────────────────────────────────────
 _chk = pd.to_datetime(_ledger["checked_at"], errors="coerce").max() if "checked_at" in _ledger else pd.NaT
 _fresh = (f"Outcomes last updated: **{_chk:%d %b %Y %H:%M}**" if pd.notna(_chk)
