@@ -88,7 +88,8 @@ def test_reversal_cap_split_bull_and_bear(monkeypatch):
         cache_mod._tomorrow_watchlist.clear()
     rv = out["reversal_watch"]
     assert sum("Bearish" in p["signal_type"] for p in rv) == 15
-    assert sum("Bullish" in p["signal_type"] for p in rv) == 15
+    # bullish reversals are logged but not returned (owner, 22 Dec 2026)
+    assert sum("Bullish" in p["signal_type"] for p in rv) == 0
 
 
 # ── 10: :prev is only replaced by a different session's list ──

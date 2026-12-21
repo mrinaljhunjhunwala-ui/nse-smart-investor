@@ -389,7 +389,7 @@ def test_watchlist_follows_main_page_structure(tmp_path, monkeypatch):
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     text = " ".join(m.value for m in at.markdown)
-    for part in ("Scanned", "5D follow-through", "Previous picks · follow-through", "Fresh picks · next session",
+    for part in ("Scanned", "Buy names, 5 days", "Previous picks · follow-through", "Fresh picks · next session",
                  "81/100 · dip in a strong stock", "strong close", "Pending"):
         assert part in text, part
     assert text.index("Previous picks") < text.index("Fresh picks")

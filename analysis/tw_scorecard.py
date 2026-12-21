@@ -143,6 +143,48 @@ def follow_through_rate(ledger, band: float = MOVE_BAND):
     return stats["hit_rate"], n, stats
 
 
+CHARGES = 0.3   # one delivery buy + sell, % (analysis/lab/costs.py: ~0.29% on a ₹1 lakh trade)
+
+
+def buy_vs_avg(ledger, horizon: int = 5, charges: float = CHARGES, ew: Optional[dict] = None) -> dict:
+    """Buy names only (up-setups) `horizon` days later vs the equal-weight average stock, after charges.
+
+    Owner, 22 Dec 2026 (TW timing study): the ±2% hit rate rewards AVOID calls in a falling market, so
+    the headline is this instead. One pick per (session, ticker). net_vs_avg = mean over sessions of the
+    session's average (return - average stock - charges); beat_pct = % of picks ahead after charges.
+    ew: {logged_date: average-stock %} for rows without ew_ret_{horizon}d (the Lab never stores it)."""
+    out = {"n": 0, "sessions": 0, "net_vs_avg": None, "beat_pct": None}
+    if ledger is None or getattr(ledger, "empty", True) or f"ret_{horizon}d" not in ledger.columns:
+        return out
+    df = ledger.drop_duplicates(["logged_date", "ticker"]) if "logged_date" in ledger.columns else ledger
+    by_day: dict = {}
+    for r in df.to_dict("records"):
+        ret = _f(r.get(f"ret_{horizon}d"))
+        day = str(r.get("logged_date"))[:10]
+        avg = _f(r.get(f"ew_ret_{horizon}d"))
+        if avg is None and ew:
+            avg = _f(ew.get(day))
+        if ret is None or avg is None or row_direction(r) != 1:
+            continue
+        by_day.setdefault(day, []).append(ret - avg - charges)
+    picks = [x for v in by_day.values() for x in v]
+    if picks:
+        out.update(n=len(picks), sessions=len(by_day),
+                   net_vs_avg=sum(sum(v) / len(v) for v in by_day.values()) / len(by_day),
+                   beat_pct=sum(x > 0 for x in picks) / len(picks) * 100.0)
+    return out
+
+
+def buy_cell(b: dict, hit_rate=None) -> tuple:
+    """(label, value, sub) for the watchlist pages' header strip from buy_vs_avg; the old hit rate is
+    the small print."""
+    old = f" · old hit rate {hit_rate:.0f}%" if hit_rate is not None else ""
+    if not b.get("n"):
+        return ("Buy names, 5 days", "–", "vs the average stock, after charges: none settled yet" + old)
+    return ("Buy names, 5 days", f"{b['net_vs_avg']:+.2f} pts",
+            f"vs the average stock after {CHARGES:.1f}% charges · {b['beat_pct']:.0f}% of {b['n']} ahead" + old)
+
+
 def prior_picks(ledger, session_iso: str):
     """Ledger rows from sessions before `session_iso`, one row per (session, ticker),
     newest session first and by score within a session; None without a ledger."""

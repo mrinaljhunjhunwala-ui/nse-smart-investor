@@ -2105,7 +2105,7 @@ def check_intraday_watchlist(state: dict, today: str, *, max_picks: int = 5) -> 
 
 def check_tomorrow_watchlist(state: dict, today: str, *, top_n: int = 5) -> int:
     """After-close message from the Tomorrow's Watchlist snapshot the 15:50
-    warm-up just wrote: top breakout and reversal names for the next session.
+    warm-up just wrote: top breakout names for the next session.
     Once per day. Descriptive, not advice."""
     key = "tomorrow_watchlist"
     if _already_fired(state, key, today):
@@ -2136,7 +2136,7 @@ def check_tomorrow_watchlist(state: dict, today: str, *, top_n: int = 5) -> int:
         return _tomorrow_unavailable(state, today, gen_at)
     lines = tomorrow_watchlist_lines(snap["data"], gen_at, top_n=top_n)
     if not lines:
-        print("[tomorrow] breakout and reversal lists are empty — nothing to send")
+        print("[tomorrow] breakout list is empty — nothing to send")
         return 0
     if dispatch("\n".join(lines), subject="Tomorrow's Watchlist — NSE Smart Investor"):
         _mark_fired(state, key, today)
@@ -2190,10 +2190,10 @@ def _tomorrow_row(p: dict, word: str) -> str:
 
 def tomorrow_watchlist_lines(data: dict, gen_at, *, top_n: int = 5) -> list:
     """Message body for check_tomorrow_watchlist; [] when there is nothing to show.
-    Breakout -> BUY above ref; bullish reversal -> WATCH (bounce setup)."""
-    sections = [("🚀 <b>Breakouts</b>", "BUY", data.get("breakout_candidates") or []),
-                ("🔄 <b>Reversals</b>", "WATCH", data.get("reversal_watch") or [])]
-    if not any(items for _, _, items in sections):
+    Breakout -> BUY above ref. Reversals are not sent (owner, 22 Dec 2026: bullish reversals lost to
+    the average stock and are hidden; bearish ones are warnings, not "bounce setups")."""
+    sections = [("🚀 <b>Breakouts</b>", "BUY", data.get("breakout_candidates") or [])]
+    if not any(items for _, _, items in sections) and not data.get("bear_scoring_active"):
         return []
     lines = [f"🌙 <b>Tomorrow's Watchlist</b> · scan at {_snapshot_ist_label(gen_at, with_date=True)}"]
     for title, word, items in sections:
