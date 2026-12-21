@@ -1348,6 +1348,27 @@ def _day_prices(base: str, today: str) -> dict:
     return {"close": close, "high": ss.get("high"), "low": ss.get("low")}
 
 
+def snapshot_portfolio_values(today: str) -> int:
+    """Save today's value of each real portfolio (KV portfolio_value_daily) so the app scorecard can
+    compare its change with the average stock from now on. Never raises; returns portfolios saved."""
+    try:
+        import trade_store as store
+        from analysis import app_scorecard as AS
+        hold = AS.portfolio_holdings(store.kv_get("portfolios"), store.kv_get(_PF_HOLDINGS_KEY))
+        syms = {AS._sym(h) for hs in hold.values() for h in hs if isinstance(h, dict)}
+        prices = {s: float((_quote(s) or {}).get("price") or 0) for s in syms if s}
+        snap = AS.portfolio_snapshot(hold, {s: p for s, p in prices.items() if p > 0})
+        if not snap:
+            return 0
+        hist = store.kv_get(AS.PORTFOLIO_VALUE_KEY) or {}
+        hist[today] = snap
+        store.kv_set(AS.PORTFOLIO_VALUE_KEY, hist, compact=True)
+        return len(snap)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"[eod] portfolio value snapshot failed: {e}")
+        return 0
+
+
 def check_eod_scorecard(state: dict, today: str) -> int:
     """After the close: every BUY call the app made today, graded on its first day.
 
@@ -1356,6 +1377,7 @@ def check_eod_scorecard(state: dict, today: str) -> int:
     (broke ▲ / ▼, closed where). Day 1 only — the ledger grades the same calls at 5 and 20
     sessions. The graded rows are saved to KV eod_scorecard:<date> for the Today page."""
     key = "eod_scorecard"
+    snapshot_portfolio_values(today)   # re-runs just overwrite today's value
     if _already_fired(state, key, today):
         return 0
     try:
