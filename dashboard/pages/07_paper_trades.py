@@ -1247,6 +1247,32 @@ else:
         )
 
 
+# ── Re-buy watch (owner, 21 Dec 2026): stopped-out paper BUYs watched for a recovery ──
+def _render_rebuy_watch() -> None:
+    import trade_store as _rw_ts
+    from trading.rebuy_watch import WATCH_KEY
+    _w = _rw_ts.kv_get(WATCH_KEY, {}) or {}
+    if not _w:
+        return
+    st.markdown("#### 🔁 Re-buy watch")
+    st.caption("Paper buys that closed at their stop, watched for 30 trading days. When one climbs "
+               "8%+ off its low and is back in an uptrend, a BUY or WAIT signal appears here with "
+               "why it fell and why it is rising. Updated once a day after 3 pm. No messages are sent.")
+    st.dataframe(pd.DataFrame([{
+        "Stock": t.replace(".NS", ""), "Stopped on": w.get("exit_date"),
+        "Exit price": w.get("exit_price"), "Low since": w.get("low"), "Now": w.get("now"),
+        "Score /90": w.get("score"), "Signal": w.get("signal", "—"), "Why": w.get("why", ""),
+    } for t, w in sorted(_w.items(), key=lambda kv: kv[1].get("exit_date", ""), reverse=True)]),
+        hide_index=True, use_container_width=True)
+
+
+try:
+    _render_rebuy_watch()
+except Exception as _rw_e:
+    import logging
+    logging.getLogger("dashboard.paper_trades").warning("Re-buy watch failed: %s", _rw_e)
+
+
 # ── Settings (moved to the bottom, 2026-11-25 UX review #20) ──────────────────
 def _render_storage_test() -> None:
     import trade_store as _pers_ts
