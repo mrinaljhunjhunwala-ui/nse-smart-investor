@@ -90,7 +90,7 @@ def _buys(ledger: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame()
     d = ledger[(ledger["verdict"].astype(str).str.strip().str.upper().isin(["BUY", "STRONG BUY"]))
                & (ledger["source"] != "tomorrow_watchlist")]
-    return d.sort_values("logged_date").drop_duplicates(["logged_date", "ticker"])
+    return d.sort_values("logged_date", kind="stable").drop_duplicates(["logged_date", "ticker"])
 
 
 def main_buy_rows(ledger: pd.DataFrame) -> List[Dict[str, Any]]:
@@ -115,7 +115,7 @@ def watchlist_rows(ledger_with_buckets: pd.DataFrame) -> List[Dict[str, Any]]:
         g = (d[(d["source"] == "tomorrow_watchlist") & (d.get("bucket") == b)]
              if d is not None and not d.empty and "bucket" in d.columns else pd.DataFrame())
         if not g.empty:
-            g = g.sort_values("logged_date").drop_duplicates(["logged_date", "ticker"])
+            g = g.sort_values("logged_date", kind="stable").drop_duplicates(["logged_date", "ticker"])
         out.append(_row(f"Tomorrow's Watchlist · {label}", _call_windows(g) if not g.empty else {}))
     return out
 

@@ -20,15 +20,15 @@ def test_stats_drops_missing_and_averages():
     assert s["avg_pct"] == 0.0 and s["avg_stock_pct"] == 0.5 and s["diff"] == -0.5
 
 
-def _ledger(n, day, ret5, ew5, **kw):
-    return pd.DataFrame([{"logged_date": day, "ticker": f"T{i}", "source": "shadow_auto", "verdict": "BUY",
+def _ledger(n, day, ret5, ew5, tag="T", **kw):
+    return pd.DataFrame([{"logged_date": day, "ticker": f"{tag}{i}", "source": "shadow_auto", "verdict": "BUY",
                           "ret_5d": ret5, "ew_ret_5d": ew5, "ret_20d": None, "ew_ret_20d": None, **kw}
                          for i in range(n)])
 
 
 def test_main_buys_split_high_bar_and_charges():
     led = pd.concat([_ledger(30, "2026-12-18", 2.0, 1.0, composite_score=80, lab_stage=2),
-                     _ledger(5, "2026-12-18", 9.0, 1.0, composite_score=70, lab_stage=2),   # under the bar
+                     _ledger(5, "2026-12-18", 9.0, 1.0, tag="U", composite_score=70, lab_stage=2),   # under the bar
                      _ledger(3, "2026-12-01", -1.0, 0.0, composite_score=60, lab_stage=1)])
     high, early = AS.main_buy_rows(led)
     assert high["w1"]["n"] == 30
