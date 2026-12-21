@@ -101,7 +101,8 @@ def _dialog(row: dict) -> None:
     now_open = _market_open()
     live = _live_price(t) if now_open else None
     price = live or float(row["price"])
-    tags = [str(s.get("action") or ""), f"stage {s.get('stage')}", f"score {float(s.get('total') or 0):.0f}"]
+    trend = "in an uptrend" if s.get("stage") == 2 else f"stage {s.get('stage')}"
+    tags = [str(s.get("action") or ""), trend, f"score {float(s.get('total') or 0):.0f}"]
     st.markdown(stock_head(ui.name(t), "Lab main account · your pick", tags, price), unsafe_allow_html=True)
     if now_open and live:
         st.caption(f"Market open: buys now at the live price ₹{live:,.2f}.")

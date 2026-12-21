@@ -14,7 +14,7 @@ WL_SOURCE = "lab_tomorrow_watchlist"
 c.boot("Verdict", "Calibration", f"{c.today()} · how the lab's calls did 1, 5 and 20 trading days later")
 from analysis import verdict_ledger as vl  # noqa: E402
 
-df = vl.load_ledger(source=c.LAB_SOURCE)
+df = vl.load_ledger(source=c.LAB_SOURCE, limit=1_000_000)   # all of it: "first picked" must be true
 err = vl.ledger_error(df)
 if err:
     st.warning(f"Lab ledger unavailable: {err}")
@@ -57,6 +57,22 @@ if st.button("Update returns for past calls"):
         vl.backfill_returns()
     except Exception as e:
         st.warning(f"Could not update returns: {type(e).__name__}")
+
+ui.section("Which picks worked", "one row per stock, best first")
+st.caption("How each stock the lab said Buy has moved, 1 and 5 trading days after it was **first** picked. "
+           "**Best** is the highest of its 1, 5 and 20-day checks from any day it was picked. Price change only, "
+           "before charges; *pending* = not enough days yet.")
+worked = ui.per_stock(df)
+if worked.empty:
+    st.caption("No Buy picks logged yet.")
+else:
+    body = [[f"<b>{ui.esc(ui.name(r['ticker']))}</b>", f"{r['times']}", c.short_day(r["first"], "—"),
+             *(ui.signed(r[k], "{:+.2f}%", "pending") for k in ("ret_1d", "ret_5d", "best"))]
+            for r in worked.to_dict("records")]
+    with st.container(height=460 if len(body) > 10 else "content"):
+        st.markdown(ui.signal_table([("Stock", "l"), ("Times picked", "r"), ("First picked", "l"),
+                                     ("After 1 day", "r"), ("After 5 days", "r"), ("Best result", "r")], body),
+                    unsafe_allow_html=True)
 
 ui.section("By action")
 st.dataframe(_table(df, "verdict", "Action"), hide_index=True, use_container_width=True)

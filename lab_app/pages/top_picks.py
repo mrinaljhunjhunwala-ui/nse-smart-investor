@@ -97,7 +97,7 @@ with tab_cards:
                 st.markdown(f"{b[0]} **{'Think twice: bad news' if b[0] == '🔴' else 'Good news'}:** "
                             f"{b[1] or 'no detail saved'} (information only, the score does not use it)")
             for reason in s.get("reasons", []) or ["No reason recorded."]:
-                st.markdown(f"- {reason}")
+                st.markdown(f"- {ui.plain_stage(reason)}")
             if ex is not None:
                 sl, tp = B.levels(BOOK, float(r["price"]), {})
                 st.markdown(f"**Explain this call** (if bought at today's close ₹{r['price']:,.2f} by the "
