@@ -207,7 +207,7 @@ class SymbolSource:
         digest = self._kv("morning_digest_picks", KV_USER)
         dg = tickers_in(digest.get("buys")) if isinstance(digest, dict) and digest.get("date") == today else []
         return [
-            tickers_in(self._kv("manual_portfolio_holdings")),
+            tickers_in(self._kv("portfolios")) + tickers_in(self._kv("manual_portfolio_holdings")),
             tickers_in(self._kv("watchlist")),
             tickers_in(self._kv("my_watchlist_rows")),
             self._open_paper(),

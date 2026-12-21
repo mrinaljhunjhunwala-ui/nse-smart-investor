@@ -17,7 +17,7 @@ def page(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", _blocked)
     import dashboard.shared.trade_utils as tu
     reads = []
-    monkeypatch.setattr(tu, "load_manual_holdings", lambda: reads.append(1) or [])
+    monkeypatch.setattr(tu, "load_manual_holdings", lambda *a: reads.append(1) or [])
     monkeypatch.delenv("ANGEL_PAGE_PIN", raising=False)
     return monkeypatch, reads
 
@@ -64,7 +64,7 @@ def test_sidebar_quick_view_hides_holdings_until_unlocked(monkeypatch):
     import dashboard.shared.pin_gate as pg
     import dashboard.shared.trade_utils as tu
     reads = []
-    monkeypatch.setattr(tu, "load_manual_holdings", lambda: reads.append(1) or [])
+    monkeypatch.setattr(tu, "load_manual_holdings", lambda *a: reads.append(1) or [])
     monkeypatch.setattr(pg, "holdings_unlocked", lambda: False)
     page = str(Path(_PAGE).with_name("15_investor_guide.py"))
     at = AppTest.from_file(page, default_timeout=180).run()

@@ -163,7 +163,8 @@ with tab_lists:
     _pf_open = bool(unlock_inline and unlock_inline("my_portfolio", "My Portfolio", "today_lists"))
     _ao_open = bool(unlock_inline and unlock_inline("angel_one", "Angel One", "today_lists"))
     if _pf_open:
-        hold = _kv("manual_portfolio_holdings", user=None) or []
+        from utils.portfolios import all_rows
+        hold = all_rows()
         mine = {}
         for h in hold if isinstance(hold, list) else []:
             sym = str((h or {}).get("ticker", "")).upper().replace(".NS", "").replace(".BO", "").strip()

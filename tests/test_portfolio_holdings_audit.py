@@ -47,7 +47,7 @@ def test_page_keeps_unscored_holding_out_of_posture_and_signal_monitor(monkeypat
 
     monkeypatch.setattr(socket.socket, "connect", lambda *a, **k: (_ for _ in ()).throw(OSError("blocked")))
     monkeypatch.setattr(pg, "require_pin", lambda *a, **k: None)
-    monkeypatch.setattr(tu, "load_manual_holdings", lambda: [dict(h) for h in L._HOLDINGS])
+    monkeypatch.setattr(tu, "load_manual_holdings", lambda *a: [dict(h) for h in L._HOLDINGS])
     monkeypatch.setattr(tu, "_portfolio_live_prices", lambda tickers: {})
     saved = {}
     monkeypatch.setattr(tu, "load_signal_monitor_state", lambda: {"BBB.NS": "CAUTION"})
@@ -120,7 +120,7 @@ def _run_page(monkeypatch, mutate):
 
     monkeypatch.setattr(socket.socket, "connect", lambda *a, **k: (_ for _ in ()).throw(OSError("blocked")))
     monkeypatch.setattr(pg, "require_pin", lambda *a, **k: None)
-    monkeypatch.setattr(tu, "load_manual_holdings", lambda: [dict(h) for h in L._HOLDINGS])
+    monkeypatch.setattr(tu, "load_manual_holdings", lambda *a: [dict(h) for h in L._HOLDINGS])
     monkeypatch.setattr(tu, "_portfolio_live_prices", lambda tickers: {})
     monkeypatch.setattr(tu, "load_signal_monitor_state", lambda: {})
     monkeypatch.setattr(tu, "save_signal_monitor_state", lambda a: None)

@@ -653,7 +653,8 @@ def check_portfolio_alerts(state: dict, today: str) -> int:
         print(f"[portfolio] import failed: {e}")
         return 0
     try:
-        holdings = store.kv_get(_PF_HOLDINGS_KEY, None) or []
+        from utils.portfolios import all_rows
+        holdings = all_rows()
         anchors  = store.kv_get(_PF_ANCHORS_KEY, None, user_id="_system") or {}
     except Exception as e:
         print(f"[portfolio] kv read failed: {e}")
@@ -669,9 +670,12 @@ def check_portfolio_alerts(state: dict, today: str) -> int:
             avg = float(h.get("avg_buy_price") or 0)
         except (TypeError, ValueError):
             avg = 0.0
-        if not ticker:
+        if not ticker or ticker in held:
             continue
         held.add(ticker)
+        pf_names = " + ".join(dict.fromkeys(str(x.get("portfolio") or "") for x in holdings
+                                            if str(x.get("ticker", "")).upper().replace(".NS", "")
+                                            .replace(".BO", "").strip() == ticker))
         q = get_live_quote(ticker)
         if not q or not q.get("price"):
             print(f"[portfolio] {ticker}: no quote")
@@ -693,7 +697,8 @@ def check_portfolio_alerts(state: dict, today: str) -> int:
             if not _already_fired(state, key, today):
                 arrow = "🔼" if move > 0 else "🔽"
                 msg = (f"{arrow} <b>{_h(ticker)} {move:+.1f}% since ₹{ref:,.2f}</b> · {_now_hm()}\n"
-                       f"Now ₹{price:,.2f} ({chg:+.2f}% today) · holding since {a.get('ref_date', '?')} "
+                       f"Now ₹{price:,.2f} ({chg:+.2f}% today) · in {_h(pf_names)} "
+                       f"· holding since {a.get('ref_date', '?')} "
                        f"· next alert ±{_PF_STEP_PCT:.0f}%")
                 if dispatch(msg):
                     _mark_fired(state, key, today)
@@ -717,7 +722,7 @@ def check_portfolio_alerts(state: dict, today: str) -> int:
                     arrow = "🔼" if side == "above" else "🔽"
                     msg = (f"{arrow} <b>{_h(ticker)} crossed {side} your average cost ₹{avg:,.2f}</b>"
                            f" · {_now_hm()}\n"
-                           f"Now ₹{price:,.2f} ({chg:+.2f}% today)")
+                           f"Now ₹{price:,.2f} ({chg:+.2f}% today) · in {_h(pf_names)}")
                     if dispatch(msg):
                         _mark_fired(state, key, today)
                         sent += 1
@@ -1784,8 +1789,8 @@ def _manual_holdings_for_posture() -> list:
     """My Portfolio holdings (KV manual_portfolio_holdings) in the shape
     analysis.portfolio_posture expects: symbol / qty / avg_price."""
     try:
-        import trade_store as store
-        rows = store.kv_get(_PF_HOLDINGS_KEY, None) or []
+        from utils.portfolios import all_rows
+        rows = all_rows()
     except Exception as e:
         print(f"[portfolio] My Portfolio read failed: {e}")
         return []

@@ -404,7 +404,7 @@ def multi_day_drop(prev_closes: Sequence[float], price: Optional[float]) -> Opti
 
 
 def grade_guard_hit(entry: Dict[str, Any], closes: Optional[pd.Series],
-                    avg_levels: Dict[str, float]) -> Dict[str, Any]:
+                    avg_levels: Dict[str, float], horizons: Sequence[int] = GUARD_LOG_HORIZONS) -> Dict[str, Any]:
     """Fill ret_{h} (holder's return after charges, %) and avg_{h} (the average stock, %) for each
     horizon h sessions after the hit day, once that session has traded. closes: daily closes, date
     index; avg_levels: {"YYYY-MM-DD": equal-weight average-stock level}. Returns a new dict."""
@@ -417,7 +417,7 @@ def grade_guard_hit(entry: Dict[str, Any], closes: Optional[pd.Series],
     after = c[c.index > pd.Timestamp(entry["date"])].dropna()
     days = sorted(avg_levels)
     base = [avg_levels[d] for d in days if d <= entry["date"]]
-    for h in GUARD_LOG_HORIZONS:
+    for h in horizons:
         if out.get(f"ret_{h}") is not None or len(after) < h:
             continue
         out[f"ret_{h}"] = round((float(after.iloc[h - 1]) / float(p0) - 1) * 100 - GUARD_CHARGES_PCT, 2)

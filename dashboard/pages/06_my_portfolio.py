@@ -175,7 +175,11 @@ def _holdings_csv_tmpfile(df: pd.DataFrame) -> str:
 # ════════════════════════════════════════════════════════════════════════
 # FIX MH1 — MANUAL HOLDINGS: add / edit / remove
 # ════════════════════════════════════════════════════════════════════════
-_holdings = load_manual_holdings()
+from utils.portfolios import BROKER as _PF_BROKER, NAMES as _PF_NAMES
+_pf_name = st.segmented_control("Portfolio", _PF_NAMES, default=_PF_NAMES[0], key="pf_picker") or _PF_NAMES[0]
+if _pf_name == _PF_BROKER:
+    st.caption("Filled from your Angel One account once a day; it always matches what the broker holds.")
+_holdings = load_manual_holdings(_pf_name)
 
 # FIX MH7 — the company-name lookup dropdown lives OUTSIDE the form (so
 # picking a name can update the ticker live), which meant clear_on_submit
@@ -279,7 +283,7 @@ with st.expander("➕ Add a holding", expanded=(len(_holdings) == 0)):
                 "avg_buy_price": float(_mh_price),
                 "date_bought":   _mh_date.isoformat(),
             })
-            save_manual_holdings(_holdings)
+            save_manual_holdings(_holdings, _pf_name)
             clear_price_caches()
             # FIX MH7 — reset the lookup dropdown on the NEXT run, not now.
             st.session_state["_mh_clear_pending"] = True
@@ -320,12 +324,12 @@ if _holdings:
             _mc1.markdown(f"**{_h['ticker'].replace('.NS','')}**")
             _new_qty = _mc2.number_input(
                 "Qty", min_value=0.0, step=1.0,
-                value=float(_h["quantity"]), key=f"mh_qty_{_i}",
+                value=float(_h["quantity"]), key=f"mh_qty_{_pf_name}_{_i}",
                 label_visibility="collapsed",
             )
             _new_price = _mc3.number_input(
                 "Avg ₹", min_value=0.0, step=0.05,
-                value=float(_h["avg_buy_price"]), key=f"mh_price_{_i}",
+                value=float(_h["avg_buy_price"]), key=f"mh_price_{_pf_name}_{_i}",
                 format="%.2f", label_visibility="collapsed",
             )
             try:
@@ -334,12 +338,12 @@ if _holdings:
                 import logging; logging.getLogger("dashboard.my_portfolio").debug("date_bought parse failed for %s: %s — defaulting to today", _h.get("ticker"), _dtparse_e)
                 _cur_date = _dt.date.today()
             _new_date = _mc4.date_input(
-                "Date", value=_cur_date, key=f"mh_date_{_i}",
+                "Date", value=_cur_date, key=f"mh_date_{_pf_name}_{_i}",
                 label_visibility="collapsed",
             )
-            if _mc5.button("🗑️", key=f"mh_del_{_i}", width="stretch"):
+            if _mc5.button("🗑️", key=f"mh_del_{_pf_name}_{_i}", width="stretch"):
                 _holdings.pop(_i)
-                save_manual_holdings(_holdings)
+                save_manual_holdings(_holdings, _pf_name)
                 clear_price_caches()
                 st.rerun()
             if (_new_qty != _h["quantity"] or _new_price != _h["avg_buy_price"]
@@ -347,7 +351,27 @@ if _holdings:
                 _h["quantity"]      = float(_new_qty)
                 _h["avg_buy_price"] = float(_new_price)
                 _h["date_bought"]   = _new_date.isoformat()
-                save_manual_holdings(_holdings)
+                save_manual_holdings(_holdings, _pf_name)
+
+with st.expander(f"📄 Paste or upload a list for {_pf_name}", expanded=False):
+    st.caption("One stock per line: ticker, quantity, average price (e.g. ITC, 50, 412.5). "
+               "A stock already in this portfolio is replaced; the others stay.")
+    _up = st.file_uploader("CSV file", type=["csv", "txt"], key=f"pf_csv_{_pf_name}")
+    _paste = st.text_area("…or paste here", key=f"pf_paste_{_pf_name}", height=120)
+    if st.button("Add these", key=f"pf_csv_go_{_pf_name}"):
+        from utils.portfolios import parse_rows as _pf_parse
+        _txt = _up.getvalue().decode("utf-8", "ignore") if _up is not None else _paste
+        _new, _bad = _pf_parse(_txt)
+        if _new:
+            _keep = {r["ticker"] for r in _new}
+            _holdings = [h for h in _holdings if h["ticker"] not in _keep] + _new
+            save_manual_holdings(_holdings, _pf_name)
+            clear_price_caches()
+            st.success(f"Saved {len(_new)} stock(s) to {_pf_name}.")
+        if _bad:
+            st.warning("Skipped these lines (need ticker, quantity, price): " + "; ".join(_bad[:10]))
+        if _new:
+            st.rerun()
 
 _csv_source = pd.DataFrame(_holdings) if _holdings else None
 
@@ -1584,6 +1608,8 @@ if _csv_source is not None:
                 if _fund_rows and all(str(r.get("Coverage", "")).startswith("0/") for r in _fund_rows):
                     _cached_fundamentals.clear()
                     _fund_rows = []
+                if _fund_rows:   # feeds the Keep-or-review table below
+                    st.session_state[f"pf_quality_{_pf_name}"] = {r["Stock"]: r["Quality"] for r in _fund_rows}
 
                 if _fund_rows:
                     _fdf = pd.DataFrame(_fund_rows).sort_values(
@@ -1620,6 +1646,84 @@ if _csv_source is not None:
             # sits on _rr.risk_contributions from analysis/portfolio_risk.py.
             # The two together answer "which positions built or ate the
             # book's return, and which ones drove its variance?"
+            # ── Keep or review (analysis/holding_review.py) ─────────────
+            st.markdown("---")
+            st.markdown("##### 🧭 Keep or review")
+            try:
+                from analysis import holding_review as _kr
+                import trade_store as _kr_store
+                _kr_log = _kr_store.kv_get("holding_guard_log", [], user_id="_system") or []
+                _kr_since = (_dt.date.today() - _dt.timedelta(days=7)).isoformat()
+                _kr_flags = {e["symbol"]: e.get("reason", "") for e in _kr_log
+                             if isinstance(e, dict) and str(e.get("date", "")) >= _kr_since}
+                _kr_quality = st.session_state.get(f"pf_quality_{_pf_name}", {})
+                _kr_rows = _kr.build_rows([{
+                    "symbol": _h.ticker.replace(".NS", ""), "value": _h.current_value,
+                    "pnl_pct": _h.pnl_pct, "score": _h.score, "posture": _display_label(_h.action),
+                    "price": _h.current_price,
+                } for _h in summary.holdings if not _h.error], _kr_quality, _kr_flags)
+                for _w in _kr.concentration_warnings(_kr_rows):
+                    st.warning("⚖️ " + _w)
+
+                @st.cache_data(ttl=3600, show_spinner=False)
+                def _kr_line(sym: str, since: str):
+                    from data.fetcher import fetch_single
+                    try:
+                        return _kr.trailing_line(fetch_single(f"{sym}.NS", period="2y")["Close"], since)
+                    except Exception:  # noqa: BLE001
+                        return None
+                _kr_seen = _kr_store.kv_get("holding_first_seen", {}, user_id="_system") or {}
+                _kr_start = {}
+                for _hh in _holdings:
+                    _ks = _hh["ticker"].replace(".NS", "")
+                    _kr_start[_ks] = str(_hh.get("date_bought") or "")[:10] or _kr_seen.get(_ks, "")
+                try:
+                    from dashboard.shared.cache import _persisted_all_scores_snapshot
+                    _kr_scored = _persisted_all_scores_snapshot() or {}
+                except Exception:  # noqa: BLE001
+                    _kr_scored = {}
+                from utils.portfolios import where_held as _kr_where
+                _kr_held = set(_kr_where())
+                for r in _kr_rows:
+                    _tl = _kr_line(r["symbol"], _kr_start.get(r["symbol"], "")) if _kr_start.get(r["symbol"]) else None
+                    r["act_line"] = _tl[1] if _tl else None
+                    r["swap"] = ""
+                    if r["line"] == _kr.REVIEW and _kr_scored:
+                        _sec = (_kr_scored.get(f"{r['symbol']}.NS") or {}).get("sector")
+                        r["swap"] = ", ".join(_kr.replacements(_kr_scored, _kr_held, _sec))
+                st.dataframe(pd.DataFrame([{
+                    "Stock": r["symbol"], "Weight %": r["weight"], "Gain since bought %": r["pnl_pct"],
+                    "Score /90": r["score"], "Trend": r["posture"],
+                    "Fundamentals /100": r["quality"], "Alert or bad news": r["flag"] or "—",
+                    "Line to act ₹": r["act_line"], "Read": r["line"],
+                    "Could replace with": r["swap"] or ("—" if r["line"] != _kr.REVIEW else "none clear the bar today"),
+                } for r in _kr_rows]).style.format({
+                    "Line to act ₹": "{:,.2f}",
+                    "Weight %": "{:.1f}", "Gain since bought %": "{:+.1f}", "Score /90": "{:.0f}",
+                    "Fundamentals /100": "{:.0f}"}, na_rep="—"), hide_index=True, width="stretch")
+                st.caption("The app's model output, not advice. Trend = today's composite score; "
+                           "fundamentals = the quality score above (banks, NBFCs and insurers on ROE, "
+                           "no ROCE). Press 📊 above to add fundamentals. Each week's list is saved and "
+                           "checked after 1 and 3 months against the average stock. Line to act = 8% under "
+                           "the highest close since you bought (or since the app first saw the stock); a close "
+                           "under it sends one holding alert. 'Could replace with' = today's stocks at score 75+ "
+                           "in an uptrend, other sectors first, not already held.")
+                # Save this week's read once per portfolio, for grading later.
+                _kr_iso = _dt.date.today().isocalendar()
+                _kr_wk = f"{_kr_iso[0]}-W{_kr_iso[1]:02d}"
+                _kr_weekly = _kr_store.kv_get(_kr.WEEKLY_KEY, {}, user_id="_system") or {}
+                _kr_this = _kr_weekly.get(_kr_wk, [])
+                if _kr_rows and not any(e.get("portfolio") == _pf_name for e in _kr_this):
+                    _kr_weekly[_kr_wk] = _kr_this + [{
+                        "date": _dt.date.today().isoformat(), "portfolio": _pf_name,
+                        "symbol": r["symbol"], "price": r["price"], "line": r["line"],
+                        "score": r["score"], "quality": r["quality"], "weight": r["weight"],
+                    } for r in _kr_rows if r["price"]]
+                    _kr_store.kv_set(_kr.WEEKLY_KEY, dict(sorted(_kr_weekly.items())[-30:]),
+                                     user_id="_system", compact=True)
+            except Exception as _kr_e:
+                st.caption(f"Keep-or-review table unavailable: {type(_kr_e).__name__}")
+
             st.markdown("---")
             st.markdown("##### 📊 Contribution to return & risk")
             try:

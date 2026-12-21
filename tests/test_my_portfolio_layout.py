@@ -63,7 +63,7 @@ def _stubs(monkeypatch):
 
     import dashboard.shared.trade_utils as tu
     import analysis.portfolio_manager as pm_mod
-    monkeypatch.setattr(tu, "load_manual_holdings", lambda: [dict(h) for h in _HOLDINGS])
+    monkeypatch.setattr(tu, "load_manual_holdings", lambda *a: [dict(h) for h in _HOLDINGS])
     monkeypatch.setattr(tu, "_portfolio_live_prices", lambda tickers: {
         "AAA.NS": {"price": 120.0, "prev": 118.0},
         "BBB.NS": {"price": 380.0, "prev": 385.0},

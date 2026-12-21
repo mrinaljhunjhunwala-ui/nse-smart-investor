@@ -50,7 +50,8 @@ def _load_portfolio_notes() -> list:
 def _holdings_rows() -> list:
     """Manual holdings as [{ticker, qty, avg}]."""
     try:
-        rows = _store().kv_get("manual_portfolio_holdings", None) or []
+        from utils.portfolios import all_rows
+        rows = all_rows()
     except Exception:
         rows = []
     out = []
