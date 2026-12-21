@@ -15,12 +15,12 @@ import trade_store as store  # noqa: E402
 
 ACCOUNT = "Lab"
 MAIN_CHOICE = "Main account (main rule, old quick-trades, your picks)"
-GUIDE = ("**What's here, and where to find the rest**\n"
-         "- **This page opens on the Lab's main paper account.** Its main rule buys only once a week, after "
-         "the week's last close, so its first buys come after Fri 18 Dec 2026. Until then you mostly see the "
-         "old quick-trade trades, which are winding down.\n"
-         "- **The other books** (one trading idea each, ₹10 lakh of paper money) are compared on the "
-         "**Experiments** page. Pick one under **Book** below to see its open and closed trades here too.\n"
+GUIDE = ("**What this page shows:** pretend trades only, no real money. Open = still holding. Closed = already "
+         "sold.\n"
+         "- **This page opens on the Lab's main paper account.** It buys once a week, after the week's last "
+         "close.\n"
+         "- **The other practice books** (one trading idea each, ₹10 lakh of paper money) are compared on the "
+         "**Experiments** page. Pick one under **Practice book** below to see its trades here too.\n"
          "- **To add your own pick:** press **📝 Paper trade this** on Top Picks or Tomorrow's Watchlist, "
          "or use **Add a trade by hand** at the bottom of this page.")
 st.info(GUIDE)
@@ -29,10 +29,8 @@ try:
 except Exception:   # lab engine missing: the main account only
     _BOOKS = ()
 _OTHER = {b.name: b for b in _BOOKS if b.account != ACCOUNT}
-choice = st.selectbox("Book", [MAIN_CHOICE, *_OTHER], key="lab_pt_book")
+choice = st.selectbox("Practice book", [MAIN_CHOICE, *_OTHER], key="lab_pt_book")
 book = _OTHER.get(choice)
-RULE = {"Lab main: fade15": "Hold till fade + 15% stop", "Lab app auto": "Old quick-trade rule (winding down)",
-        "Lab main: your picks": "Your pick: hold till fade + 15% stop"}
 HOW = ("**Since 14 Dec 2026 this account trades the rule that won the 13 Dec face-off:** once a week it buys "
        "up to 10 Nifty 500 stocks with a lab score of 85+ in an uptrend, and holds each until the score "
        "fades below 40, the trend turns down, the price falls 15% below the buy price, or 120 sessions "
@@ -48,64 +46,39 @@ except Exception as ex:
     st.warning(f"Lab trade records unavailable: {type(ex).__name__}")
 
 
-def _prep(d: pd.DataFrame) -> pd.DataFrame:
-    d = d.copy()
-    start = pd.to_datetime(d["timestamp"], errors="coerce", utc=True)
-    end = pd.to_datetime(d["exit_time"], errors="coerce", utc=True).fillna(pd.Timestamp.now(tz="UTC"))
-    d["Days held"] = (end - start).dt.days
-    d["Source"] = d["reason"].fillna("").str.startswith("Auto").map({True: "Auto", False: "Hand"})
-    if "strategy" in d:
-        d.loc[d["strategy"] == "Lab main: your picks", "Source"] = "You"
-    d["Stock"] = d["ticker"].map(ui.name)
-    d["Rule"] = d["strategy"].map(RULE).fillna(book.name if book else "By hand") if "strategy" in d else "—"
-    money = [k for k in ("price", "sl", "tp", "exit_price") if k in d]
-    d[money] = d[money].apply(pd.to_numeric, errors="coerce").round(2)
-    return d
-
-
-def _after_charges(d: pd.DataFrame) -> pd.DataFrame:
-    """P&L after charges, before tax (owner, 11 Dec 2026); plain P&L if the lab engine is missing."""
-    try:
-        from analysis.lab.costs import trade_result
-    except Exception:
-        return d
-    if d.empty:
-        return d
-    r = [trade_result(t["price"], t["exit_price"], int(t["quantity"])) for t in d.to_dict("records")]
-    return d.assign(pnl=[x["net"] for x in r], pnl_pct=[x["net_pct"] for x in r])
-
-
 if df is not None:
     if df.empty:
         ui.how_it_works(book.about if book else HOW)
         st.info("No lab paper trades yet. The daily job will place them on its own.")
     else:
-        df = _prep(df)
-        closed = _after_charges(df[df["status"] == "CLOSED"])
+        closed = df[df["status"] == "CLOSED"]
         opened = df[df["status"] == "OPEN"]
-        total = float(closed["pnl"].sum()) if len(closed) else 0.0
-        win = f"{(closed['pnl'] > 0).mean() * 100:.0f}%" if len(closed) else "no closed trades yet"
-        ui.strip([("Open", len(opened), "trades now"), ("Closed", len(closed), "trades so far"),
+        scan = c.saved_scan() or {}   # the evening job's last closing prices (no live scan here)
+        prices = {r["ticker"]: float(r["price"]) for r in scan.get("rows") or [] if r.get("price")}
+        done = [ui.net_result(t["price"], t["exit_price"], t["quantity"])[0] for t in closed.to_dict("records")]
+        done = [x for x in done if x is not None]
+        live = [ui.net_result(t["price"], ui.price_now(t, prices, scan.get("as_of")), t["quantity"])[0]
+                for t in opened.to_dict("records")]
+        live = [x for x in live if x is not None]
+        win = f"{sum(x > 0 for x in done) / len(done) * 100:.0f}%" if done else "—"
+        ui.strip([("Open", len(opened), "trades now"),
+                  ("Open P&L", ui.signed(sum(live) if live else None, "₹{:+,.0f}"),
+                   f"{len(live)} of {len(opened)} priced, after charges"),
+                  ("Closed", len(closed), "trades so far"),
                   ("Win rate", win, "closed trades that made money"),
-                  ("Total P&L", ui.signed(total, "₹{:+,.0f}"), "closed, after charges, before tax")])
+                  ("Closed P&L", ui.signed(sum(done), "₹{:+,.0f}"), "after charges, before tax")])
         ui.how_it_works(book.about if book else HOW)
-        base = {"Stock": "Stock", "Source": "Source", "Rule": "Rule", "price": "Entry ₹", "sl": "Stop ₹",
-                "tp": "Target ₹", "quantity": "Qty", "Days held": "Days held"}
         t_open, t_closed = st.tabs([f"Open ({len(opened)})", f"Closed ({len(closed)})"])
         with t_open:
             if opened.empty:
                 st.caption("No open lab paper trades.")
             else:
-                st.dataframe(opened[list(base)].rename(columns=base), hide_index=True,
-                             use_container_width=True)
+                ui.open_trades(opened, prices, scan.get("as_of"), c.today_ist())
         with t_closed:
             if closed.empty:
                 st.caption("No closed lab paper trades yet.")
             else:
-                ext = {**base, "exit_price": "Exit ₹", "pnl": "P&L ₹ (after charges)", "pnl_pct": "P&L %",
-                       "exit_reason": "Why it closed"}
-                st.dataframe(closed[list(ext)].rename(columns=ext), hide_index=True,
-                             use_container_width=True)
+                ui.closed_trades(closed)
 
 
 def _queued() -> list:
@@ -140,7 +113,7 @@ with st.expander("Add a trade by hand"):
         qty = d.number_input("Quantity", min_value=0, step=1)
         e, f = st.columns(2)
         sl = e.number_input("Stop loss ₹", min_value=0.0, step=0.05)
-        tp = f.number_input("Target ₹", min_value=0.0, step=0.05)
+        tp = f.number_input("Target ₹ (optional)", min_value=0.0, step=0.05)
         if st.form_submit_button("Open paper trade"):
             try:
                 store.open_trade(ticker.strip().upper(), price, int(qty), sl, tp,
@@ -153,7 +126,9 @@ with st.expander("Add a trade by hand"):
     except Exception:
         open_df = None
     if open_df is not None and not open_df.empty:
-        tid = st.selectbox("Close trade id", open_df["id"].tolist())
+        labels = {int(t["id"]): f"{ui.name(t['ticker'])} · {int(t['quantity'])} shares at ₹{float(t['price']):,.2f}"
+                  for t in open_df.to_dict("records")}
+        tid = st.selectbox("Trade to close", list(labels), format_func=labels.get)
         px = st.number_input("Exit price ₹", min_value=0.0, step=0.05, key="exit_px")
         if st.button("Close trade") and px > 0:
             store.close_trade(int(tid), px)

@@ -6,12 +6,16 @@ Every colour is a design token (var(--bull) ...), never raw hex.
 """
 from __future__ import annotations
 
+import datetime as _dt
 import html
+import re
 
 import pandas as pd
 import streamlit as st
 
-from dashboard.shared.ui_components import chip_pill, empty_state, gate_strip, section_header  # noqa: F401
+from dashboard.shared.ui_components import (  # noqa: F401
+    chip_pill, empty_state, gate_strip, section_header, signal_table,
+)
 
 DISCLAIMER = "Every call is model output, not a guarantee. Not SEBI-registered advice."
 AUTO_NOTE = "The lab is fully automatic: it picks stocks and places its own paper trades every day. Nothing to click."
@@ -137,9 +141,176 @@ def card(title: str, score, reason: str, action=None, price=None, parts: dict | 
         unsafe_allow_html=True)
 
 
+STAGE_WORDS = {"1": "Flat, no clear trend", "2": "In an uptrend", "3": "Topping out", "4": "In a downtrend"}
+
+
+def plain_stage(text) -> str:
+    """'Stage 2: price above...' -> 'In an uptrend (stage 2): price above...' (display only)."""
+    return re.sub(r"^Stage ([1-4]):", lambda m: f"{STAGE_WORDS[m[1]]} (stage {m[1]}):", str(text))
+
+
 def one_reason(score: dict) -> str:
     rs = score.get("reasons") or []
-    return str(rs[0]) if rs else ""
+    return plain_stage(rs[0]) if rs else ""
+
+
+# ── trade lists (Paper Trades and Experiments) ────────────────────────────────
+
+def sell_rule(book) -> str:
+    """What sells an open trade besides its stop, in plain words, from the book's own settings."""
+    if book is None:
+        return "The lab does not sell this one on its own: you close it."
+    if book.at_close:
+        return "No fixed target: sells at the next morning's opening price."
+    when = []
+    if book.trail_pct:
+        armed = f" (once it has been {book.trail_after_pct:.0%} up)" if book.trail_after_pct else ""
+        when.append(f"it falls {book.trail_pct:.0%} from its best close{armed}")
+    if book.fade_below is not None:
+        word = {"total": "score", "score3": "steady-rise score"}.get(book.score_key, "combined score")
+        when.append(f"the {word} falls below {book.fade_below:.0f}")
+    if book.exit_stage4:
+        when.append("the trend turns down")
+    if book.repick:
+        when.append(f"it drops out of the monthly top {book.max_open}"
+                    + (" or the whole market turns down" if book.rising_only else ""))
+    if book.exit_actions:
+        when.append("the lab rates it Avoid or Sell")
+    parts = []
+    if when:
+        parts.append("when " + (", ".join(when)))
+    if book.max_sessions:
+        parts.append(f"after {book.max_sessions} trading days")
+    rest = ", or ".join(parts)
+    target = book.target_pct or book.target_atr
+    if not rest:
+        return "Sells at its target price." if target else "No fixed target."
+    line = f"Sells at its target price, or {rest}" if target else f"No fixed target: sells {rest}"
+    weekly = book.pit and (book.fade_below is not None or book.exit_stage4)
+    return line + (" (score and trend are checked once a week)." if weekly else ".")
+
+
+def _books() -> dict:
+    """strategy -> book; {} when the lab engine is missing."""
+    try:
+        from analysis.lab.books import BOOKS
+    except Exception:
+        return {}
+    return {b.strategy: b for b in BOOKS}
+
+
+def _num(v):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if v != v else v
+
+
+def _rupees(v) -> str:
+    v = _num(v)
+    return f"₹{v:,.2f}" if v else "—"
+
+
+def net_result(entry, exit_, qty):
+    """(₹, %) after charges, before tax; (None, None) when a price is missing."""
+    entry, exit_ = _num(entry), _num(exit_)
+    if not entry or not exit_:
+        return None, None
+    try:
+        from analysis.lab.costs import trade_result
+    except Exception:
+        return None, None
+    r = trade_result(entry, exit_, int(qty))
+    return r["net"], r["net_pct"]
+
+
+def price_now(trade: dict, prices: dict, as_of: str | None):
+    """Last close for an open trade; None if there is none, or the trade is newer than that close."""
+    if not as_of or str(trade.get("timestamp"))[:10] > as_of:
+        return None
+    return prices.get(trade.get("ticker"))
+
+
+def _day(iso) -> str:
+    try:
+        return _dt.date.fromisoformat(str(iso)[:10]).strftime("%d %b")
+    except ValueError:
+        return "—"
+
+
+def held_for(bought, until) -> str:
+    try:
+        n = (_dt.date.fromisoformat(str(until)[:10]) - _dt.date.fromisoformat(str(bought)[:10])).days
+    except ValueError:
+        return "—"
+    return f"Held for {n} day{'' if n == 1 else 's'}"
+
+
+def open_trades(df: pd.DataFrame, prices: dict, as_of: str | None, today: _dt.date) -> None:
+    """Open trades, one table per selling rule, with that rule written above it."""
+    books = _books()
+    for strategy, group in df.groupby(df["strategy"].fillna(""), sort=False):
+        book = books.get(strategy)
+        trades = group.sort_values("timestamp", ascending=False).to_dict("records")
+        has_tp = any(_num(t.get("tp")) for t in trades)
+        head = [("Stock", "l"), ("Shares", "r"), ("Bought", "l"), ("Entry", "r"), ("Price now", "r"),
+                ("P&L %", "r"), ("P&L ₹", "r"), ("Stop", "r")] + ([("Target", "r")] if has_tp else [])
+        rows = []
+        for t in trades:
+            now = price_now(t, prices, as_of)
+            net, net_pct = net_result(t["price"], now, t["quantity"])
+            row = [f"<b>{esc(name(t['ticker']))}</b>", f"{int(t['quantity'])}",
+                   f"{_day(t['timestamp'])}<br><small>{held_for(t['timestamp'], today)}</small>",
+                   _rupees(t["price"]), _rupees(now), signed(net_pct), signed(net, "₹{:+,.0f}"), _rupees(t.get("sl"))]
+            rows.append(row + ([_rupees(t.get("tp"))] if has_tp else []))
+        st.markdown(f"**{book.name if book else 'Added by hand'}**  \n{sell_rule(book)}")
+        st.markdown(signal_table(head, rows), unsafe_allow_html=True)
+    note = (f"Price now = the close on {_day(as_of)} (— = no price yet, for example bought after that close)."
+            if as_of else "No recent prices, so profit and loss cannot be shown right now.")
+    st.caption(note + " P&L = what you would keep if sold at that price: after charges, before tax. "
+                      "Stop = the lab sells if the price falls to this.")
+
+
+def closed_trades(df: pd.DataFrame, reviews: dict | None = None) -> None:
+    """Finished trades, newest sale first, with the reason sold in words."""
+    books = _books()
+    trades = df.assign(_sold=df["exit_time"].fillna("").astype(str)).sort_values("_sold", ascending=False)
+    head = [("Stock", "l"), ("Bought", "l"), ("Sold", "l"), ("Entry", "r"), ("Exit", "r"), ("Result %", "r"),
+            ("Result ₹", "r"), ("Why sold", "l")] + ([("Review", "l")] if reviews else [])
+    rows = []
+    for t in trades.to_dict("records"):
+        net, net_pct = net_result(t["price"], t["exit_price"], t["quantity"])
+        book = books.get(t.get("strategy"))
+        label = esc(book.name.split(":")[0]) if book else "Added by hand"
+        why = t.get("exit_reason")
+        row = [f"<b>{esc(name(t['ticker']))}</b><br><small>{label}</small>",
+               f"{_day(t['timestamp'])}<br><small>{held_for(t['timestamp'], t.get('exit_time'))}</small>",
+               _day(t.get("exit_time")), _rupees(t["price"]), _rupees(t["exit_price"]), signed(net_pct),
+               signed(net, "₹{:+,.0f}"), esc(why if isinstance(why, str) and why else "No reason recorded")]
+        if reviews:
+            row.append(esc((reviews.get(str(t.get("id"))) or {}).get("label") or "—"))
+        rows.append(row)
+    st.markdown(signal_table(head, rows), unsafe_allow_html=True)
+
+
+def per_stock(df: pd.DataFrame) -> pd.DataFrame:
+    """One row per stock the lab said BUY / STRONG BUY, best result first.
+
+    ret_1d / ret_5d are from the first day it was picked; best is the highest of the 1, 5 and 20-day
+    checks over every day it was picked."""
+    from analysis.verdict_ledger import dedupe_picks
+    cols = ["ticker", "times", "first", "ret_1d", "ret_5d", "best"]
+    d = df[df["verdict"].isin(("BUY", "STRONG BUY"))] if "verdict" in df else df.iloc[0:0]
+    if d.empty:
+        return pd.DataFrame(columns=cols)
+    out = []
+    for ticker, g in dedupe_picks(d).groupby("ticker"):
+        g = g.sort_values("logged_date", kind="stable")
+        checks = g.reindex(columns=["ret_1d", "ret_5d", "ret_20d"]).apply(pd.to_numeric, errors="coerce")
+        out.append([ticker, len(g), str(g["logged_date"].iloc[0]), checks["ret_1d"].iloc[0],
+                    checks["ret_5d"].iloc[0], checks.max().max()])
+    return pd.DataFrame(out, columns=cols).sort_values(["best", "ret_5d"], ascending=False, na_position="last")
 
 
 def pct(x) -> str:

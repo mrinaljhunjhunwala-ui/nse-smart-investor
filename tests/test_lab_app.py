@@ -215,7 +215,8 @@ def test_experiments_page_shows_books_and_reasons(tmp_path, monkeypatch):
     assert "**Why now**" in text and "**When to sell**" in text      # the five-question card
     assert "**Review:** Right: made +19.6%" in text and "**What this suggests:**" in text
     assert "Why bought:** Auto: lab app pick" in text           # an old trade without the reason record
-    assert len(at.dataframe) == 1 + 2                            # leaderboard + two books with trades
+    assert len(at.dataframe) == 1                                # the leaderboard
+    assert "<b>AAA</b>" in text and "<b>BBB</b>" in text and "No fixed target: sells when" in text
 
 
 def test_top_picks_explains_each_call(tmp_path, monkeypatch):
@@ -335,7 +336,7 @@ def test_home_sums_up_the_lab_in_one_glance(tmp_path, monkeypatch):
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     text = " ".join(m.value for m in at.markdown)
-    for part in ("Main account vs the average stock", "Open trades", "Ghost books", "This week&#x27;s picks",
+    for part in ("Main account vs the average stock", "Open trades", "Practice books", "This week&#x27;s picks",
                  "News warnings", "Your picks"):
         assert part in text or part.replace("&#x27;", "'") in text, part
     assert "🔴 **AAA** (you hold it): Promoter selling" in text
@@ -425,12 +426,70 @@ def test_paper_trades_guide_and_book_picker(tmp_path, monkeypatch):
     assert not at.exception, [e.value for e in at.exception]
     guide = " ".join(str(m.value) for m in at.info)
     assert "Experiments" in guide and "📝 Paper trade this" in guide and "Add a trade by hand" in guide
-    assert "18 Dec" in guide
     picker = at.selectbox(key="lab_pt_book")
     assert len(picker.options) == 1 + sum(b.account != "Lab" for b in BOOKS)
     assert not at.dataframe                                   # main account has no trades yet
     picker.select(picker.options[[b.name for b in BOOKS if b.account != "Lab"].index(other.name) + 1]).run()
     assert not at.exception, [e.value for e in at.exception]
-    table = at.dataframe[0].value
-    assert "ZZZ" in table.to_string()
-    assert set(table["Rule"]) == {other.name}                 # the book's rule, not "By hand"
+    page = " ".join(m.value for m in at.markdown)
+    assert "<b>ZZZ</b>" in page and f"**{other.name}**" in page   # the book's own rule, not "Added by hand"
+
+
+def test_per_stock_one_row_best_first():
+    from lab_app import ui
+    df = pd.DataFrame([
+        {"ticker": "A.NS", "verdict": "BUY", "logged_date": "2026-12-14", "ret_1d": 1.0, "ret_5d": 2.0},
+        {"ticker": "A.NS", "verdict": "BUY", "logged_date": "2026-12-15", "ret_1d": 9.0, "ret_5d": None},
+        {"ticker": "B.NS", "verdict": "STRONG BUY", "logged_date": "2026-12-14", "ret_1d": 3.0, "ret_5d": 20.0},
+        {"ticker": "C.NS", "verdict": "BUY", "logged_date": "2026-12-18", "ret_1d": None, "ret_5d": None},
+        {"ticker": "D.NS", "verdict": "AVOID", "logged_date": "2026-12-14", "ret_1d": 50.0, "ret_5d": 50.0},
+    ])
+    out = ui.per_stock(df)
+    assert list(out["ticker"]) == ["B.NS", "A.NS", "C.NS"]
+    a = out.set_index("ticker").loc["A.NS"]
+    assert (a["times"], a["first"], a["ret_1d"], a["ret_5d"], a["best"]) == (2, "2026-12-14", 1.0, 2.0, 9.0)
+
+
+def test_sell_rule_and_open_price_in_plain_words():
+    from analysis.lab import books as B
+    from lab_app import ui
+    assert ui.sell_rule(B.MINE) == ("No fixed target: sells when the score falls below 40, the trend turns down, "
+                                    "or after 120 trading days.")
+    assert ui.sell_rule(B.CONTROL).startswith("Sells at its target price, or when the lab rates it Avoid or Sell")
+    assert "you close it" in ui.sell_rule(None)
+    trade = {"ticker": "A.NS", "timestamp": "2026-12-18T09:15:00"}
+    assert ui.price_now(trade, {"A.NS": 10.0}, "2026-12-18") == 10.0
+    assert ui.price_now(trade, {"A.NS": 10.0}, "2026-12-17") is None   # bought after that close
+
+
+def test_paper_trades_and_calibration_show_the_clear_tables(tmp_path, monkeypatch):
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", str(tmp_path / "trades.db"))
+    from lab_app import common
+    common.enable_lab_storage()
+    trade_store.ensure_schema()
+    trade_store.open_trade("AAA.NS", 100.0, 10, 85.0, None, reason="Auto: x", account="Lab",
+                           strategy="Lab main: your picks", timestamp="2026-12-14T09:15:00")
+    tid = trade_store.open_trade("BBB.NS", 50.0, 10, 40.0, None, reason="Auto: x", account="Lab",
+                                 strategy="Lab main: your picks", timestamp="2026-12-14T09:15:00")
+    trade_store.close_trade(tid, 55.0, "Score faded to 30/100 (below 40): sold at the close")
+    monkeypatch.setattr(common, "saved_scan", lambda: {
+        "rows": [{"ticker": "AAA.NS", "price": 110.0}], "error": None, "as_of": "2026-12-18"})
+    at = AppTest.from_file(os.path.join(_ROOT, "lab_app", "pages", "paper_trades.py"), default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    page = " ".join(m.value for m in at.markdown)
+    for part in ("No fixed target: sells when", "₹110.00", "Held for", "Score faded to 30/100"):
+        assert part in page, part
+
+    from analysis import verdict_ledger as vl
+    monkeypatch.setattr(vl, "_regime_at_log", lambda as_of: None)
+    monkeypatch.setattr(vl, "_breadth_shadow", lambda: (None, None))
+    fv = types.SimpleNamespace(verdict="BUY", conviction=90, confidence=None, horizon="short",
+                               subsystem_labels={}, limiting_gate=None, primary_reason="lab")
+    assert vl.log_verdict(ticker="AAA.NS", final_verdict=fv, entry_price=100.0, source=common.LAB_SOURCE,
+                          horizon="short")
+    at = AppTest.from_file(os.path.join(_ROOT, "lab_app", "pages", "calibration.py"), default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    page = " ".join(m.value for m in at.markdown)
+    assert "Times picked" in page and "<b>AAA</b>" in page

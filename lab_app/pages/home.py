@@ -1,5 +1,5 @@
 """Lab — Today: the whole lab in one glance (main account vs the average stock, open trades, this week's
-picks, news warnings, the ghost books' standings)."""
+picks, news warnings, the practice books' standings)."""
 import os
 import sys
 
@@ -15,6 +15,8 @@ from lab_app import ui  # noqa: E402
 c.enable_lab_storage()
 scan = c.lab_scan()
 c.boot("Lab", "Today", c.scan_line(scan))
+st.caption("**What this page shows:** how the lab's pretend money is doing, what it holds, and the stocks it likes "
+           "this week. No real money.")
 rows = scan.get("rows") or []
 if scan["error"]:
     st.warning(scan["error"])
@@ -76,6 +78,7 @@ trade.show_message()
 
 # ── main account vs the average stock ─────────────────────────────────────────
 ui.section("Main account vs the average stock", "₹10 lakh = 100 · after charges")
+st.caption("Is the lab's picking doing better than buying a bit of every stock? Solid line above dotted = yes so far.")
 pts = [(d, v["books"]["main"] / B.CAPITAL * 100, v.get("avg_stock")) for d, v in sorted(daily.items())
        if (v.get("books") or {}).get("main") is not None]
 if len(pts) >= 2 and pts[0][2]:
@@ -94,6 +97,7 @@ else:
 left, right = st.columns([3, 2], gap="large")
 with left:
     ui.section("Open trades", f"{len(opened)} in the main account")
+    st.caption("Stocks the pretend account holds now. Stop and selling rule for each: Paper Trades page.")
     if opened.empty:
         st.markdown(ui.empty_state("No open trades yet", "The main account buys after the week's last close. "
                                    "Use 📝 Paper trade this on a pick to add your own."), unsafe_allow_html=True)
@@ -108,7 +112,8 @@ with left:
                                   ("P&L", "r")], body), unsafe_allow_html=True)
         st.caption("P&L after charges, before tax, at the last scan's prices.")
 with right:
-    ui.section("Ghost books", "since start")
+    ui.section("Practice books", "since start")
+    st.caption("Each tries one trading idea with its own pretend ₹10 lakh. Best first.")
     ranked = sorted(standings, key=lambda x: -x[1]["equity"])
     body = [[ui.esc(b.name.split(":")[0].split("(")[0].strip()), ui.signed(s["since_pct"]), ui.signed(s["month_pct"]),
              s["open"]] for b, s in ranked]
@@ -121,6 +126,8 @@ with right:
 
 # ── this week's picks ─────────────────────────────────────────────────────────
 ui.section("This week's picks", "lab score 85+ · BUY · uptrend · Nifty 500")
+st.caption("Stocks that pass the main account's buying rule right now: a high score and in an uptrend (price rising "
+           "over the long term).")
 if queued:
     st.caption("Queued for the next open by the main account: "
                + ", ".join(f"{ui.name(o['ticker'])} ×{o['qty']}" for o in queued))
@@ -138,6 +145,7 @@ for r in week:
 
 # ── news warnings ─────────────────────────────────────────────────────────────
 ui.section("News warnings", "🔴 bad news in the last 30 days")
+st.caption("Bad news about a stock you hold or one of this week's picks. It does not change the score.")
 if red:
     for t, why, reason in red:
         st.markdown(f"🔴 **{ui.name(t)}** ({why}): {reason or 'no detail saved'}")
