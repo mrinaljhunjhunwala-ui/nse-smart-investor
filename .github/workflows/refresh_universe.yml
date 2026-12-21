@@ -72,5 +72,7 @@ jobs:
           GH_TOKEN:           ${{ secrets.AUTOMERGE_TOKEN || github.token }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_MODEL_BOT_TOKEN: ${{ secrets.TELEGRAM_MODEL_BOT_TOKEN }}
+          TELEGRAM_MODEL_CHAT_ID: ${{ secrets.TELEGRAM_MODEL_CHAT_ID }}
           PYTHONUTF8: "1"
         run: python tools/refresh_universe.py --ci

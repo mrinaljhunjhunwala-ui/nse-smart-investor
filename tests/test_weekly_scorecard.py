@@ -59,7 +59,7 @@ def test_scorecard_sends_on_friday_only_and_once(monkeypatch):
     import data.fetcher as f
     monkeypatch.setattr(f, "fetch_single", lambda *a, **k: pd.DataFrame({"Close": _nifty()}))
     sent = []
-    monkeypatch.setattr(ca, "dispatch", lambda m, **k: sent.append(m) or True)
+    monkeypatch.setattr(ca, "dispatch", lambda m, **k: k.get("model") is True and not sent.append(m))  # Model report bot
     ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
     thu = dt.datetime(2026, 11, 5, 16, 0, tzinfo=ist)
     fri = dt.datetime(2026, 11, 6, 16, 0, tzinfo=ist)
@@ -160,7 +160,7 @@ def test_friday_card_is_followed_by_the_longer_record(monkeypatch):
     import data.fetcher as f
     monkeypatch.setattr(f, "fetch_single", lambda *a, **k: pd.DataFrame({"Close": _nifty()}))
     sent = []
-    monkeypatch.setattr(ca, "dispatch", lambda m, **k: sent.append(m) or True)
+    monkeypatch.setattr(ca, "dispatch", lambda m, **k: k.get("model") is True and not sent.append(m))  # Model report bot
     fri = dt.datetime(2026, 11, 6, 16, 0, tzinfo=dt.timezone(dt.timedelta(hours=5, minutes=30)))
     assert ca.check_weekly_scorecard({}, "2026-11-06", now=fri) == 1
     assert len(sent) == 2 and sent[0].startswith("🧾") and sent[1].startswith("📏 <b>Longer record</b>")

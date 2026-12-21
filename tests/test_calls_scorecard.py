@@ -59,7 +59,7 @@ def test_eod_alert_grades_digest_calls_and_levels(monkeypatch):
     monkeypatch.setattr(CA, "_day_prices", lambda base, today: px[base])
     monkeypatch.setattr(CA, "_nifty_day_pct", lambda today: 0.4)
     sent = []
-    monkeypatch.setattr(CA, "dispatch", lambda msg, subject="": sent.append(msg) or True)
+    monkeypatch.setattr(CA, "dispatch", lambda msg, subject="", model=False: sent.append(msg) or model)
     state = {}
     assert CA.check_eod_scorecard(state, today) == 1
     msg = sent[0]

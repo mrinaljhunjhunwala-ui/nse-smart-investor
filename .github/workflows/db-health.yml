@@ -36,6 +36,8 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_MODEL_BOT_TOKEN: ${{ secrets.TELEGRAM_MODEL_BOT_TOKEN }}
+          TELEGRAM_MODEL_CHAT_ID: ${{ secrets.TELEGRAM_MODEL_CHAT_ID }}
         run: |
           pip install --quiet --prefer-binary "psycopg2-binary>=2.9.0,<3.0" "requests>=2.31.0,<3.0"
           python - <<'PY'
@@ -58,13 +60,18 @@ jobs:
               err = str(e).splitlines()[0][:200]
 
           def send(text):
-              token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
-              if not (token and chat):
-                  print("Telegram secrets missing; would send:", text)
-                  return
-              r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                                data={"chat_id": chat, "text": text}, timeout=20)
-              print("telegram", r.status_code)
+              # "Model report" bot first, else the main bot.
+              for prefix in ("TELEGRAM_MODEL", "TELEGRAM"):
+                  token = os.environ.get(prefix + "_BOT_TOKEN", "").strip()
+                  chat = os.environ.get(prefix + "_CHAT_ID", "").strip()
+                  if not (token and chat):
+                      continue
+                  r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                                    data={"chat_id": chat, "text": text}, timeout=20)
+                  print("telegram", prefix, r.status_code)
+                  if r.status_code == 200:
+                      return
+              print("Telegram not sent:", text)
 
           now = time.time()
           if err is None:

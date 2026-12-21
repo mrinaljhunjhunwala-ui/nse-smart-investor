@@ -90,6 +90,8 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_MODEL_BOT_TOKEN: ${{ secrets.TELEGRAM_MODEL_BOT_TOKEN }}
+          TELEGRAM_MODEL_CHAT_ID: ${{ secrets.TELEGRAM_MODEL_CHAT_ID }}
           # Holdings alerts (avg-cost / ±10% / levels on holdings) are off
           # unless the repo variable ALERT_HOLDINGS is set to 1.
           ALERT_HOLDINGS:     ${{ vars.ALERT_HOLDINGS }}

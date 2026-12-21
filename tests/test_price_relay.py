@@ -282,7 +282,7 @@ def test_relay_label_none_without_relay_quotes():
 def alerts(monkeypatch):
     import alerts.check_alerts as ca
     sent = []
-    monkeypatch.setattr(ca, "send_telegram", lambda text: sent.append(text) or True)
+    monkeypatch.setattr(ca, "send_telegram", lambda text, model=False: sent.append(text) or model)
     monkeypatch.setattr(ca, "_FORCE_SEND", False)
     return ca, sent
 

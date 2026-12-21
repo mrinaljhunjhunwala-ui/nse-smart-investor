@@ -6,6 +6,9 @@ Set these in your environment (or .env file) before using:
     TELEGRAM_BOT_TOKEN   =  your bot token from @BotFather
     TELEGRAM_CHAT_ID     =  your chat / channel ID
 
+Optional second bot ("Model report": scorecards and job health, so they do not clutter
+the "Market & calls" chat): TELEGRAM_MODEL_BOT_TOKEN and TELEGRAM_MODEL_CHAT_ID.
+
 Obtain your chat ID by messaging your bot and calling:
     https://api.telegram.org/bot<TOKEN>/getUpdates
 
@@ -20,16 +23,35 @@ import requests
 from typing import Optional
 
 
+def bots(model: bool = False) -> list:
+    """(token, chat_id) pairs to try, in order. model=True is for the "Model report" bot
+    (scorecards, job health): TELEGRAM_MODEL_* first, then the main bot, so a missing or
+    wrong second bot never silences a message."""
+    out = []
+    for prefix in (("TELEGRAM_MODEL",) if model else ()) + ("TELEGRAM",):
+        pair = (os.getenv(f"{prefix}_BOT_TOKEN", "").strip(), os.getenv(f"{prefix}_CHAT_ID", "").strip())
+        if all(pair):
+            out.append(pair)
+    return out
+
+
 class TelegramAlerter:
     """Sends formatted trade-signal messages to a Telegram chat/channel."""
 
     BASE_URL = "https://api.telegram.org/bot{token}/{method}"
+    _backup = None   # (token, chat_id) to retry on; only the "Model report" bot has one
 
     def __init__(
         self,
         token: Optional[str] = None,
         chat_id: Optional[str] = None,
+        model: bool = False,
     ):
+        if model and not (token or chat_id):
+            pairs = bots(model=True)
+            if pairs:
+                token, chat_id = pairs[0]
+                self._backup = pairs[1] if len(pairs) > 1 else None
         # Strip: a secret saved with a trailing newline / space makes the URL
         # .../bot<token>%0A/sendMessage, which Telegram answers with 404 (seen in
         # the first provider-canary run, 2026-11-14). alerts/check_alerts.py strips too.
@@ -152,9 +174,17 @@ class TelegramAlerter:
             print(f"\n  [Telegram CONSOLE]\n{text}\n")
             return True
 
-        url = self.BASE_URL.format(token=self.token, method="sendMessage")
+        if self._post(self.token, self.chat_id, text):
+            return True
+        if self._backup:
+            print("  [Telegram] model bot failed — sending on the main bot")
+            return self._post(*self._backup, text)
+        return False
+
+    def _post(self, token: str, chat_id: str, text: str) -> bool:
+        url = self.BASE_URL.format(token=token, method="sendMessage")
         payload = {
-            "chat_id":    self.chat_id,
+            "chat_id":    chat_id,
             "text":       text,
             "parse_mode": "Markdown",
         }
@@ -167,7 +197,7 @@ class TelegramAlerter:
                 # "_", as in "price_store: ..."). Don't lose the message:
                 # resend the same text with no parse mode.
                 print(f"  [Telegram] Markdown rejected ({resp.text[:120]}) — resending as plain text")
-                plain = requests.post(url, json={"chat_id": self.chat_id, "text": text}, timeout=10)
+                plain = requests.post(url, json={"chat_id": chat_id, "text": text}, timeout=10)
                 if plain.status_code == 200:
                     return True
                 resp = plain

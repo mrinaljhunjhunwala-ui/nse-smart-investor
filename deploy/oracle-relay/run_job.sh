@@ -90,7 +90,7 @@ case "$JOB" in
     # OnFailure= of nse-job@<name>: one plain Telegram line.
     "$PY" -c 'import sys, datetime as d; from utils.telegram import TelegramAlerter as T
 t = d.datetime.now(d.timezone(d.timedelta(hours=5, minutes=30))).strftime("%d %b %H:%M IST")
-T().send_text(f"VM job {sys.argv[1]} failed at {t}")' "${2:-?}"
+T(model=True).send_text(f"VM job {sys.argv[1]} failed at {t}")' "${2:-?}"
     ;;
   *) echo "unknown job: $JOB" >&2; exit 2 ;;
 esac
