@@ -50,15 +50,22 @@ def test_only_stop_exits_are_watched():
     assert list(RW.sync_watch(s, "2026-12-21")) == ["RAYMOND.NS"]
 
 
-def test_recovery_sends_one_plain_message_and_logs_it():
+def test_real_fill_beats_corrected_exit():
+    r = _trade(1, "RAYMOND.NS", 1220, 1122.4, "2026-12-17",
+               "Stop-loss hit (alerts job); booked at -8%, actual fill was ₹1,048.80")
+    assert RW.real_exit(r) == 1048.8
+    assert RW.sync_watch(_Store([r]), "2026-12-21")["RAYMOND.NS"]["low"] == 1048.8
+
+
+def test_recovery_records_one_plain_signal_and_logs_it():
     s = _Store([_trade(1, "RAYMOND.NS", 1220, 1048.8, _STOP_DAY)])
-    sent = []
     cs = SimpleNamespace(score=62.0, lab_stage=2, action="HOLD")
-    run = lambda: RW.run(s, "2026-12-31", send=lambda m: sent.append(m) or True,  # noqa: E731
-                         bars_fn=lambda tk: _RAY, score_fn=lambda tk: cs,
+    run = lambda: RW.run(  # noqa: E731
+        s, "2026-12-31", bars_fn=lambda tk: _RAY, score_fn=lambda tk: cs,
                          news_fn=lambda tk: ["Raymond Q3 results"], nifty_fn=lambda d: -1.5)
     assert run() == 1
-    msg = sent[0]
+    msg = s.kv[RW.WATCH_KEY]["RAYMOND.NS"]["why"]
+    assert "<b>" not in msg
     assert "RAYMOND" in msg and "₹1,000.00" in msg and "market-wide" in msg and "Raymond Q3" in msg
     assert "WAIT" in msg and "under the 75 buy bar" in msg          # score 62: not a buy yet
     assert run() == 0                                                # once per stock
@@ -70,7 +77,7 @@ def test_recovery_sends_one_plain_message_and_logs_it():
 def test_no_message_before_8pct_off_low():
     flat = _bars([x / 12 for x in _UP] + [92, 89.37, 88, 89, 89.8])   # only +2% off the 88 low
     s = _Store([_trade(1, "MAHABANK.NS", 100, 89.37, flat.index[151].strftime("%Y-%m-%d"))])
-    assert RW.run(s, "2026-12-31", send=lambda m: True, bars_fn=lambda tk: flat,
+    assert RW.run(s, "2026-12-31", bars_fn=lambda tk: flat,
                   score_fn=lambda tk: SimpleNamespace(score=80, lab_stage=2, action="BUY")) == 0
 
 

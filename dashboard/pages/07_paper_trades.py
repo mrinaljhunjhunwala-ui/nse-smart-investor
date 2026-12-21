@@ -1255,13 +1255,13 @@ def _render_rebuy_watch() -> None:
     if not _w:
         return
     st.markdown("#### 🔁 Re-buy watch")
-    st.caption("Paper buys that closed at their stop, watched for 30 trading days. You get one "
-               "Telegram message if one climbs 8%+ off its low and is back in an uptrend. "
-               "Updated once a day after 3 pm.")
+    st.caption("Paper buys that closed at their stop, watched for 30 trading days. When one climbs "
+               "8%+ off its low and is back in an uptrend, a BUY or WAIT signal appears here with "
+               "why it fell and why it is rising. Updated once a day after 3 pm. No messages are sent.")
     st.dataframe(pd.DataFrame([{
         "Stock": t.replace(".NS", ""), "Stopped on": w.get("exit_date"),
         "Exit price": w.get("exit_price"), "Low since": w.get("low"), "Now": w.get("now"),
-        "Score /90": w.get("score"), "Message sent": "Yes" if w.get("alerted") else "No",
+        "Score /90": w.get("score"), "Signal": w.get("signal", "—"), "Why": w.get("why", ""),
     } for t, w in sorted(_w.items(), key=lambda kv: kv[1].get("exit_date", ""), reverse=True)]),
         hide_index=True, use_container_width=True)
 

@@ -2,15 +2,17 @@
 
 A stock stays on the watch for WATCH_SESSIONS trading days after the stop. When it is RECOVER_PCT
 off its lowest close since the stop AND back in an uptrend (lab trend stage 2), the Market Alerts
-job sends one plain-words message: why it fell, why it is rising, today's score, and BUY / WAIT by
-the main-app high bar. Every signal goes into a ledger and is graded 5/10/20 sessions later, after
+job records one plain-words signal for the Paper Trades table (no Telegram, owner 21 Dec 2026): why
+it fell, why it is rising, today's score, and BUY / WAIT by the main-app high bar.
+Every signal goes into a ledger and is graded 5/10/20 sessions later, after
 charges and against the average stock, so we can learn whether re-buying after a stop pays.
-Closed trades are never rewritten. Pure module: no Streamlit; data sources are injectable for tests.
+Closed trades are not changed here. Pure module: no Streamlit; data sources are injectable for tests.
 """
 from __future__ import annotations
 
 import datetime as _dt
 import logging
+import re
 from typing import Callable, Optional
 
 import pandas as pd
@@ -47,6 +49,13 @@ def _closed_stops(store, since: str) -> list:
     return sorted(out, key=lambda r: str(r.get("exit_time")), reverse=True)
 
 
+def real_exit(r: dict) -> float:
+    """The real stop-out fill: losses over 8% were booked at -8% on 21 Dec 2026 with the real
+    fill kept in exit_reason as 'actual fill was ₹...'; otherwise exit_price."""
+    m = re.search(r"actual fill was ₹\s*([\d,]+(?:\.\d+)?)", str(r.get("exit_reason") or ""))
+    return float(m.group(1).replace(",", "")) if m else float(r["exit_price"])
+
+
 def sync_watch(store, today: str) -> dict:
     """Add new stop-outs to the watch (newest stop per ticker wins) and drop expired ones."""
     watch = store.kv_get(WATCH_KEY, {}) or {}
@@ -55,9 +64,9 @@ def sync_watch(store, today: str) -> dict:
         tk, day = str(r["ticker"]), str(r["exit_time"])[:10]
         if tk in watch and watch[tk]["exit_date"] >= day:
             continue
-        watch[tk] = {"exit_price": float(r["exit_price"]), "exit_date": day,
-                     "entry_price": float(r.get("price") or 0), "trade_id": int(r["id"]),
-                     "low": float(r["exit_price"]), "alerted": False}
+        ex = real_exit(r)
+        watch[tk] = {"exit_price": ex, "exit_date": day, "entry_price": float(r.get("price") or 0),
+                     "trade_id": int(r["id"]), "low": ex, "alerted": False}
     return {t: w for t, w in watch.items() if w["exit_date"] >= since}
 
 
@@ -103,7 +112,7 @@ def _signal_text(tk: str, w: dict, price: float, why_fell: str, cs) -> tuple:
     reason = high_bar_reason(score, stage)
     word = "WAIT" if reason else "BUY"
     lines = [
-        f"🔁 <b>{name}</b> is recovering after your paper stop",
+        f"{name} is recovering after your paper stop",
         f"Stopped out {w['exit_date']} at ₹{w['exit_price']:,.2f} · "
         f"lowest close since ₹{w['low']:,.2f} · now ₹{price:,.2f}",
         f"<b>Why it fell:</b> {why_fell}",
@@ -149,9 +158,9 @@ def grade_ledger(ledger: list, bars_fn: Callable, avg_fn: Callable) -> list:
     return ledger
 
 
-def run(store, today: str, send: Callable, bars_fn: Callable, score_fn: Callable,
+def run(store, today: str, bars_fn: Callable, score_fn: Callable,
         news_fn: Callable = lambda tk: [], nifty_fn: Callable = lambda day: None) -> int:
-    """One pass for the Market Alerts job. Returns messages sent."""
+    """One pass for the Market Alerts job. Returns new signals recorded (shown on Paper Trades)."""
     watch = sync_watch(store, today)
     ledger = store.kv_get(LEDGER_KEY, []) or []
     sent = 0
@@ -168,12 +177,11 @@ def run(store, today: str, send: Callable, bars_fn: Callable, score_fn: Callable
             if w["alerted"] or price < w["low"] * (1 + RECOVER_PCT / 100) or _stage(bars["Close"]) != 2:
                 continue
             msg, word = _signal_text(tk, w, price, why_it_fell(w, bars, nifty_fn(w["exit_date"]), news_fn(tk)), cs)
-            if send(msg):
-                w["alerted"] = True
-                sent += 1
-                ledger.append({"ticker": tk, "date": pd.to_datetime(after.index[-1]).strftime("%Y-%m-%d"),
-                               "price": price, "exit_price": w["exit_price"], "low": w["low"],
-                               "score": getattr(cs, "score", None), "word": word})
+            w.update(alerted=True, signal=word, why=re.sub(r"<[^>]+>", "", msg))
+            sent += 1
+            ledger.append({"ticker": tk, "date": pd.to_datetime(after.index[-1]).strftime("%Y-%m-%d"),
+                           "price": price, "exit_price": w["exit_price"], "low": w["low"],
+                           "score": getattr(cs, "score", None), "word": word})
         except Exception as e:
             _log.warning("rebuy: %s skipped: %s", tk, e)
     grade_ledger(ledger, bars_fn, lambda d0, d1: _avg_stock_pct(store, d0, d1))

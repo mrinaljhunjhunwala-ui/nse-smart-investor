@@ -501,8 +501,9 @@ def check_paper_targets(state: dict, today: str) -> int:
 
 def check_rebuy_watch(state: dict, today: str) -> int:
     """Once a day from 15:00 (the alert job's last runs): paper BUYs stopped out in the last 30 sessions that have
-    recovered (8%+ off the low, back in an uptrend) get one plain-words message each
-    (trading.rebuy_watch); every signal is logged and graded 5/10/20 sessions later."""
+    recovered (8%+ off the low, back in an uptrend) get one plain-words BUY / WAIT signal on the Paper
+    Trades page (trading.rebuy_watch; no Telegram, owner 21 Dec 2026), graded 5/10/20 sessions later.
+    Returns 0: nothing is sent."""
     if _already_fired(state, "rebuy_watch", today) or _now_hm() < "15:00":
         return 0
     try:
@@ -524,11 +525,11 @@ def check_rebuy_watch(state: dict, today: str) -> int:
         except Exception:
             return None
 
-    n = RW.run(store, today, send=lambda m: dispatch(m, subject="Re-buy watch — NSE Smart Investor"),
-               bars_fn=lambda tk: fetch_single(tk, period="6mo"), score_fn=score_stock,
+    n = RW.run(store, today, bars_fn=lambda tk: fetch_single(tk, period="6mo"), score_fn=score_stock,
                news_fn=lambda tk: [x.get("title", "") for x in fetch_news(tk, max_items=3)], nifty_fn=_nifty)
     _mark_fired(state, "rebuy_watch", today)
-    return n
+    print(f"[rebuy] {n} new re-buy signal(s) recorded")
+    return 0
 
 
 def pd_index_days(idx) -> list:
