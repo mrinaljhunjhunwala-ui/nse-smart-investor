@@ -120,6 +120,15 @@ _SEVERE: List[tuple] = [
     ("disruption", -1, 0.6, "fire / plant shutdown",
      r"\bfire\b|explosion|shut ?down|lock[- ]?out|\bstrike\b|suspension of (?:operations|production)"
      r"|plant (?:closure|closed)"),
+    # Owner, 23 Dec 2026: RATNAVEER fell 20% the morning after "Closure of Subsidiary located at UAE"
+    # and the exchange then asked it to verify rumours; neither was flagged.
+    ("subsidiary_exit", -1, 0.5, "closing a subsidiary",
+     r"closure of (?:its |the |a |one )?(?:wholly[- ]owned |step[- ]down |foreign |overseas )*subsidiar"
+     r"|(?:clos(?:e|ing)|wind(?:ing)? up|strik(?:e|ing) off).{0,40}subsidiar"
+     r"|subsidiar\w*.{0,60}(?:closed|wound up|struck off|ceased to be)"),
+    ("exchange_query", -1, 0.5, "exchange query / rumour check",
+     r"rumou?r verification|regulation 30\s*\(11\)|clarification.{0,60}(?:price|volume) movement"
+     r"|(?:spurt|increase|movement) in (?:the )?(?:price|volume)"),
 ]
 
 _NOISE = re.compile(

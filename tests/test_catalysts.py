@@ -78,6 +78,12 @@ def _results_event(when):
     ("Default", "Delay in payment of interest on NCDs", "default", -1),
     ("Insolvency", "NCLT admits CIRP petition against the company", "insolvency", -1),
     ("Updates", "Fire at the Tarapur plant; operations suspended", "disruption", -1),
+    ("General Updates", "Closure of Subsidiary located at UAE.", "subsidiary_exit", -1),
+    ("Updates", "Closure of wholly owned subsidiary in Singapore", "subsidiary_exit", -1),
+    ("Updates", "Step-down subsidiary struck off from the register", "subsidiary_exit", -1),
+    ("Rumour Verification - Regulation 30(11)", "Rumour Verification", "exchange_query", -1),
+    ("Clarification", "Clarification sought on significant volume movement", "exchange_query", -1),
+    ("Updates", "Exchange sought clarification on spurt in price", "exchange_query", -1),
     ("Financial Results", "Unaudited financial results for Q2", "results", 0),
     ("Outcome of Board Meeting", "Board approved the financial results for the quarter", "results", 0),
 ])
@@ -99,6 +105,8 @@ def test_classification_table(cat, head, kind, direction):
     ("Analysts/Institutional Investor Meet", "Schedule of investor meet"),
     ("ESOP", "Allotment of shares under ESOP scheme"),
     ("Disclosure of defaults", "Disclosure of defaults on loans - Nil"),
+    ("Updates", "Incorporation of a wholly owned subsidiary in Dubai"),
+    ("Trading Window", "Closure of trading window for designated persons"),
     ("", ""),
     (None, None),
 ])
