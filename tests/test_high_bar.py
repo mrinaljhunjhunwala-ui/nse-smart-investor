@@ -48,13 +48,15 @@ def test_lab_sidecar_short_history_is_none():
 
 
 def test_crash_guard_boundaries():
-    """Crash guard (owner, 23 Dec 2026): a -10% day in the last 3 sessions blocks a BUY; unknown never blocks."""
-    assert high_bar_reason(80, 2, -9.9) is None
+    """Crash guard (owner, 23 Dec 2026): a -9.5% day in the last 3 sessions blocks a BUY; unknown never blocks."""
+    assert high_bar_reason(80, 2, -9.4) is None
     assert high_bar_reason(80, 2, None) is None
     assert high_bar_reason(80, 2, float("nan")) is None
     r = high_bar_reason(80, 2, -20.0)
     assert r and "Fell 20%" in r and "crash" in r
     assert high_bar_reason(80, 2, -10.0)
+    assert high_bar_reason(80, 2, -9.5)
+    assert high_bar_reason(80, 2, -9.99)   # a 10% lower-circuit day after price-step rounding (SBCL)
     assert "75" in high_bar_reason(70, 2, -20.0)   # score reason still comes first
 
 

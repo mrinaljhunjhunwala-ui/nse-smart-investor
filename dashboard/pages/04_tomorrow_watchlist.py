@@ -849,7 +849,7 @@ def _render_detail(it: dict, rank: int, kind: str, key_prefix: str) -> None:
         f'<div style="font-size:12px;color:var(--ink-mid);margin-top:2px">{html.escape(_headline_card)}</div>'
         + (f'<div style="font-size:11px;color:var(--amber);margin-top:3px">⏸ Not a buy yet: '
            f'{html.escape(_not_buy_reason(it) or "")}. Buys need a score of 75+, an uptrend'
-           f' and no 10%+ one-day fall in the last 3 sessions.</div>'
+           f' and no one-day fall of 9.5% or more in the last 3 sessions.</div>'
            if _bull and it.get("action") in ("STRONG BUY", "BUY") and _not_buy_reason(it) else "")
         + (
             f'<div style="font-size:11px;color:var(--azure);margin-top:2px">⏱ '
