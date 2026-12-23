@@ -13,7 +13,7 @@ from typing import Optional
 HIGH_BAR_SCORE = 75
 # Crash guard (owner, 23 Dec 2026): no buy within CRASH_SESSIONS sessions of a one-day fall of
 # CRASH_DROP_PCT or worse (covers lower-circuit days, e.g. MANAKCOAT -20% on 22 Dec, -16% next day).
-CRASH_DROP_PCT = -10.0
+CRASH_DROP_PCT = -9.5   # owner, 23 Dec 2026: a 10% lower-circuit day closes ~-9.99% (SBCL 19 Dec), so -10.0 missed it
 CRASH_SESSIONS = 3
 
 
