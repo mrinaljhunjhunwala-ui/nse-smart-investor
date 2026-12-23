@@ -926,7 +926,7 @@ def _under_bar(b: dict):
     """Why a BUY / STRONG BUY pick is under the high bar (score 75+ AND uptrend, owner 17 Dec 2026,
     analysis.high_bar, the same rule as the app's cards), or None when it clears it."""
     from analysis.high_bar import high_bar_reason
-    return high_bar_reason(b.get("score"), b.get("lab_stage"))
+    return high_bar_reason(b.get("score"), b.get("lab_stage"), b.get("worst_drop_3d"))
 
 
 def _bar_word(word: str, b: dict) -> str:

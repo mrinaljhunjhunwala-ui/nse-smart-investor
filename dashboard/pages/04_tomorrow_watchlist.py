@@ -270,7 +270,7 @@ def _not_buy_reason(it: dict):
     """Owner, 17 Dec 2026 (HIGH_BAR_2026-12): a BUY up-call is a buy only at score 75+ AND in an
     uptrend (lab trend stage 2). Returns why it is not a buy yet, or None."""
     from analysis.high_bar import high_bar_reason
-    return high_bar_reason(it.get("score"), it.get("lab_stage"))
+    return high_bar_reason(it.get("score"), it.get("lab_stage"), it.get("worst_drop_3d"))
 
 
 def _can_order(it: dict, kind: str) -> bool:
@@ -848,7 +848,8 @@ def _render_detail(it: dict, rank: int, kind: str, key_prefix: str) -> None:
         f'{it["signal_type"]} · key level {it["key_level"]}</div>'
         f'<div style="font-size:12px;color:var(--ink-mid);margin-top:2px">{html.escape(_headline_card)}</div>'
         + (f'<div style="font-size:11px;color:var(--amber);margin-top:3px">⏸ Not a buy yet: '
-           f'{html.escape(_not_buy_reason(it) or "")}. Buys need a score of 75+ and an uptrend.</div>'
+           f'{html.escape(_not_buy_reason(it) or "")}. Buys need a score of 75+, an uptrend'
+           f' and no 10%+ one-day fall in the last 3 sessions.</div>'
            if _bull and it.get("action") in ("STRONG BUY", "BUY") and _not_buy_reason(it) else "")
         + (
             f'<div style="font-size:11px;color:var(--azure);margin-top:2px">⏱ '

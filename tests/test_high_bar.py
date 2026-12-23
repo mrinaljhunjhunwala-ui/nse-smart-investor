@@ -45,3 +45,23 @@ def test_lab_sidecar_uptrend_and_downtrend():
 
 def test_lab_sidecar_short_history_is_none():
     assert _lab_sidecar(_bars(0.002, n=30)) == (None, None)
+
+
+def test_crash_guard_boundaries():
+    """Crash guard (owner, 23 Dec 2026): a -10% day in the last 3 sessions blocks a BUY; unknown never blocks."""
+    assert high_bar_reason(80, 2, -9.9) is None
+    assert high_bar_reason(80, 2, None) is None
+    assert high_bar_reason(80, 2, float("nan")) is None
+    r = high_bar_reason(80, 2, -20.0)
+    assert r and "Fell 20%" in r and "crash" in r
+    assert high_bar_reason(80, 2, -10.0)
+    assert "75" in high_bar_reason(70, 2, -20.0)   # score reason still comes first
+
+
+def test_worst_drop_3d():
+    from analysis.score import _worst_drop_3d
+    df = pd.DataFrame({"Close": [100, 80, 84, 86.52, 90]})   # -20% is 4 sessions back: out of the window
+    assert _worst_drop_3d(df) == 3.0
+    df = pd.DataFrame({"Close": [100, 100, 80, 84, 86.52]})
+    assert _worst_drop_3d(df) == -20.0
+    assert _worst_drop_3d(pd.DataFrame({"Close": [1.0, 2.0, 3.0]})) is None

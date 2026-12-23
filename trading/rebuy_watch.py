@@ -109,7 +109,7 @@ def _signal_text(tk: str, w: dict, price: float, why_fell: str, cs) -> tuple:
     up = (price / w["low"] - 1) * 100
     score = getattr(cs, "score", None)
     stage = getattr(cs, "lab_stage", None)
-    reason = high_bar_reason(score, stage)
+    reason = high_bar_reason(score, stage, getattr(cs, "worst_drop_3d", None))
     word = "WAIT" if reason else "BUY"
     lines = [
         f"{name} is recovering after your paper stop",

@@ -734,7 +734,8 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
             _action_lbl = "WATCH · under the buy bar" if _not_buy else _display_label(_b["action"])
             _not_buy_html = (
                 f'<div style="font-size:11px;color:var(--amber);margin-top:3px">⏸ Not a buy yet: '
-                f'{_html.escape(_not_buy)}. Buys need a score of 75+ and an uptrend.</div>'
+                f'{_html.escape(_not_buy)}. Buys need a score of 75+, an uptrend'
+                f' and no 10%+ one-day fall in the last 3 sessions.</div>'
             ) if _not_buy else ""
 
             # FIX FV-PILL — surface the ONE-verdict answer on the pick card.

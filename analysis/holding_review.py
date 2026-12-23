@@ -75,7 +75,7 @@ def replacements(scored: Dict[str, Dict[str, Any]], held: set, sector: Optional[
     other sectors first, highest score first. scored: {ticker: score dict} from the scan."""
     from analysis.high_bar import high_bar_reason
     ok = [(str(t).replace(".NS", ""), d) for t, d in (scored or {}).items() if isinstance(d, dict)
-          and high_bar_reason(d.get("score"), d.get("lab_stage")) is None]
+          and high_bar_reason(d.get("score"), d.get("lab_stage"), d.get("worst_drop_3d")) is None]
     ok = [(s, d) for s, d in ok if s not in held]
     ok.sort(key=lambda x: (bool(sector) and x[1].get("sector") == sector, -float(x[1].get("score") or 0)))
     return [s for s, _ in ok[:n]]
