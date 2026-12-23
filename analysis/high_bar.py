@@ -11,10 +11,15 @@ import math
 from typing import Optional
 
 HIGH_BAR_SCORE = 75
+# Crash guard (owner, 23 Dec 2026): no buy within CRASH_SESSIONS sessions of a one-day fall of
+# CRASH_DROP_PCT or worse (covers lower-circuit days, e.g. MANAKCOAT -20% on 22 Dec, -16% next day).
+CRASH_DROP_PCT = -10.0
+CRASH_SESSIONS = 3
 
 
-def high_bar_reason(score, stage) -> Optional[str]:
-    """None when the stock clears the bar; otherwise a plain-words reason it is not a buy yet."""
+def high_bar_reason(score, stage, worst_drop=None) -> Optional[str]:
+    """None when the stock clears the bar; otherwise a plain-words reason it is not a buy yet.
+    worst_drop: worst one-day % change of the last CRASH_SESSIONS sessions (None = not known)."""
     try:
         s = float(score)
     except (TypeError, ValueError):
@@ -27,4 +32,11 @@ def high_bar_reason(score, stage) -> Optional[str]:
         return "Trend not checked yet (the next scan adds it)"
     if int(stage) != 2:
         return f"Not in an uptrend (trend stage {int(stage)})"
+    try:
+        drop = float(worst_drop)
+    except (TypeError, ValueError):
+        drop = math.nan
+    if drop <= CRASH_DROP_PCT:   # NaN compares False, so unknown never blocks
+        return (f"Fell {abs(drop):.0f}% in one day in the last {CRASH_SESSIONS} sessions "
+                f"— no buy for {CRASH_SESSIONS} days after a crash")
     return None
