@@ -85,7 +85,7 @@ st.caption(
 # disk once — what a manual reboot does — and only if that still fails, skip
 # the newer sections with a notice instead of crashing.
 _LEDGER_API = ("backfill_sector_returns", "evaluate_decision_rule",
-               "regime_calibration", "REGIME_LOOKBACK_SESSIONS")
+               "regime_calibration", "REGIME_LOOKBACK_SESSIONS", "on_nifty", "benchmark_name")
 
 
 def _missing_ledger_api() -> list:
@@ -144,6 +144,10 @@ _PAGE_CHANGES = [
                    "down-setups were scored as if they were up-calls.",
      "“Results by list” grades each list on its own, after costs, with down-setups as down-calls, "
      "plus a separate pre-registered Tomorrow's Watchlist test."),
+    ("2026-12-28", "The three pass/fail tests compared picks with the Nifty, which holds only the 50 "
+                   "largest companies.",
+     "They compare with the average stock of the scan list. Switched after results were visible; the "
+     "Nifty reading stays in small print under each test."),
 ]
 
 with st.expander("🛠 What this page was meant to do — and what it does now", expanded=False):
@@ -296,6 +300,15 @@ if "ret_1d" in _ledger.columns and _ledger["ret_1d"].notna().any():
 st.caption(_fresh)
 
 # ── The answer, in plain words ────────────────────────────────────────────────
+def _nifty_note(res: dict) -> None:
+    """Small print under a test: the same test read against the Nifty."""
+    low = res.get("wilson_lower_days_vs_nifty", res.get("hit_lower_pct"))
+    word = {"met": "passing", "pass": "passing", "not_met": "not passing", "fail": "not passing",
+            "unavailable": "not readable right now"}.get(res["status"], "too early to tell")
+    st.caption(f"Against the Nifty (the 50 largest companies) instead: {word}"
+               + (f", cautious estimate {low:.0f}% of days." if low is not None else "."))
+
+
 # One card with the registered test's state, before any table: "is the model
 # working?" Uses all sources, like the test itself. Descriptive only.
 if _NEW_API and hasattr(_vl, "plain_summary"):
@@ -325,10 +338,13 @@ if _NEW_API and hasattr(_vl, "plain_summary"):
                       text=f"Separate days: {_ps['days']} / {_ps['days_needed']}")
         st.caption(
             f"The test: {_ps_h} sessions (~1 month) after each bullish read, did that day's picks "
-            "beat the Nifty? It answers only once both bars are full. Each stock counts once per day, "
+            f"beat {_vl.benchmark_name(_ps_res['rule'])}? It answers only once both bars are full. "
+            "Each stock counts once per day, "
             "and Momentum Leaders (paused since 2 Dec) is left out. The tables further down are "
             "the detail behind this card."
         )
+        _nifty_note(_vl.evaluate_decision_rule(_vl.on_nifty(_ps_res["rule"]),
+                                               **_led_kw(_vl.evaluate_decision_rule)))
 
 # ── Last 5 trading days (owner, 2026-12-13) ──────────────────────────────────
 # A quick read of the newest BUY / STRONG BUY calls, priced from the stored NSE
@@ -446,6 +462,7 @@ if hasattr(_vl, "results_by_list"):
             + (f" Counts live-logged picks only ({_wr['excluded_backfilled']} rebuilt pick(s) "
                "left out)." if _wr.get("excluded_backfilled") else "")
         )
+        _nifty_note(_vl.evaluate_watchlist_rule(_rbl_rows, _vl.on_nifty(_wrule)))
 
 # ── Source filter ─────────────────────────────────────────────────────────────
 # Each surface logs its own verdicts. "All" keeps the pooled view; a single
@@ -569,17 +586,18 @@ if _NEW_API:
             f"**{_rule_name}.** At **{_rule['horizon_days']} sessions**, pooling "
             f"**{_reads}** reads{_scope}, with at least **{_rule['min_verdicts']} "
             f"verdicts** across **{_rule['min_days']} separate days**: the day-clustered Wilson lower "
-            f"bound on *the day's picks beat NIFTY* must be above **{_rule['threshold_pct']:.0f}%**. "
-            f"Registered {_rule['registered_on']}; changing it after seeing results would defeat "
-            "its purpose."
+            f"bound on *the day's picks beat {_vl.benchmark_name(_rule)}* must be above "
+            f"**{_rule['threshold_pct']:.0f}%**. "
+            f"Registered {_rule['registered_on']}, when the yardstick moved from the Nifty to the "
+            "average stock (after results were visible)."
         )
         if _rule.get("regime"):
             _rule_txt += (" Added because the 5-year replay found the score's edge only in rising "
                           "markets, while early live verdicts were logged in a falling one.")
         _wl = _rule_res["wilson_lower_days_vs_nifty"]
         _progress = (f"Now: **{_rule_res['n_alpha']}** verdicts over **{_rule_res['alpha_days']}** "
-                     "days with a NIFTY return"
-                     + (f" · day-clustered Wilson lower vs NIFTY **{_wl:.1f}%**" if _wl is not None
+                     f"days compared with {_vl.benchmark_name(_rule)}"
+                     + (f" · day-clustered Wilson lower **{_wl:.1f}%**" if _wl is not None
                         else ""))
         st.caption(_rule_txt + (" Scored on **all sources**: the registered rule is not "
                                 "re-cut by the source filter." if _src_choice else ""))
@@ -588,12 +606,15 @@ if _NEW_API:
                     "conclusion either way is supported.")
         elif _rule_res["status"] == "met":
             st.success(f"**Criterion met.** {_progress}. On its own past calls, the model's picks "
-                       "beat NIFTY on enough days to clear the bar. Caveat: forward windows of "
+                       f"beat {_vl.benchmark_name(_rule)} on enough days to clear the bar. Caveat: forward windows of "
                        "nearby days overlap, so this is weaker evidence than the day count "
                        "suggests. Descriptive only — not advice.")
         else:
             st.warning(f"**Criterion not met.** {_progress}. On its own past calls, the model has "
-                       "not yet shown it beats NIFTY more reliably than chance. Descriptive only.")
+                       f"not yet shown it beats {_vl.benchmark_name(_rule)} more reliably than chance. "
+                       "Descriptive only.")
+        _nifty_note(_vl.evaluate_decision_rule(_vl.on_nifty(_rule), nifty_df=_nifty_df,
+                                               **_led_kw(_vl.evaluate_decision_rule)))
 
 st.markdown("---")
 

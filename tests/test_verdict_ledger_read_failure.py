@@ -138,7 +138,7 @@ def test_decision_rule_reports_unavailable(broken_db):
 
 def test_decision_rule_ok_read_has_no_error():
     _seed()
-    res = vl.evaluate_decision_rule()
+    res = vl.evaluate_decision_rule(vl.on_nifty(vl.DECISION_RULE))     # seeded with Nifty returns
     assert res["status"] == "insufficient" and res["error"] is None
     assert res["n_alpha"] == 6
 
