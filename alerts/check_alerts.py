@@ -1899,6 +1899,17 @@ def _not_analysed_line(skipped: list) -> str:
     return "Not analysed: " + " · ".join(f"{', '.join(v)} ({k})" for k, v in groups.items())
 
 
+def _log_portfolio_advice(hpost: list, today: str) -> None:
+    """Save today's new add / trim / sell advice for grading on Verdict Calibration."""
+    try:
+        import trade_store as store
+        from analysis.portfolio_posture import ADVICE_LOG_KEY, record_advice
+        log = store.kv_get(ADVICE_LOG_KEY, None, user_id="_system")
+        store.kv_set(ADVICE_LOG_KEY, record_advice(log, hpost, today), user_id="_system")
+    except Exception as e:                                  # noqa: BLE001 — never block the alert
+        print(f"[portfolio] could not log advice: {type(e).__name__}: {e}")
+
+
 def check_portfolio_posture(state: dict, today: str, *, test: bool = False,
                             always: bool = False) -> int:
     """Fetch Angel One holdings + positions, run posture analysis, alert only
@@ -1965,6 +1976,8 @@ def check_portfolio_posture(state: dict, today: str, *, test: bool = False,
     ipost = analyse_positions(positions, _fetch)
     for sk in skipped:
         print(f"[portfolio] could not analyse {sk['symbol']}: {sk['reason']}")
+    if not test:
+        _log_portfolio_advice(hpost, today)
 
     msg = format_portfolio_message(hpost, ipost, only_actionable=not test)
     # FIX POSTURE-SKIP (2026-10-03): holdings that produced no posture used to

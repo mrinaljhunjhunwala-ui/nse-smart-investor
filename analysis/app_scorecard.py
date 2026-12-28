@@ -120,6 +120,37 @@ def watchlist_rows(ledger_with_buckets: pd.DataFrame) -> List[Dict[str, Any]]:
     return out
 
 
+def main_vs_lab_rows(main_ledger: pd.DataFrame, lab_ledger: pd.DataFrame) -> List[Dict[str, Any]]:
+    """Main's and Lab's BUY calls and watchlist picks side by side, counted only from the day each
+    Lab list began, so both face the same market. `lab_ledger` is analysis.lab.ledger_read.lab_ledger."""
+    out: List[Dict[str, Any]] = []
+    have = lab_ledger is not None and not lab_ledger.empty and main_ledger is not None and not main_ledger.empty
+    for label, bucket, main_source, lab_source in (
+            ("BUY calls", None, None, "lab_top_picks"),
+            ("Watchlist breakouts", "breakout", "tomorrow_watchlist", "lab_tomorrow_watchlist"),
+            ("Watchlist bullish reversals", "reversal_bull", "tomorrow_watchlist", "lab_tomorrow_watchlist")):
+        lab = lab_ledger[lab_ledger["source"] == lab_source] if have else pd.DataFrame()
+        if not lab.empty and bucket:
+            lab = lab[lab["bucket"] == bucket]
+        elif not lab.empty:
+            lab = _buys(lab)
+        if lab.empty:
+            continue
+        start = str(lab["logged_date"].astype(str).min())
+        main = main_ledger[main_ledger["logged_date"].astype(str) >= start]
+        if bucket:
+            main = (main[(main["source"] == main_source) & (main["bucket"] == bucket)]
+                    if "bucket" in main.columns else main.iloc[0:0])
+        else:
+            main = _buys(main)
+        note = f"both from {pd.Timestamp(start):%d %b}"
+        for app, g in (("Main", main), ("Lab", lab)):
+            if not g.empty:
+                g = g.sort_values("logged_date", kind="stable").drop_duplicates(["logged_date", "ticker"])
+            out.append(_row(f"Same days · {label} · {app}", _call_windows(g) if not g.empty else {}, note))
+    return out
+
+
 # ── Average-stock index (Lab daily kv: {date: {"avg_stock": level, "books": {...}}}) ──
 def avg_levels(daily: Optional[dict]) -> Dict[str, float]:
     return {d: float(r["avg_stock"]) for d, r in (daily or {}).items()
@@ -230,6 +261,20 @@ def kv_ledger_rows(entries: Optional[Sequence[dict]], source: str, ret_fmt: str,
         return s
     return [_row(source, {"w1": flip(pairs(horizons[0])), "m1": flip(pairs(horizons[-1])),
                           "all": flip(pairs())}, note)]
+
+
+def advice_rows(log: Optional[dict]) -> List[Dict[str, Any]]:
+    """My Portfolio's add and trim / sell advice (analysis.portfolio_posture.record_advice)."""
+    entries = (log or {}).get("entries") or []
+    out = []
+    for label, words, direction, note in (
+            ("add", ("ADD",), 1, "Graded from the price when the advice first appeared."),
+            ("trim or sell", ("TRIM", "SELL"), -1,
+             "'Made money' if the stock then fell; it beats when the stock did worse than the average "
+             "stock (selling helped).")):
+        out += kv_ledger_rows([e for e in entries if e.get("advice") in words], f"Portfolio advice · {label}",
+                              "ret_{h}", "avg_{h}", (5, 10, 20), direction=direction, note=note)
+    return out
 
 
 # ── Value curves (Lab books, real portfolios) ─────────────────────────────────

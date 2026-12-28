@@ -395,6 +395,12 @@ def grade_guard_log() -> int:
         n = _grade(log, GUARD_LOG_HORIZONS)
         if n:
             _kv_set(GUARD_LOG_KEY, log)
+        from analysis.portfolio_posture import ADVICE_HORIZONS, ADVICE_LOG_KEY
+        advice = _kv(ADVICE_LOG_KEY) or {}
+        a = _grade(advice.get("entries") or [], ADVICE_HORIZONS)   # edits the entries in place
+        if a:
+            _kv_set(ADVICE_LOG_KEY, advice)
+        n += a
         weekly = _kv(WEEKLY_KEY) or {}
         m = sum(_grade(rows, GRADE_HORIZONS) for rows in weekly.values() if isinstance(rows, list))
         if m:
