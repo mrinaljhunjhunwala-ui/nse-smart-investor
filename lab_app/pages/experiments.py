@@ -1,4 +1,4 @@
-"""Lab — Experiments: the ghost-trading books side by side, after charges, before tax."""
+"""Lab — Experiments: the practice-trading books side by side, after charges, before tax."""
 import os
 import sys
 
@@ -12,6 +12,8 @@ from lab_app import ui  # noqa: E402
 
 c.boot("Lab", "Experiments", f"{c.today()} · one trading idea per book, ₹10 lakh of paper money each, "
                               "after charges, before tax")
+st.caption("**What this page shows:** several ways of choosing and selling stocks, each tried with pretend money, "
+           "to find out which one actually makes money. No real money.")
 try:
     from analysis.lab import book_stats as bs
     from analysis.lab import books as B
@@ -24,7 +26,7 @@ except Exception:
 import trade_store as store  # noqa: E402
 
 EXPLAINER = f"""
-**What is a book?** A pretend trading account with ₹10 lakh. Each book follows one fixed set of rules,
+**What is a practice book?** A pretend trading account with ₹10 lakh. Each book follows one fixed set of rules,
 written down before any trade happens. Every weekday after the market closes, the lab's computer:
 1. scores about 1,050 NSE stocks from 0 to 100,
 2. for each book, picks the stocks that book's rules allow and orders them at the next morning's opening price,
@@ -132,7 +134,7 @@ for b in B.BOOKS:
 lead = max(board_raw, key=lambda x: x[1]["equity"]) if board_raw else None
 lead = lead if lead and lead[1]["equity"] != B.CAPITAL else None   # all level: nobody leads yet
 main_s = board_raw[0][1] if board_raw else {}
-ui.strip([("Books", len(B.BOOKS), "₹10 lakh of paper money each"),
+ui.strip([("Practice books", len(B.BOOKS), "₹10 lakh of paper money each"),
           ("Main account", ui.signed(main_s.get("since_pct")), "since it started"),
           ("Average stock", ui.signed(main_s.get("avg_stock_since_pct")), "same days, Nifty 500"),
           ("Leader", ui.esc(lead[0].name.split(":")[0].split("(")[0]) if lead else "—",
@@ -140,13 +142,16 @@ ui.strip([("Books", len(B.BOOKS), "₹10 lakh of paper money each"),
           ("Prices as of", c.short_day(scan.get("as_of")), f"goal +{bs.GOAL_MONTH_PCT:.0f}% a month")])
 ui.how_it_works(EXPLAINER, "ⓘ How these books work")
 ui.section("Leaderboard", "after charges, before tax")
+st.caption("One row per practice book. Equity = what its ₹10 lakh is worth now. Compare 'Since start' with "
+           "'Average stock since start': higher means the idea is helping.")
 st.dataframe(pd.DataFrame(board), hide_index=True, use_container_width=True)
 st.caption("All P&L above is after charges, before tax. Estimated tax if each book sold everything now "
            "(not taken off above): " + " · ".join(f"{b} ₹{t:,.0f}" for b, t in tax_est))
 if not daily:
     st.caption("Month and 'average stock' columns fill in once the daily job has run with the books.")
 
-ui.section("Trades by book", "open a book, then a trade's Why")
+ui.section("Trades by practice book", "open a book, then a trade's Why")
+st.caption("What each book holds and has sold, with its selling rule written above the open list.")
 for tab, b in zip(st.tabs([b.name for b in B.BOOKS]), B.BOOKS):
     with tab:
         st.caption(b.about)
@@ -163,13 +168,13 @@ for tab, b in zip(st.tabs([b.name for b in B.BOOKS]), B.BOOKS):
         if done:
             ui.chips([(lab, done.count(lab)) for lab in (*rv_.LABELS, rv_.PENDING) if done.count(lab)])
         st.markdown("**What this suggests:** " + " ".join(rv_.suggest(labels)))
-        view = pd.DataFrame({
-            "Stock": r["ticker"].map(ui.name), "Status": r["status"], "Bought": r["timestamp"].astype(str).str[:10],
-            "Entry ₹": r["price"], "Qty": r["quantity"], "Stop ₹": r["sl"], "Target ₹": r["tp"],
-            "Exit ₹": r["exit_price"], "Sold": r["exit_time"].fillna("").astype(str).str[:10],
-            "P&L ₹ (after charges)": r["net"], "P&L %": r["net_pct"], "Why it closed": r["exit_reason"],
-            "Review": [x or "" for x in labels]})
-        st.dataframe(view, hide_index=True, use_container_width=True)
+        opened, closed = r[r["status"] == "OPEN"], r[r["status"] == "CLOSED"]
+        if len(opened):
+            st.markdown(f"##### Open ({len(opened)})")
+            ui.open_trades(opened, prices, scan.get("as_of"), today)
+        if len(closed):
+            st.markdown(f"##### Closed ({len(closed)})")
+            ui.closed_trades(closed, reviews)
         for t in r.head(25).to_dict("records"):
             label = f"Why: {ui.name(t['ticker'])}, bought {str(t['timestamp'])[:10]} ({t['status'].lower()})"
             with st.expander(label):

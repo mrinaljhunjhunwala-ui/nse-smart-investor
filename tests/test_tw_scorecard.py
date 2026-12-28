@@ -72,3 +72,21 @@ def test_prior_picks_and_follow_through_rate():
     more = pd.concat([led, led.assign(logged_date="2026-12-09")])
     ft, n, stats = follow_through_rate(more)
     assert n == 6 and ft == stats["hit_rate"] and abs(ft - 100 * 2 / 6) < 1e-9   # A hit, B miss, C flat, twice
+
+
+def test_buy_vs_avg_counts_buy_names_only_after_charges():
+    import pandas as pd
+    from analysis.tw_scorecard import buy_cell, buy_vs_avg
+    df = pd.DataFrame([
+        {"logged_date": "2026-12-01", "ticker": "A.NS", "bucket": "breakout", "ret_5d": 3.0, "ew_ret_5d": 1.0},
+        {"logged_date": "2026-12-01", "ticker": "B.NS", "bucket": "breakout", "ret_5d": 1.0, "ew_ret_5d": 1.0},
+        {"logged_date": "2026-12-02", "ticker": "C.NS", "bucket": "dip", "ret_5d": 0.0, "ew_ret_5d": None},
+        {"logged_date": "2026-12-02", "ticker": "D.NS", "bucket": "breakdown", "ret_5d": -9.0, "ew_ret_5d": 0.0},
+    ])
+    b = buy_vs_avg(df)                               # C has no average-stock number, D is an AVOID call
+    assert b["n"] == 2 and b["sessions"] == 1 and abs(b["net_vs_avg"] - 0.7) < 1e-9 and b["beat_pct"] == 50.0
+    b = buy_vs_avg(df, ew={"2026-12-02": -1.0})      # the Lab's rows take the main app's average stock
+    assert b["n"] == 3 and b["sessions"] == 2 and abs(b["net_vs_avg"] - (0.7 + 0.7) / 2) < 1e-9
+    label, value, sub = buy_cell(b, 45.0)
+    assert value == "+0.70 pts" and "old hit rate 45%" in sub and "0.3% charges" in sub
+    assert buy_cell(buy_vs_avg(pd.DataFrame()))[1] == "–"

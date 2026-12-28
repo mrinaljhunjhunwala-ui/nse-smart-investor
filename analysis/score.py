@@ -369,6 +369,9 @@ class CompositeScore:
     # lab's "near 52-week high + tightening" part (0-20), saved as a shadow "main + 52w" score in the ledger.
     lab_stage:          Optional[int]   = None
     high_tight:         Optional[float] = None
+    # CRASH GUARD (owner, 23 Dec 2026): worst one-day close-to-close % change of the last 3 sessions;
+    # the buy bar blocks a BUY after a -10% day. Sidecar, NEVER blended into .score. None if < 4 bars.
+    worst_drop_3d:      Optional[float] = None
     # FIX DATA-COVERAGE (2026-11-09): which score inputs were actually measured.
     # Keys: sma200, r60d, momentum_history, rs_vs_nifty, sector_rank -> True when
     # measured, False when missing (held neutral / not measured). Empty dict on
@@ -449,6 +452,15 @@ def _lab_sidecar(df) -> tuple:
     except Exception as _e:
         _log.debug("lab sidecar skipped: %s", _e)
         return None, None
+
+
+def _worst_drop_3d(df) -> Optional[float]:
+    """Worst one-day % change over the last 3 sessions, or None (< 4 closes). Never raises."""
+    try:
+        c = df["Close"].dropna().astype(float).tail(4)
+        return round(float(c.pct_change().dropna().min()) * 100, 2) if len(c) == 4 else None
+    except Exception:
+        return None
 
 
 def compute_overlay_score(tqs: Optional[float],
@@ -1999,6 +2011,7 @@ def score_dataframe(
         overlay_score     = compute_overlay_score(tqs, valuation_posture),
         lab_stage         = _lab_side[0],
         high_tight        = _lab_side[1],
+        worst_drop_3d     = _worst_drop_3d(df),
         entry             = entry,
         stop_loss         = sl,
         target            = tp,

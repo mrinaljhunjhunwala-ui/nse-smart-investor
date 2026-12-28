@@ -256,6 +256,29 @@ def main_scores(day: _dt.date) -> dict:
         return {}
 
 
+def main_ew(horizon: int = 5) -> dict:
+    """{logged_date: equal-weight average-stock % over `horizon` days} from the MAIN app's
+    universe_ew_returns (the lab schema never computes it). Read-only; {} when missing or unreadable."""
+    from contextlib import closing
+    sql = f"SELECT logged_date, ew_ret_{int(horizon)}d FROM {{}}universe_ew_returns"
+    try:
+        if _store._is_pg():   # the lab connection's search_path is lab: name the main schema
+            with _store._get_conn() as conn:
+                cur = conn.cursor()
+                cur.execute(sql.format("public."))
+                rows = cur.fetchall()
+        else:
+            d, name = os.path.split(_store._SQLITE_PATH)
+            path = os.path.join(d, name.removeprefix("lab_"))
+            if not os.path.exists(path):
+                return {}
+            with closing(__import__("sqlite3").connect(f"file:{path}?mode=ro", uri=True)) as conn:
+                rows = conn.execute(sql.format("")).fetchall()
+        return {str(d)[:10]: v for d, v in rows if v is not None}
+    except Exception:
+        return {}
+
+
 def main_kv(key: str, user: str):
     """One kv value from the MAIN app's storage (read-only; the lab never writes there). None when missing."""
     import json

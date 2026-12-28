@@ -43,8 +43,7 @@ def test_sends_top_names_once_per_day(monkeypatch):
     assert "BUY  <b>B0</b>  above ₹100.00 · stop ₹85.00 (15% below) · score 70/90" in msg
     assert "BUY  <b>B1</b>  above ₹100.00 · stop ₹85.00 (15% below) · score 69/90" in msg
     assert "Hold while the score stays strong; sell if it falls below 40 or 15% below the buy price." in msg
-    assert "WATCH  <b>M&amp;M</b>  — bounce setup" in msg
-    assert "M&amp;M" in msg and "ZZZ" not in msg     # escaped; breakdown not listed
+    assert "M&amp;M" not in msg and "ZZZ" not in msg   # reversals hidden (22 Dec 2026); breakdown not listed
     assert ca.check_tomorrow_watchlist(state, "2026-11-06") == 0
 
 
@@ -81,7 +80,7 @@ def test_empty_breakout_in_bear_market_says_why(monkeypatch):
     sent = _setup(monkeypatch, data)
     assert ca.check_tomorrow_watchlist({}, "2026-11-06") == 1
     _assert_descriptive(sent[0])
-    assert "held back in the trend down market" in sent[0] and "A</b>" in sent[0]
+    assert "held back in the trend down market" in sent[0] and "A</b>" not in sent[0]   # reversals not sent
 
 
 def test_alerts_have_no_separate_watch_floor():

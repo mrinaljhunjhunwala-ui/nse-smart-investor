@@ -65,6 +65,10 @@ def test_tw_ledger_rebuild_skips_untagged_rows(monkeypatch):
         {"id": 2, "ticker": "LEGACY.NS", "composite_score": 60, "logged_date": "2026-12-03", "logged_at": "t"}])
     monkeypatch.setattr(vl, "load_ledger", lambda **k: df)
     monkeypatch.setattr(vl, "horizon_target_date", lambda d, n: today)
+    monkeypatch.setattr(vl, "tw_buckets", lambda ids: {1: "breakout", 2: "reversal_bull"})
+    data = C._tw_session_from_ledger(today)["data"]
+    assert [p["ticker"] for p in data["breakout_candidates"]] == ["TAGGED.NS"]
+    assert data["reversal_watch"] == []          # bullish reversals hidden (22 Dec 2026)
     monkeypatch.setattr(vl, "tw_buckets", lambda ids: {1: "breakout"})
     data = C._tw_session_from_ledger(today)["data"]
     assert [p["ticker"] for p in data["breakout_candidates"]] == ["TAGGED.NS"]

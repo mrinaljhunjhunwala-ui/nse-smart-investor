@@ -724,6 +724,7 @@ def _score_to_dict(s, extended: bool = False) -> dict:
         # HIGH_BAR_2026-12: the buy bar needs the lab trend stage; high_tight feeds the ledger shadow score
         "lab_stage":  getattr(s, "lab_stage", None),
         "high_tight": getattr(s, "high_tight", None),
+        "worst_drop_3d": getattr(s, "worst_drop_3d", None),   # crash guard (high_bar)
     }
     if extended:
         base.update({
@@ -1101,7 +1102,7 @@ def _home_top_picks(vix_regime: str = "normal", n: int = 20, sector_ranks: tuple
             s["tier"] = "watch" if act == "WATCHLIST" else "strong"
             if act != "WATCHLIST":   # owner, 17 Dec 2026: a buy needs score 75+ AND an uptrend
                 from analysis.high_bar import high_bar_reason
-                _why = high_bar_reason(sc, s.get("lab_stage"))
+                _why = high_bar_reason(sc, s.get("lab_stage"), s.get("worst_drop_3d"))
                 if _why:
                     s["tier"], s["not_buy_reason"] = "watch", _why
             buys.append(s)
@@ -1452,6 +1453,7 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
                     "prior_high_20": getattr(s, "prior_high_20", None),
                     "lab_stage": getattr(s, "lab_stage", None),
                     "high_tight": getattr(s, "high_tight", None),
+                    "worst_drop_3d": getattr(s, "worst_drop_3d", None),
                     # FIX HZ1-WL: score_stock() already computes a horizon label
                     # ("Swing (3-10 trading days)" / "Positional (2-6 weeks)")
                     # and a valid_until date for every stock it scores, but this
@@ -1486,7 +1488,7 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
                 "horizon": s.get("horizon", ""), "valid_until": s.get("valid_until", ""),
                 # composite parts, stored on the ledger row (not shown)
                 **{k: s.get(k) for k in ("technical", "momentum", "volume", "sentiment",
-                                         "lab_stage", "high_tight")}}
+                                         "lab_stage", "high_tight", "worst_drop_3d")}}
 
     # FIX C1: track how many stocks would have matched more than one bucket,
     # so threshold overlap drift is visible in logs.
@@ -1710,7 +1712,15 @@ def _build_tomorrow_watchlist(n: int = 15, as_of: "datetime.date | None" = None)
     if as_of is not None:
         out["point_in_time"]["ledger_rows_added"] = _logged
 
+    # Owner, 22 Dec 2026 (TW timing study): bullish reversals lost to the average stock live and in two
+    # studies. They stay logged above (graded as tw:reversal_bull) but are not shown, sent or bought.
+    out["reversal_watch"] = [p for p in out["reversal_watch"] if not is_bull_reversal(p)]
     return out
+
+
+def is_bull_reversal(p: dict) -> bool:
+    """A reversal-watch pick that points up (bullish divergence)."""
+    return "Bearish" not in str(p.get("signal_type"))
 
 
 _TW_KV_KEY  = "tomorrow_watchlist_snapshot"
@@ -1771,7 +1781,7 @@ def _tw_session_from_ledger(today: "datetime.date") -> dict:
         data = {"breakout_candidates": [], "reversal_watch": [], "breakdown_watch": []}
         for r in df.to_dict("records"):
             b = bk.get(int(r["id"]))
-            if b is None:       # untagged legacy row: bucket unknown, do not guess "breakout"
+            if b is None or b == "reversal_bull":   # untagged legacy row / hidden bucket (22 Dec 2026)
                 continue
             key = ("breakdown_watch" if b == "breakdown" else
                    "reversal_watch" if b.startswith("reversal") else "breakout_candidates")

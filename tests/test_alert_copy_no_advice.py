@@ -231,7 +231,7 @@ def test_buy_batch_and_tomorrow_watchlist_are_short_and_direct(monkeypatch):
     msg = "\n".join(ca.tomorrow_watchlist_lines(data, gen))
     _assert_descriptive(msg)
     assert "BUY  <b>B0</b>  above ₹100.00 · stop ₹85.00 (15% below)" in msg and "B5" not in msg
-    assert "WATCH  <b>R0</b>  — bounce setup · stop ₹94.00" in msg and "R5" not in msg
+    assert "R0" not in msg and "Reversals" not in msg   # reversals not sent (22 Dec 2026)
 
 
 def test_not_analysed_is_one_line():
