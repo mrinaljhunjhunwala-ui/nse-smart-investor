@@ -39,7 +39,7 @@ def test_decision_rule_counts_each_pick_once_and_skips_momentum_leaders():
         rows.append(_row(4 * k + 3, d, "M.NS", source="momentum_leaders", ret=-9.0))
     res = vl.evaluate_decision_rule(ledger=pd.DataFrame(rows))
     assert res["n"] == 80               # A and B once per day; no momentum_leaders rows
-    assert res["mean_alpha"] == pytest.approx(1.0)
+    assert res["mean_alpha"] == pytest.approx(1.5)      # 2.0 vs the average stock's 0.5
 
 
 def test_calibration_by_and_regime_dedupe():

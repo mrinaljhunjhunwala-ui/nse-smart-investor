@@ -1793,8 +1793,17 @@ def regime_calibration(*, horizon_days: int, nifty_df: Optional[pd.DataFrame],
 # Pre-registered pass/fail test, fixed BEFORE the 20-session sample matured so
 # the result can't be cherry-picked afterwards. Changing it means changing
 # REGISTERED_ON and saying why in the commit — never quietly.
+#
+# 2026-12-28 (owner): all three tests now compare with the average stock of the
+# scan universe (ew_ret_{h}d), not the Nifty, which holds only the 50 largest
+# companies. Switched AFTER results were visible, so the page says so and keeps
+# the Nifty reading in small print. Floors and thresholds are unchanged. Result
+# keys ending "_vs_nifty" are historic names: they hold rule["benchmark"].
+BENCHMARKS = {"avg_stock": ("ew_ret_{h}d", "the average stock"), "nifty": ("nifty_ret_{h}d", "the Nifty")}
+
 DECISION_RULE: Dict[str, Any] = {
-    "registered_on": "2026-09-29",
+    "registered_on": "2026-12-28",
+    "benchmark": "avg_stock",
     "horizon_days": 20,
     "verdicts": BULLISH_VERDICTS,
     "min_verdicts": 150,
@@ -1802,20 +1811,28 @@ DECISION_RULE: Dict[str, Any] = {
     # 20-session horizon nearby days share most of their window, so 20 days
     # is only a few independent observations.
     "min_days": 30,
-    # day-clustered Wilson lower bound on "the day's picks beat NIFTY", in %
+    # day-clustered Wilson lower bound on "the day's picks beat the benchmark", in %
     "threshold_pct": 50.0,
 }
 
 
-# Second pre-registered test, registered 2026-10-02 BEFORE any verdict logged in a
+# Second pre-registered test, first registered 2026-10-02 BEFORE any verdict logged in a
 # rising NIFTY had a 20-session outcome reviewed. Why: the 5y replay
 # (docs/DECAY_ATTRIBUTION_2026-10-01.md) found the score's edge only in rising
 # markets, while the live ledger so far was logged almost entirely in a falling
 # one. Same bar as DECISION_RULE, restricted to verdicts whose logging day was
 # 'Rising' by nifty_regime_at (point-in-time). Frozen by
 # test_registered_rising_rule_is_frozen. DECISION_RULE itself is unchanged.
-DECISION_RULE_RISING: Dict[str, Any] = dict(DECISION_RULE, registered_on="2026-10-02",
-                                            regime="Rising")
+DECISION_RULE_RISING: Dict[str, Any] = dict(DECISION_RULE, regime="Rising")
+
+
+def on_nifty(rule: Dict[str, Any]) -> Dict[str, Any]:
+    """The same test read against the Nifty, for the small print."""
+    return dict(rule, benchmark="nifty")
+
+
+def benchmark_name(rule: Dict[str, Any]) -> str:
+    return BENCHMARKS[rule.get("benchmark", "avg_stock")][1]
 
 
 def evaluate_decision_rule(rule: Optional[Dict[str, Any]] = None,
@@ -1823,9 +1840,9 @@ def evaluate_decision_rule(rule: Optional[Dict[str, Any]] = None,
                            ledger: Optional[pd.DataFrame] = None) -> Dict[str, Any]:
     """Evaluate DECISION_RULE on the current ledger.
 
-    status: 'insufficient' (verdicts / days WITH a NIFTY return below
+    status: 'insufficient' (verdicts / days WITH a benchmark return below
                             min_verdicts / min_days),
-            'met' (day-clustered Wilson lower vs NIFTY > threshold),
+            'met' (day-clustered Wilson lower vs the benchmark > threshold),
             'not_met' otherwise,
             'unavailable' (the ledger couldn't be read; `error` names the
                            exception type — counts are unknown, not zero).
@@ -1843,7 +1860,8 @@ def evaluate_decision_rule(rule: Optional[Dict[str, Any]] = None,
     except LedgerUnavailable as e:
         res.update(status="unavailable", error=e.error_type)
         return res
-    ret_col, nifty_col = f"ret_{h}d", f"nifty_ret_{h}d"
+    ret_col = f"ret_{h}d"
+    bench_col = BENCHMARKS[rule.get("benchmark", "avg_stock")][0].format(h=h)
     if df.empty or ret_col not in df.columns:
         return res
     # Audit 2026-12-06 #2 (owner choices): paused Momentum Leaders rows are left
@@ -1864,7 +1882,7 @@ def evaluate_decision_rule(rule: Optional[Dict[str, Any]] = None,
         df = df[df["logged_date"].astype(str).map(days) == rule["regime"]]
     if df.empty:
         return res
-    n_ret = df[nifty_col] if nifty_col in df.columns else pd.Series(np.nan, index=df.index)
+    n_ret = df[bench_col] if bench_col in df.columns else pd.Series(np.nan, index=df.index)
     agg = _aggregate(df.rename(columns={ret_col: "ret_val"}).assign(n_ret_val=n_ret, pooled="all"),
                      group_col="pooled", id_col="id")
     row = agg.iloc[0]
@@ -1873,7 +1891,7 @@ def evaluate_decision_rule(rule: Optional[Dict[str, Any]] = None,
                wilson_lower_days_vs_nifty=_none_if_nan(row["wilson_lower_days_vs_nifty"]),
                day_win_vs_nifty=_none_if_nan(row["day_win_vs_nifty"]),
                mean_alpha=_none_if_nan(row["mean_alpha"]))
-    # Floors count only verdicts/days WITH a NIFTY return — those are the
+    # Floors count only verdicts/days WITH a benchmark return — those are the
     # only ones the Wilson bound is computed over.
     if res["n_alpha"] < rule["min_verdicts"] or res["alpha_days"] < rule["min_days"]:
         return res
@@ -1905,7 +1923,8 @@ def plain_summary(res: Dict[str, Any], *, pending_days: int = 0) -> Dict[str, An
     h, need_v, need_d = int(rule["horizon_days"]), int(rule["min_verdicts"]), int(rule["min_days"])
     have_v, have_d = int(res.get("n_alpha") or 0), int(res.get("alpha_days") or 0)
     win = res.get("day_win_vs_nifty")
-    so_far = (f"So far, the day's bullish picks beat the Nifty on {win:.0f}% of the "
+    vs = benchmark_name(rule)
+    so_far = (f"So far, the day's bullish picks beat {vs} on {win:.0f}% of the "
               f"{have_d} scored days." if win is not None and have_d else "")
     out: Dict[str, Any] = {
         "state": "too_early", "picks": have_v, "picks_needed": need_v,
@@ -1920,12 +1939,12 @@ def plain_summary(res: Dict[str, Any], *, pending_days: int = 0) -> Dict[str, An
                    detail="The database didn't answer; reload in a minute. Counts are unknown, not zero.")
     elif status == "met":
         out.update(state="passing",
-                   headline="Passing: the bullish picks beat the Nifty more often than luck would explain.",
+                   headline=f"Passing: the bullish picks beat {vs} more often than luck would explain.",
                    detail=f"Checked {h} sessions after each pick. Past calls only; not a forecast or advice.")
     elif status == "not_met":
         out.update(state="failing",
-                   headline="Not passing: the bullish picks haven't beaten the Nifty reliably.",
-                   detail=(f"Enough data is in, but over {h} sessions the picks did not beat the Nifty "
+                   headline=f"Not passing: the bullish picks haven't beaten {vs} reliably.",
+                   detail=(f"Enough data is in, but over {h} sessions the picks did not beat {vs} "
                            "more often than chance. Past calls only."))
     else:
         short = max(0, need_d - have_d)
@@ -2203,7 +2222,8 @@ def results_by_list(rows: pd.DataFrame, horizons: Tuple[int, ...] = (5, 20), *,
 # it neither reads nor changes. Frozen by test_watchlist_rule_is_frozen; changing
 # it means a new registered_on and a reason in the commit — never quietly.
 WATCHLIST_RULE: Dict[str, Any] = {
-    "registered_on": "2026-11-09",
+    "registered_on": "2026-12-28",        # benchmark switched, see DECISION_RULE
+    "benchmark": "avg_stock",
     "source": "tomorrow_watchlist",
     "buckets": tuple(TW_BUCKETS),         # every bucket, pooled, direction-aware
     "logged_from": "2026-11-04",          # first session after the logging gap
@@ -2212,7 +2232,7 @@ WATCHLIST_RULE: Dict[str, Any] = {
     "min_days": 30,
     "cost_pct": ROUND_TRIP_COST_PCT,      # one round trip, deducted from every pick
     # day-clustered Wilson lower bound on "the day's picks went the flagged way
-    # vs the Nifty by more than the cost", in %
+    # vs the benchmark by more than the cost", in %
     "threshold_pct": 50.0,
     "entry": "close",                     # close of the logging session (after-close list)
 }
@@ -2251,8 +2271,9 @@ def evaluate_watchlist_rule(rows: pd.DataFrame,
         d = _list_frame(d).assign(list_key="watchlist")      # pool every bucket
         d = d.drop_duplicates(["logged_date", "ticker"], keep="first")
         ret = pd.to_numeric(d.get(f"ret_{h}d"), errors="coerce")
-        nif = pd.to_numeric(d.get(f"nifty_ret_{h}d"), errors="coerce")
-        d = d.assign(net=d["direction"] * (ret - nif) - float(rule["cost_pct"]))
+        col = BENCHMARKS[rule.get("benchmark", "avg_stock")][0].format(h=h)
+        ref = pd.to_numeric(d.get(col, pd.Series(np.nan, index=d.index)), errors="coerce")
+        d = d.assign(net=d["direction"] * (ret - ref) - float(rule["cost_pct"]))
         s = d[d["net"].notna()]
         res["pending_days"] = int(d.loc[d["net"].isna(), "logged_date"].nunique())
         res.update(picks=int(len(s)), days=int(s["logged_date"].nunique()))
@@ -2265,7 +2286,7 @@ def evaluate_watchlist_rule(rows: pd.DataFrame,
     if res["picks"] >= need_v and res["days"] >= need_d:
         res["status"] = "pass" if (res["hit_lower_pct"] or 0) > rule["threshold_pct"] else "fail"
     bar = (f"over {h} sessions, after a {rule['cost_pct']:.2f}% round-trip cost, the cautious "
-           f"estimate of days the list went the flagged way vs the Nifty must be above "
+           f"estimate of days the list went the flagged way vs {benchmark_name(rule)} must be above "
            f"{rule['threshold_pct']:.0f}%")
     if res["status"] == "too_early":
         res["summary"] = (f"Too early to tell: {res['picks']} of {need_v} scored picks over "

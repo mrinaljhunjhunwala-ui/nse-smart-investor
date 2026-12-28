@@ -268,7 +268,7 @@ def _rule_rows(n_days=40, backfilled_days=()):
         for j in range(3):
             rows.append({"id": i * 10 + j, "source": "tomorrow_watchlist", "bucket": "breakout",
                          "logged_date": d.date().isoformat(), "logged_at": f"{d.date()}T15:50:00",
-                         "ticker": f"T{j}.NS", "verdict": "BUY", "ret_5d": 3.0, "nifty_ret_5d": 0.0,
+                         "ticker": f"T{j}.NS", "verdict": "BUY", "ret_5d": 3.0, "nifty_ret_5d": 0.0, "ew_ret_5d": 0.0,
                          "backfilled": 1 if d.date().isoformat() in backfilled_days else 0})
     return pd.DataFrame(rows)
 
@@ -284,7 +284,7 @@ def test_watchlist_rule_excludes_backfilled_rows():
 
 
 def test_watchlist_rule_definition_unchanged():
-    assert vl.WATCHLIST_RULE["registered_on"] == "2026-11-09"
+    assert vl.WATCHLIST_RULE["registered_on"] == "2026-12-28"
     assert vl.WATCHLIST_RULE["logged_from"] == "2026-11-04"
 
 
