@@ -7,7 +7,8 @@ Set these in your environment (or .env file) before using:
     TELEGRAM_CHAT_ID     =  your chat / channel ID
 
 Optional second bot ("Model report": scorecards and job health, so they do not clutter
-the "Market & calls" chat): TELEGRAM_MODEL_BOT_TOKEN and TELEGRAM_MODEL_CHAT_ID.
+the "Market & calls" chat): TELEGRAM_MODEL_BOT_TOKEN. TELEGRAM_MODEL_CHAT_ID is only needed when
+it should write somewhere else than TELEGRAM_CHAT_ID (a private chat has one id for every bot).
 
 Obtain your chat ID by messaging your bot and calling:
     https://api.telegram.org/bot<TOKEN>/getUpdates
@@ -29,7 +30,8 @@ def bots(model: bool = False) -> list:
     wrong second bot never silences a message."""
     out = []
     for prefix in (("TELEGRAM_MODEL",) if model else ()) + ("TELEGRAM",):
-        pair = (os.getenv(f"{prefix}_BOT_TOKEN", "").strip(), os.getenv(f"{prefix}_CHAT_ID", "").strip())
+        pair = (os.getenv(f"{prefix}_BOT_TOKEN", "").strip(),
+                os.getenv(f"{prefix}_CHAT_ID", "").strip() or os.getenv("TELEGRAM_CHAT_ID", "").strip())
         if all(pair):
             out.append(pair)
     return out

@@ -50,6 +50,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+from alerts.layout import roomy  # noqa: E402
 from analysis.action_labels import action_display_label, verdict_display_label  # noqa: E402
 from utils.telegram import bots  # noqa: E402
 
@@ -225,6 +226,7 @@ def dispatch(msg: str, *, subject: str = "NSE Smart Investor alert", model: bool
     fallback mode. Channels that are unconfigured print to console and
     count as delivered locally (matching prior behaviour so a local dev
     run still marks the state file)."""
+    msg = roomy(msg)          # one layout for every alert: alerts/layout.py
     _subj = _subject_from_message(msg, fallback=subject)
     _tg_ok    = send_telegram(msg, model=model)
     _gmail_ok = send_gmail(_subj, msg)
@@ -1049,9 +1051,9 @@ _CHASE_PCT = 2.0     # a delivery entry is fine up to this far above the call pr
 
 
 def _plan_bits(b: dict, price=None) -> list:
-    """The trade plan behind a BUY line (owner, 17 Nov: alerts must say what to do): how long
-    to hold (hold-till-fade since 17 Dec 2026: no target, no R:R), the price above which the
-    entry is no longer the one the call was made at, and the size a wide stop calls for."""
+    """The trade plan behind a BUY line (owner, 17 Nov: alerts must say what to do): the price
+    above which the entry is no longer the one the call was made at. When to sell is the
+    message's closing line (_with_hold_line), not repeated under every stock (28 Dec 2026)."""
     def num(x):
         try:
             v = float(x)
@@ -1059,10 +1061,7 @@ def _plan_bits(b: dict, price=None) -> list:
         except (TypeError, ValueError):
             return None
     p = num(price if price is not None else (b.get("price") or b.get("last_price")))
-    bits = ["hold till score below 40"]
-    if p:
-        bits.append(f"skip above {_rs(round(p * (1 + _CHASE_PCT / 100), 2))}")
-    return bits
+    return [f"don't buy above {_rs(round(p * (1 + _CHASE_PCT / 100), 2))}"] if p else []
 
 
 def _verdict_pick_lines(verdict: str, b: dict, *, reason: bool = True) -> list:
@@ -1071,7 +1070,7 @@ def _verdict_pick_lines(verdict: str, b: dict, *, reason: bool = True) -> list:
     line = _stock_line(verdict_display_label(verdict), _base_symbol(b.get("ticker")),
                        price if isinstance(price, (int, float)) else None, _pick_stop(b) or None, hold=True)
     sector = (b.get("sector") or "").strip()
-    why = " · ".join(x for x in (_h(sector[:30]) if sector else "", f"score {b.get('score')}/90") if x)
+    why = f"score {b.get('score')}/90" + (f" ({_h(sector[:30])})" if sector else "")
     if not reason:
         return [f"{line} · score {b.get('score')}/90"]
     return [line, "   " + " · ".join([why] + [_h(x) for x in _plan_bits(b, price)])]
@@ -1608,7 +1607,8 @@ def _digest_lines(buys: list, gen_at, max_picks: int, header: "str | None" = Non
         lines.append(line)
         plan = [_h(x) for x in _plan_bits(b, price)] if hold and _NO_STOP_NOTE not in line else []
         bar = f"under the buy bar: {_h(under)}" if under else ""
-        lines.append("   " + " · ".join(x for x in (sec, f"score {b.get('score', 0)}/90", bar, *plan) if x))
+        score = f"score {b.get('score', 0)}/90" + (f" ({sec})" if sec else "")
+        lines.append("   " + " · ".join(x for x in (score, bar, *plan) if x))
 
     # BUY / STRONG BUY verdicts further down the scan than the top max_picks
     extra = []

@@ -166,7 +166,10 @@ def build_radar(movers: List[dict], *, now: _dt.datetime, reasons: Dict[str, Lis
         block.append(f"▲ <b>{_h(m['symbol'])}</b> {m['pct']:+.1f}% ₹{m['price']:,.2f}{tag}")
         why = "; ".join(_h(r) for r in (reasons.get(m["symbol"]) or [])[:2]) or "no filing found"
         stats = chase_lookup((evidence or {}).get("table"), m["band"], m["pct"], m.get("vol_ratio"))
-        block.append(f"   why: {why} · {_h(evidence_phrase(stats))} · {_h(_score_part(scan, m['symbol']))}")
+        # only what is known: "too few similar moves" and "not in the scan" are left out (28 Dec 2026)
+        facts = [x for x in (evidence_phrase(stats), _score_part(scan, m["symbol"]))
+                 if "too few" not in x and "not in the scan" not in x]
+        block.append("   " + " · ".join([f"why: {why}", *map(_h, facts)]))
         block.append("   → " + _h(radar_action(m)))
         if kept and len("\n".join(lines + block + [RADAR_FOOTER])) > MSG_CHAR_BUDGET:
             break
