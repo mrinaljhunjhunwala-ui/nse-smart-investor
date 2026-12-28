@@ -134,3 +134,39 @@ def test_source_filter_narrows_the_tables(offline):
     assert _verdict_n(at) == 4
     text = " ".join(str(m.value) for m in at.caption)
     assert "Scored on **all sources**" in text            # evidence test keeps its scope
+
+
+def test_simple_scoreboard_shows_live_months_and_stock_names(offline, monkeypatch):
+    """Owner, 28 Dec 2026: Main, Lab and Steady climbers against the average stock, with the stocks behind it."""
+    import streamlit as st
+    st.cache_data.clear()      # the ledger read is cached per process; another test may have filled it
+    _seed()
+    from analysis.lab.books import BOOKS, CAPITAL
+    main_path = trade_store._SQLITE_PATH
+    with sqlite3.connect(main_path) as con:
+        for d in range(1, 11):
+            con.execute("INSERT INTO universe_ew_returns (logged_date, ew_ret_5d) VALUES (?, ?)",
+                        (f"2026-08-{d + 10:02d}", 4.7))       # calls: 2.0 - 0.3 charges = 3 behind
+    folder, name = os.path.split(main_path)
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", os.path.join(folder, "lab_" + name))
+    trade_store.kv_set("lab_books_daily", {
+        "2026-08-14": {"books": {"main": CAPITAL, "steady": CAPITAL}, "avg_stock": 100.0},
+        "2026-08-31": {"books": {"main": CAPITAL * 1.02, "steady": CAPITAL * 0.97}, "avg_stock": 98.0}},
+        user_id="_system")
+    trade_store.kv_set("lab_scan_latest", {"rows": [{"ticker": "WINX.NS", "price": 110.0}]}, user_id="_system")
+    main_book = next(b for b in BOOKS if b.key == "main")
+    trade_store.ensure_schema()
+    with sqlite3.connect(trade_store._SQLITE_PATH) as con:
+        con.execute("INSERT INTO trades (account, ticker, strategy, price, quantity, timestamp) "
+                    "VALUES (?, 'WINX.NS', ?, 100, 1000, '2026-08-17T09:15:00')",
+                    (main_book.account, main_book.strategy))
+    monkeypatch.setattr(trade_store, "_SQLITE_PATH", main_path)
+    assert len(trade_store.lab_trades(main_book.strategy)) == 1
+    assert trade_store.lab_trades("nothing").empty
+
+    at = AppTest.from_file(_PAGE, default_timeout=120).run()
+    assert not at.exception, at.exception
+    text = " ".join(str(m.value) for m in at.markdown)
+    assert "Did it beat the average stock?" in text
+    assert "−₹3" in text and "+₹4" in text and "−₹1" in text   # Main, Lab, Steady climbers
+    assert "WINX" in text and "10 up" not in text

@@ -78,6 +78,8 @@ st.caption(
     "score — win rate, mean return, alpha vs NIFTY, Wilson lower bound."
 )
 
+_scoreboard_slot = st.container()   # the simple live scoreboard, filled once the ledger is read
+
 # ── Stale-code guard ──────────────────────────────────────────────────────────
 # Streamlit Cloud's in-place redeploy swaps page files but can keep an OLD
 # analysis.verdict_ledger in memory; calling a function added by the deploy
@@ -235,6 +237,79 @@ if _ledger.empty:
         "a few days once the first 5-day forward returns have played out."
     )
     st.stop()
+
+# ── Simple live scoreboard (owner, 28 Dec 2026): each method against the average stock, by month ─
+def _render_method_scoreboard() -> None:
+    import html as _html
+
+    from analysis import method_scoreboard as _ms
+    from analysis.lab import book_stats as _bs
+    from analysis.lab.books import BOOKS as _books
+    from dashboard.shared.cache import get_display_name as _disp
+    from dashboard.shared.tokens import rgba as _rgba
+
+    daily = _store.lab_kv_get(_bs.DAILY_KEY, None, user_id="_system") or {}
+    board = _ms.scoreboard(_ledger_all, daily)
+    months = board["months"]
+    if not months:
+        return
+    this_month = pd.Timestamp.now(tz="Asia/Kolkata").strftime("%Y-%m")
+    tone = {"ahead": _rgba("bull", .38), "behind": _rgba("bear", .42), "level": _rgba("dim", .22),
+            "none": "transparent"}
+
+    def _mon(m):
+        return pd.Timestamp(m + "-01").strftime("%b") + (" so far" if m == this_month else "")
+
+    head = "".join('<th style="border:0;padding:2px;font-size:13px;font-weight:600;text-align:center">'
+                   f'{_mon(m)}</th>' for m in months)
+    body = ""
+    for r in board["rows"]:
+        tds = ""
+        for m in months:
+            c = r["cells"].get(m)
+            txt, t = _ms.cell_words(c)
+            few = ('<div style="font-size:12px;font-weight:400">few days</div>'
+                   if c and c["days"] < _ms.MIN_DAYS else "")
+            size = "12px;color:var(--dim);font-weight:400" if t == "none" else "17px;font-weight:600"
+            tds += (f'<td style="background:{tone[t]};border:0;border-radius:6px;padding:9px 2px;'
+                    f'text-align:center;font-size:{size}">{txt}{few}</td>')
+        # the name gets its own line, so all the months fit on a phone without sideways scrolling
+        body += (f'<tr><td colspan="{len(months)}" style="border:0;padding:10px 0 2px"><b>{r["name"]}</b> '
+                 f'<span style="font-size:13px;color:var(--dim)">{r["about"]}</span></td></tr><tr>{tds}</tr>')
+    st.markdown(section_header("Did it beat the average stock?", "live results, not replays"),
+                unsafe_allow_html=True)
+    st.markdown("**+₹4** means ₹4 ahead of the average stock for every ₹100. **−₹4** means ₹4 behind. "
+                "Green is ahead, red is behind.")
+    st.markdown('<table style="border-collapse:separate;border-spacing:4px;table-layout:fixed;border:0;'
+                f'width:100%"><tr>{head}</tr>{body}</table>', unsafe_allow_html=True)
+
+    month = st.selectbox("Show the stocks behind", months[::-1], format_func=_mon, key="cal_board_month")
+    scan = _store.lab_kv_get("lab_scan_latest", None, user_id="_system") or {}
+    prices = {x["ticker"]: float(x["price"]) for x in scan.get("rows") or [] if x.get("price")}
+    strategy = {b.key: b.strategy for b in _books}
+    out = ""
+    for key, name, _about, book in _ms.METHODS:
+        s = (_ms.main_stocks(_ledger_all, month) if book is None
+             else _ms.book_stocks(_bs.results(_store.lab_trades(strategy[book]), prices), month))
+        if not s["n"]:
+            line = "no stocks with a result this month"
+        else:
+            w = _ms.stocks_line(s, lambda t: _html.escape(str(_disp(t) or t)))
+            line = (f'{w["count"]}<br><span style="color:var(--bull)">Best:</span> {w["up"]}'
+                    f'<br><span style="color:var(--bear)">Worst:</span> {w["down"]}')
+        out += f'<div style="margin:0 0 12px"><b>{name}</b> · {line}</div>'
+    st.markdown(out, unsafe_allow_html=True)
+    st.caption("After about 0.3% charges, before tax. Main score: how each stock moved in the week after the call. "
+               "Lab accounts: how each stock did from the day it was bought until it was sold, or until the last "
+               "scan if still held. Main and Lab are measured differently, so compare each with the average stock "
+               "rather than with each other. One month is mostly luck.")
+
+
+try:
+    with _scoreboard_slot:
+        _render_method_scoreboard()
+except Exception as _e:   # the scoreboard must never take the page down
+    _scoreboard_slot.info(f"The scoreboard could not load right now ({type(_e).__name__}).")
 
 # ── App scorecard (owner review, 21 Dec 2026): one answer per part of the app ─
 def _render_app_scorecard() -> None:
