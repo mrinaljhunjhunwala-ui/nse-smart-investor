@@ -240,12 +240,28 @@ if _ledger.empty:
     )
     st.stop()
 
+# ── Filing and news marks (owner, 28 Dec 2026): graded like any other call ────
+def _render_filing_marks() -> None:
+    from analysis.news_rating import MIN_MARKS, mark_grades
+    from data.news_log import load as load_marks
+
+    table = mark_grades(load_marks())
+    section_header("Do the filing marks mean anything?", "price move after each good / routine / bad mark")
+    if table.empty:
+        st.caption("No results or news have been marked yet.")
+        return
+    st.dataframe(table, hide_index=True, use_container_width=True)
+    st.caption(f"A working filing reader would show good marks ahead of the average stock and bad marks behind. "
+               f"Nothing is judged before {MIN_MARKS} marks have that result. Price change only.")
+
+
 # ── App scorecard (owner review, 21 Dec 2026): one answer per part of the app ─
 def _render_app_scorecard() -> None:
     import datetime as _dt
 
     from analysis import app_scorecard as _as
     from analysis.lab import book_stats as _bs
+    from analysis.lab import ledger_read as _lr
     from analysis.lab.books import BOOKS as _books
 
     def _kv(key, user="default"):
@@ -262,13 +278,15 @@ def _render_app_scorecard() -> None:
     rows = (_as.paper_rows(paper, levels, _dt.date.today())
             + _as.main_buy_rows(_ledger_all)
             + _as.watchlist_rows(_vl.with_list_buckets(_ledger_all))
+            + _as.main_vs_lab_rows(_vl.with_list_buckets(_ledger_all), _lr.lab_ledger(_ledger_all))
             + _as.lab_rows(daily, {b.key: b.name.split(":")[0] for b in _books})
             + _as.kv_ledger_rows(_kv("rebuy_ledger"), "Re-buy watch signals", "r{h}", "avg{h}", (5, 10, 20))
             + _as.kv_ledger_rows(_kv("holding_guard_log", "_system"), "Holding-guard flags", "ret_{h}", "avg_{h}",
                                  (5, 10, 20), direction=-1,
                                  note="A flag 'made money' if the stock then fell; it beats when the "
                                       "stock did worse than the average stock (selling helped).")
-            + _as.portfolio_rows(_kv(_as.PORTFOLIO_VALUE_KEY), levels))
+            + _as.portfolio_rows(_kv(_as.PORTFOLIO_VALUE_KEY), levels)
+            + _as.advice_rows(_kv("portfolio_advice_log", "_system")))
     section_header("Is each part of the app making money?",
                    "After ~0.3% charges, before tax, against the average NSE stock (equal weight), not the Nifty.")
     st.dataframe(_as.table(rows), hide_index=True, use_container_width=True,
@@ -288,6 +306,11 @@ try:
     _render_app_scorecard()
 except Exception as _e:   # the scorecard must never take the page down
     st.info(f"The app scorecard could not load right now ({type(_e).__name__}).")
+
+try:
+    _render_filing_marks()
+except Exception as _e:
+    st.info(f"The filing marks could not load right now ({type(_e).__name__}).")
 
 # ── Freshness (audit 2026-12-06 #13) ─────────────────────────────────────────
 _chk = pd.to_datetime(_ledger["checked_at"], errors="coerce").max() if "checked_at" in _ledger else pd.NaT
