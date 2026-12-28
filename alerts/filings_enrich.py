@@ -27,8 +27,9 @@ PROMPT = ("You explain one stock-exchange filing to an Indian retail investor wh
 
 
 def worth_reading(row: dict) -> bool:
+    from analysis.filing_facts import is_vague
     return bool(str(row.get("url", "")).lower().endswith(".pdf")
-                and _WORTH.search(f"{row.get('category')} {row.get('detail')}"))
+                and (is_vague(row.get("category")) or _WORTH.search(f"{row.get('category')} {row.get('detail')}")))
 
 
 def pdf_text(url: str) -> str:
@@ -68,7 +69,7 @@ def summarise(text: str) -> str:
 
 def enrich(rows: List[dict], read=pdf_text, explain=summarise, limit: int = MAX_PER_RUN) -> int:
     """Fill facts + summary on up to `limit` unread rows (newest first). Returns how many were read."""
-    from analysis.filing_facts import extract_facts
+    from analysis.filing_facts import extract_facts, is_vague, key_line
     n = 0
     for row in sorted(rows, key=lambda r: r.get("when", ""), reverse=True):
         if n >= limit:
@@ -81,6 +82,8 @@ def enrich(rows: List[dict], read=pdf_text, explain=summarise, limit: int = MAX_
             continue
         text = read(row["url"])
         row["facts"] = extract_facts(text)
+        if is_vague(row.get("category")) and (line := key_line(text)):
+            row["facts"].insert(0, line)
         row["summary"] = explain(text) if text else ""
     return n
 
