@@ -59,7 +59,7 @@ def test_model_messages_use_model_bot(sent):
     assert sent == ["model"] * 5
 
 
-@pytest.mark.parametrize("unset", ["TELEGRAM_MODEL_BOT_TOKEN", "TELEGRAM_MODEL_CHAT_ID"])
+@pytest.mark.parametrize("unset", ["TELEGRAM_MODEL_BOT_TOKEN"])
 def test_no_second_bot_falls_back_to_main(sent, monkeypatch, unset):
     monkeypatch.setenv(unset, "")   # an unset GitHub secret arrives as ""
     assert ca.send_telegram("x", model=True)
@@ -72,3 +72,14 @@ def test_broken_second_bot_falls_back_to_main(sent):
     assert ca.send_telegram("x", model=True)
     assert tg.TelegramAlerter(model=True).send_text("x")
     assert sent == ["model", "main", "model", "main"]
+
+
+def test_second_bot_needs_only_its_token(monkeypatch):
+    """A private chat has the same id for every bot, so the owner saves one value, not two (28 Dec 2026)."""
+    from utils.telegram import bots
+    for k, v in {"TELEGRAM_BOT_TOKEN": "main", "TELEGRAM_CHAT_ID": "7", "TELEGRAM_MODEL_BOT_TOKEN": "new",
+                 "TELEGRAM_MODEL_CHAT_ID": ""}.items():
+        monkeypatch.setenv(k, v)
+    assert bots(model=True) == [("new", "7"), ("main", "7")] and bots() == [("main", "7")]
+    monkeypatch.setenv("TELEGRAM_MODEL_BOT_TOKEN", "")
+    assert bots(model=True) == [("main", "7")]

@@ -29,7 +29,8 @@ retired: no new buys), and that old rule goes on with fresh money as "quick":
      Experiments page (analysis/lab/book_stats.py).
   f. a one-word review of each closed book trade (analysis/lab/review.py: right, wrong, sold
      too early, ...), kept in lab kv ``lab_reviews``.
-  g. nothing on a non-trading day (IST). Re-running the same day is harmless.
+  g. Tomorrow's Watchlist to Telegram, once a day (alerts/lab_watchlist.py).
+  h. nothing on a non-trading day (IST). Re-running the same day is harmless.
 Every step is best-effort and logged; exit code is always 0 unless setup fails.
 """
 from __future__ import annotations
@@ -512,7 +513,9 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
     step("score3", add_score3, rows, n500)   # before the save: Top Picks shows it, the exits use it
     step("blend", add_blend, rows, c.main_scores(today))   # the blend book's entry and fade score
     step("saved", c.save_scan, dict(scan, market_falling=falling), today)
+    from alerts import lab_watchlist
     from analysis import verdict_ledger as vl
+    step("telegram", lab_watchlist.send, rows, today, falling)   # Tomorrow's Watchlist, once a day
     step("trades", fill_and_manage, today, scores, history_fn, B.BOOKS, week_end(today), n500)
     step("returns", grade_all, vl)
     picks = [r for r in rows if r["score"].get("action") in _BUY][:20]   # what Top Picks shows
