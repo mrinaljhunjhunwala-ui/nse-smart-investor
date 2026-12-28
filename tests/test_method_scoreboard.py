@@ -28,7 +28,7 @@ def test_sign_colour_and_words_always_agree():
 
 
 def test_a_gain_smaller_than_the_average_stock_is_behind():
-    c = MS.main_months(LEDGER[LEDGER["ticker"] == "A.NS"])["2026-11"]
+    c = MS.call_months(LEDGER[LEDGER["ticker"] == "A.NS"])["2026-11"]
     assert c == {"gap": pytest.approx(6.1 - 0.3 - 8.2), "days": 2}
     assert MS.cell_words(c) == ("−₹2", "behind")
 
@@ -41,14 +41,14 @@ def test_book_months_chain_from_the_month_before():
 
 
 def test_scoreboard_months_and_ungraded_calls():
-    b = MS.scoreboard(LEDGER, DAILY, n_months=1)
+    b = MS.scoreboard(MS.call_ledgers(LEDGER, None), DAILY, n_months=1)
     assert b["months"] == ["2026-12"] and [r["name"] for r in b["rows"]] == ["Main score", "Lab score",
                                                                             "Steady climbers"]
-    assert MS.scoreboard(pd.DataFrame(), None)["months"] == []
+    assert MS.scoreboard(MS.call_ledgers(None, None), None)["months"] == []
 
 
-def test_main_stocks_show_losers_too():
-    s = MS.main_stocks(LEDGER, "2026-11")
+def test_call_stocks_show_losers_too():
+    s = MS.call_stocks(LEDGER, "2026-11")
     assert (s["n"], s["n_up"], s["n_down"]) == (2, 1, 1)
     assert MS.stocks_line(s) == {"count": "2 stocks: 1 up, 1 down", "up": "A.NS +5.8%", "down": "B.NS −3.3%"}
 
@@ -69,3 +69,17 @@ def test_a_stock_bought_twice_counts_once_at_its_average():
         {"ticker": "X", "timestamp": "2026-12-08", "status": "OPEN", "exit_time": None, "net_pct": 4.0}])
     s = MS.book_stocks(r, "2026-12")
     assert s["n"] == 1 and s["down"] == [{"ticker": "X", "pct": -3.0}]
+
+
+def test_main_and_lab_are_measured_the_same_way_from_labs_first_day():
+    main = pd.DataFrame([_call("2026-11-02", "A.NS", 1.3, 0.0), _call("2026-12-01", "B.NS", 20.3, 1.0),
+                         _call("2026-12-14", "C.NS", 3.3, 1.0), _call("2026-12-15", "D.NS", None, None)])
+    lab = pd.DataFrame([{"logged_date": "2026-12-14", "ticker": "X.NS", "source": "lab_top_picks",
+                         "verdict": "BUY", "ret_5d": 3.3}])
+    c = MS.call_ledgers(main, lab)
+    assert c["start"] == "2026-12-14" and "ew_ret_5d" not in lab.columns
+    m, lb = (MS.call_months(c[k]) for k in ("main", "lab"))
+    assert m["2026-12"] == lb["2026-12"] == {"gap": pytest.approx(2.0), "days": 1}   # 1 Dec is left out
+    assert m["2026-11"]["gap"] == pytest.approx(1.0)                                 # earlier months stay whole
+    kinds = {r["name"]: r["kind"] for r in MS.scoreboard(c, DAILY)["rows"]}
+    assert kinds == {"Main score": MS.CALLS, "Lab score": MS.CALLS, "Steady climbers": MS.ACCOUNT}

@@ -1,12 +1,15 @@
 """analysis/method_scoreboard.py — the simple live scoreboard at the top of Verdict Calibration.
 
-One row per way of picking stocks (Main score, Lab score, Steady climbers), one cell per month: how many
-rupees it ended ahead of (+) or behind (-) the average stock for every ₹100, after charges, before tax.
-The sign, the colour and the words always say the same thing. Under it, the stocks behind each result.
+One row per way of picking stocks, one cell per month: how many rupees it ended ahead of (+) or behind (-)
+the average stock for every ₹100, after charges, before tax. The sign, the colour and the words always say
+the same thing. Under it, the stocks behind each result.
 
 Live records only, never replays:
-  * Main score  = the ledger's BUY calls, each held 5 sessions, in the month the call was made.
-  * Lab accounts = the change of the account's own value over the month (analysis/lab/book_stats rows).
+  * Main score and Lab score = each app's own BUY calls, every one held 5 sessions, in the month the call was
+    made. Same measure, same charges, same average stock, and in the month Lab started both count from Lab's
+    first day, so the two can be compared.
+  * Steady climbers has no logged calls, only a Lab account, so it shows the change of the account's value over
+    the month (analysis/lab/book_stats rows). That is a different measure: "kind" keeps it apart on the page.
 Pure: no Streamlit, no I/O.
 """
 from __future__ import annotations
@@ -19,13 +22,29 @@ from analysis.app_scorecard import ROUND_TRIP_PCT, _buys, _f
 from analysis.lab.books import CAPITAL
 
 MIN_DAYS = 5        # a month with fewer days of results is marked "few days"
-MAIN = "main_calls"
-# key, name, plain words, lab book key (None = the ledger's BUY calls)
+CALLS, ACCOUNT = "calls", "account"
+# key, name, plain words, kind, lab book key (accounts only)
 METHODS = (
-    (MAIN, "Main score", "Main app's BUY calls, each held 1 week", None),
-    ("lab_main", "Lab score", "Lab's main practice account", "main"),
-    ("lab_steady", "Steady climbers", "Lab account: price rose smoothly for 6 months", "steady"),
+    ("main", "Main score", "Main app's BUY calls, each held 1 week", CALLS, None),
+    ("lab", "Lab score", "Lab app's BUY calls, each held 1 week", CALLS, None),
+    ("lab_steady", "Steady climbers", "Lab account: price rose smoothly for 6 months", ACCOUNT, "steady"),
 )
+
+
+def call_ledgers(main: Optional[pd.DataFrame], lab: Optional[pd.DataFrame]) -> Dict[str, Any]:
+    """{"main", "lab", "start"}: both apps' calls ready to compare. The lab stores no average-stock result, so
+    its calls get the main app's figure for the same day. "start" = Lab's first graded day (None before it)."""
+    main = main if main is not None else pd.DataFrame()
+    lab = lab.copy() if lab is not None else pd.DataFrame()
+    if not lab.empty and {"logged_date", "ew_ret_5d"} <= set(main.columns):
+        ew = main.assign(d=main["logged_date"].astype(str).str[:10]).groupby("d")["ew_ret_5d"].first()
+        lab["ew_ret_5d"] = lab["logged_date"].astype(str).str[:10].map(ew)
+    g = _graded_buys(lab)
+    start = str(g["day"].min()) if len(g) else None
+    if start and not main.empty:
+        day = main["logged_date"].astype(str).str[:10]
+        main = main[(day.str[:7] != start[:7]) | (day >= start)]
+    return {"main": main, "lab": lab, "start": start}
 
 
 def _graded_buys(ledger: Optional[pd.DataFrame]) -> pd.DataFrame:
@@ -40,8 +59,8 @@ def _graded_buys(ledger: Optional[pd.DataFrame]) -> pd.DataFrame:
     return out.dropna(subset=["net", "gap"])
 
 
-def main_months(ledger: Optional[pd.DataFrame]) -> Dict[str, Dict[str, Any]]:
-    """{"YYYY-MM": {"gap", "days"}} for the Main app's BUY calls."""
+def call_months(ledger: Optional[pd.DataFrame]) -> Dict[str, Dict[str, Any]]:
+    """{"YYYY-MM": {"gap", "days"}} for one app's BUY calls."""
     return {m: {"gap": float(g["gap"].mean()), "days": int(g["day"].nunique())}
             for m, g in _graded_buys(ledger).groupby("month")}
 
@@ -68,11 +87,11 @@ def book_months(daily: Optional[dict], book: str) -> Dict[str, Dict[str, Any]]:
     return out
 
 
-def scoreboard(ledger: Optional[pd.DataFrame], daily: Optional[dict], n_months: int = 6) -> Dict[str, Any]:
-    """{"months": [oldest .. newest], "rows": [{"key", "name", "about", "cells": {month: {...}}}]}"""
-    rows = [{"key": k, "name": name, "about": about,
-             "cells": main_months(ledger) if book is None else book_months(daily, book)}
-            for k, name, about, book in METHODS]
+def scoreboard(calls: Dict[str, Any], daily: Optional[dict], n_months: int = 6) -> Dict[str, Any]:
+    """{"months": [oldest .. newest], "rows": [{"key", "name", "about", "kind", "cells": {month: {...}}}]}"""
+    rows = [{"key": k, "name": name, "about": about, "kind": kind,
+             "cells": call_months(calls[k]) if kind == CALLS else book_months(daily, book)}
+            for k, name, about, kind, book in METHODS]
     have = sorted({m for r in rows for m in r["cells"]})
     return {"months": have[-n_months:], "rows": rows}
 
@@ -95,7 +114,7 @@ def _split(items: List[Dict[str, Any]], top: int) -> Dict[str, Any]:
     return {"n": len(items), "n_up": len(up), "n_down": len(down), "up": up[:top], "down": down[::-1][:top]}
 
 
-def main_stocks(ledger: Optional[pd.DataFrame], month: str, top: int = 3) -> Dict[str, Any]:
+def call_stocks(ledger: Optional[pd.DataFrame], month: str, top: int = 3) -> Dict[str, Any]:
     """The month's best and worst BUY calls. A stock called on several days counts once, at its average."""
     g = _graded_buys(ledger)
     g = g[g["month"] == month]

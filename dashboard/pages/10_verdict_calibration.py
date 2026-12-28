@@ -249,7 +249,8 @@ def _render_method_scoreboard() -> None:
     from dashboard.shared.tokens import rgba as _rgba
 
     daily = _store.lab_kv_get(_bs.DAILY_KEY, None, user_id="_system") or {}
-    board = _ms.scoreboard(_ledger_all, daily)
+    calls = _ms.call_ledgers(_ledger_all, _store.lab_calls())
+    board = _ms.scoreboard(calls, daily)
     months = board["months"]
     if not months:
         return
@@ -264,6 +265,10 @@ def _render_method_scoreboard() -> None:
                    f'{_mon(m)}</th>' for m in months)
     body = ""
     for r in board["rows"]:
+        if r["kind"] == _ms.ACCOUNT:
+            body += (f'<tr><td colspan="{len(months)}" style="border:0;padding:20px 0 0;font-size:13px">'
+                     '<b>Measured differently.</b> This row is a practice account\'s value over the whole month, '
+                     'not single calls held 1 week. Don\'t compare it with the two rows above.</td></tr>')
         tds = ""
         for m in months:
             c = r["cells"].get(m)
@@ -288,8 +293,8 @@ def _render_method_scoreboard() -> None:
     prices = {x["ticker"]: float(x["price"]) for x in scan.get("rows") or [] if x.get("price")}
     strategy = {b.key: b.strategy for b in _books}
     out = ""
-    for key, name, _about, book in _ms.METHODS:
-        s = (_ms.main_stocks(_ledger_all, month) if book is None
+    for key, name, _about, kind, book in _ms.METHODS:
+        s = (_ms.call_stocks(calls[key], month) if kind == _ms.CALLS
              else _ms.book_stocks(_bs.results(_store.lab_trades(strategy[book]), prices), month))
         if not s["n"]:
             line = "no stocks with a result this month"
@@ -299,10 +304,12 @@ def _render_method_scoreboard() -> None:
                     f'<br><span style="color:var(--bear)">Worst:</span> {w["down"]}')
         out += f'<div style="margin:0 0 12px"><b>{name}</b> · {line}</div>'
     st.markdown(out, unsafe_allow_html=True)
-    st.caption("After about 0.3% charges, before tax. Main score: how each stock moved in the week after the call. "
-               "Lab accounts: how each stock did from the day it was bought until it was sold, or until the last "
-               "scan if still held. Main and Lab are measured differently, so compare each with the average stock "
-               "rather than with each other. One month is mostly luck.")
+    since = calls["start"]
+    both = (f" In {pd.Timestamp(since):%B} both count from {pd.Timestamp(since).day} {pd.Timestamp(since):%B}, "
+            "Lab's first day with results." if since and since[:7] in months else "")
+    st.caption("After about 0.3% charges, before tax. Main and Lab are measured the same way: how each stock moved "
+               f"in the week after the BUY call.{both} Steady climbers: how each stock did from the day it was bought "
+               "until it was sold, or until the last scan if still held. One month is mostly luck.")
 
 
 try:

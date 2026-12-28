@@ -154,19 +154,26 @@ def test_simple_scoreboard_shows_live_months_and_stock_names(offline, monkeypatc
         "2026-08-31": {"books": {"main": CAPITAL * 1.02, "steady": CAPITAL * 0.97}, "avg_stock": 98.0}},
         user_id="_system")
     trade_store.kv_set("lab_scan_latest", {"rows": [{"ticker": "WINX.NS", "price": 110.0}]}, user_id="_system")
-    main_book = next(b for b in BOOKS if b.key == "main")
+    steady_book = next(b for b in BOOKS if b.key == "steady")
     trade_store.ensure_schema()
     with sqlite3.connect(trade_store._SQLITE_PATH) as con:
         con.execute("INSERT INTO trades (account, ticker, strategy, price, quantity, timestamp) "
                     "VALUES (?, 'WINX.NS', ?, 100, 1000, '2026-08-17T09:15:00')",
-                    (main_book.account, main_book.strategy))
+                    (steady_book.account, steady_book.strategy))
+    vl.ensure_schema()
+    with sqlite3.connect(trade_store._SQLITE_PATH) as con:
+        cur = con.execute("INSERT INTO verdict_log (logged_at, logged_date, ticker, verdict, source) VALUES "
+                          "('2026-08-11T16:00', '2026-08-11', 'LABX.NS', 'BUY', 'lab_top_picks')")
+        con.execute("INSERT INTO verdict_forward_returns (verdict_log_id, ret_5d) VALUES (?, 9.0)",
+                    (cur.lastrowid,))                        # 9.0 - 0.3 charges - 4.7 = 4 ahead
     monkeypatch.setattr(trade_store, "_SQLITE_PATH", main_path)
-    assert len(trade_store.lab_trades(main_book.strategy)) == 1
-    assert trade_store.lab_trades("nothing").empty
+    assert len(trade_store.lab_trades(steady_book.strategy)) == 1
+    assert trade_store.lab_trades("nothing").empty and len(trade_store.lab_calls()) == 1
 
     at = AppTest.from_file(_PAGE, default_timeout=120).run()
     assert not at.exception, at.exception
     text = " ".join(str(m.value) for m in at.markdown)
     assert "Did it beat the average stock?" in text
     assert "−₹3" in text and "+₹4" in text and "−₹1" in text   # Main, Lab, Steady climbers
+    assert "Measured differently" in text and "LABX" in text
     assert "WINX" in text and "10 up" not in text

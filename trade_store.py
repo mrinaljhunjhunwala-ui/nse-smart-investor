@@ -633,15 +633,14 @@ def lab_kv_get(key: str, default: Any = None, user_id: str = "default") -> Any:
         return default
 
 
-def lab_trades(strategy: str) -> pd.DataFrame:
-    """One lab book's trades from the lab app's storage, without switching this process to it.
-    Read-only; an empty frame when the lab has none or on any failure."""
+def _lab_read(sql: str, params: tuple) -> pd.DataFrame:
+    """Read-only SELECT on the lab app's storage, without switching this process to it. Write table names as
+    ``{lab}name`` and placeholders as ``?``. An empty frame when the lab has none or on any failure."""
     try:
         if _is_pg():
             with _get_conn() as conn:
                 try:
-                    return read_sql_df("SELECT * FROM lab.trades WHERE strategy=%s ORDER BY id", conn,
-                                       params=(strategy,))
+                    return read_sql_df(sql.format(lab="lab.").replace("?", "%s"), conn, params=params)
                 finally:
                     conn.rollback()   # leave no open transaction on the pooled connection
         import sqlite3
@@ -651,12 +650,24 @@ def lab_trades(strategy: str) -> pd.DataFrame:
             return pd.DataFrame()
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
-            return read_sql_df("SELECT * FROM trades WHERE strategy=? ORDER BY id", conn, params=(strategy,))
+            return read_sql_df(sql.format(lab=""), conn, params=params)
         finally:
             conn.close()
     except Exception as e:
-        _log.debug("lab_trades(%r) failed: %s", strategy, e)
+        _log.debug("lab read failed: %s", e)
         return pd.DataFrame()
+
+
+def lab_trades(strategy: str) -> pd.DataFrame:
+    """One lab book's trades. Read-only."""
+    return _lab_read("SELECT * FROM {lab}trades WHERE strategy=? ORDER BY id", (strategy,))
+
+
+def lab_calls(source: str = "lab_top_picks") -> pd.DataFrame:
+    """The lab app's own logged calls with their 5-session result. Read-only."""
+    return _lab_read("SELECT v.logged_date, v.ticker, v.source, v.verdict, r.ret_5d FROM {lab}verdict_log v "
+                     "LEFT JOIN {lab}verdict_forward_returns r ON r.verdict_log_id = v.id "
+                     "WHERE v.source=? ORDER BY v.logged_at DESC", (source,))
 
 
 def kv_set(key: str, value: Any, user_id: str = "default", compact: bool = False) -> bool:
