@@ -87,14 +87,25 @@ def check_filings(state: dict, today: str, now: Optional[_dt.datetime] = None) -
     try:
         from alerts.catalyst_alerts import _holidays, _now, previous_session_close
         from alerts.check_alerts import _h, _mark_fired, dispatch
-        from data.nse_announcements import fetch_announcements
+        from data.nse_announcements import announcements_failed, fetch_announcements
         n = _now(now)
         mine = my_symbols()
         if not mine:
             print("[filings] no holdings or watchlist found — nothing to check")
             return 0
         since = previous_session_close(n - _dt.timedelta(minutes=1), _holidays())
-        new = select_new(fetch_announcements(since, n), mine, state, today)
+        found = fetch_announcements(since, n)
+        if not found and announcements_failed():
+            print("[filings] no source answered: filings not checked")
+            if state.get("filings_unchecked") == today:
+                return 0
+            if dispatch("📄 <b>Couldn't check filings</b>\nNone of NSE or BSE answered at "
+                        f"{n:%H:%M} IST. This is not the same as no new filings.",
+                        subject="Filings not checked — NSE Smart Investor"):
+                _mark_fired(state, "filings_unchecked", today)
+                return 1
+            return 0
+        new = select_new(found, mine, state, today)
         if not new:
             print(f"[filings] no new filings for {len(mine)} stocks since {since:%d %b %H:%M}")
             return 0

@@ -10,6 +10,7 @@ Tier hierarchy (fastest → most reliable fallback):
            get_live_prices_batch() uses get_batch_quotes() (up to 50 symbols per HTTP
            call) so the entire portfolio/scanner resolves in 1–2 network round-trips
            instead of N parallel single-symbol calls that trip the rate limiter.
+  NSE:    NSE's own service (data/nse_mcp.py), 1-3 min behind; the backup after Upstox.
   Tier 1: Yahoo Finance JSON API — direct HTTP, no library, works from cloud IPs.
            Returns regularMarketPrice which is live during market hours but can be
            15-min delayed outside them or when Yahoo throttles cloud IPs.
@@ -270,6 +271,41 @@ def _stooq_eod_price(ticker_ns: str) -> Optional[dict]:
     except Exception as e:
         _log.debug("Stooq EOD price failed for %s: %s", ticker_ns, e)
         return None
+
+
+# ─── Is a quote recent enough to close a trade on? ──────────────────────────
+
+CLOSE_MAX_AGE_S = 300
+
+
+def recent_enough(q: Optional[dict], max_age_s: float = CLOSE_MAX_AGE_S, now=None) -> bool:
+    """False for no quote, an end-of-day one, or one whose own time is more than
+    max_age_s old (or unreadable). Tiers that carry no quote time count as recent."""
+    if not q or q.get("eod"):
+        return False
+    if not q.get("as_of"):
+        return True
+    try:
+        import datetime as _dt
+        ist = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
+        seen = _dt.datetime.fromisoformat(str(q["as_of"]).replace("Z", "+00:00"))
+        if seen.tzinfo is None:
+            seen = seen.replace(tzinfo=ist)
+        return ((now or _dt.datetime.now(ist)) - seen).total_seconds() <= max_age_s
+    except (TypeError, ValueError):
+        return False
+
+
+def feed_status() -> str:
+    """One line saying which live price sources answer right now (one quote asked of each)."""
+    from data import nse_mcp
+    if _upstox_quotes(["RELIANCE.NS"]).get("RELIANCE.NS"):
+        up = "working"
+    else:
+        from data import upstox_fetcher
+        up = "not answering" if upstox_fetcher.is_configured() else "no key set up"
+    nse = "working" if nse_mcp.get_quote("RELIANCE") else "not answering"
+    return f"Live price check: Upstox {up} · NSE backup {nse}"
 
 
 # ─── Internal: build a normalised quote dict ─────────────────────────────────
@@ -544,6 +580,12 @@ def get_live_quote(symbol: str) -> Optional[dict]:
     except Exception as e:
         _log.debug("Angel One live quote failed for %s: %s", clean_ns, e)
 
+    # NSE's own service: the backup after Upstox (and Angel, when it answers).
+    from data import nse_mcp
+    q = nse_mcp.get_quote(symbol)
+    if _usable(q):
+        return q
+
     # Tiers 1–3: fallbacks
     for fetch_fn, arg in [
         (_yahoo_json_quote, clean_ns),
@@ -645,6 +687,17 @@ def get_live_prices_batch(
                 )
     except Exception as e:
         _log.debug("live_prices_batch: Angel One batch failed: %s — falling back per-symbol", e)
+
+    # ── NSE's own service: the backup before Yahoo ──────────────────────────
+    if remaining:
+        from data import nse_mcp
+        _started = time.monotonic()
+        _nse = nse_mcp.get_batch_quotes(
+            remaining, max_wait_s=60.0 if max_wait_seconds is None else max_wait_seconds)
+        results.update(_nse)
+        remaining = [s for s in remaining if s not in _nse]
+        if max_wait_seconds is not None:
+            max_wait_seconds = max(1.0, max_wait_seconds - (time.monotonic() - _started))
 
     # ── Tiers 1–3: per-symbol fallback for anything Angel One missed ─────────
     if not remaining:

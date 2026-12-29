@@ -707,6 +707,8 @@ if time.time() - float(st.session_state.get(_rc_key, 0) or 0) > 600:
 trades = load_trades_by_account(_pt_acct_now)
 
 from trading import limit_orders as _lim  # noqa: E402
+from trading.limit_orders import market_open as _lim_open, now_ist as _lim_now  # noqa: E402
+from utils.live_price import recent_enough  # noqa: E402
 from trading.watchlist_at_open import fill_day_of as _fill_day_of, pending_orders as _pending_orders  # noqa: E402
 
 if time.time() - float(st.session_state.get("pt_limits_at", 0) or 0) > 60:
@@ -889,6 +891,8 @@ else:
             _lp   = _open_lp.get(_tk, {})
             # An end-of-day quote (suspended stock: days-old price) is not live.
             _has_live = bool(_lp.get("price")) and not _lp.get("eod")
+            if _has_live and _lim_open(_lim_now()) and not recent_enough(_lp):
+                _has_live = False   # in market hours, never close on an old price
             # No live price: P&L shows flat at entry, but no badge or close button uses it.
             _cur  = float(_lp["price"]) if _has_live else _ep
             _prv  = _lp.get("prev",  _cur) if _has_live else _cur

@@ -522,8 +522,11 @@ def check_paper_targets(state: dict, today: str) -> int:
         return (f"✂️ <b>{_h(sym.replace('.NS', ''))}</b>  had a share split or bonus: more shares at a lower "
                 "price, same money. The paper trade was updated.")
     lines = [_split_line(s) for s in dict.fromkeys(split)]
+    from utils.live_price import recent_enough
     for r in recs:
         q = quotes.get(str(r["ticker"])) or {}
+        if not recent_enough(q):
+            continue   # never close (or warn) on an old price; the next run tries again
         # The day's high only counts for trades opened before today: a high made
         # before a same-day entry was never reachable by that trade.
         _hi = q.get("high") if str(r.get("timestamp") or "")[:10] < today else None
@@ -2597,14 +2600,68 @@ def check_relay_heartbeat(state: dict, today: str, now: datetime.datetime | None
         at = ts.astimezone(_IST)
         when = at.strftime("%H:%M") if at.date() == now.date() else at.strftime("%H:%M on %d %b")
         err = str(hb.get("last_error") or "").strip()
-        msg = (f"⚠️ <b>Live price relay stopped at {when}</b> — prices fall back to Yahoo "
-               "(can lag ~15 min)." + (f"\nLast error: {_h(err[:120])}" if err else ""))
+        msg = (f"⚠️ <b>Live price relay stopped at {when}</b> — prices come from the other "
+               "sources (Upstox, NSE or Yahoo)." + (f"\nLast error: {_h(err[:120])}" if err else ""))
         if send_telegram(msg, model=True):
             _mark_fired(state, key, today)
             return 1
     except Exception as e:                                  # noqa: BLE001
         print(f"[relay] heartbeat check failed: {type(e).__name__}: {e}")
     return 0
+
+
+_UPSTOX_WARN_DAYS = 14
+
+
+def _upstox_expiry(token: str) -> datetime.date | None:
+    """The day the Upstox key stops working, read from the key itself; None when unreadable."""
+    try:
+        import base64
+        part = token.split(".")[1]
+        exp = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["exp"]
+        return datetime.datetime.fromtimestamp(float(exp), _IST).date()
+    except Exception:                                       # noqa: BLE001
+        return None
+
+
+def check_upstox(state: dict, today: str, market_open: bool | None = None) -> int:
+    """Telegram, once a day: Upstox gave no price on two runs in a row, or its key is within
+    two weeks of running out. Never raises; says nothing where no key is set up."""
+    try:
+        if not (market_open if market_open is not None else _is_market_hours()):
+            return 0
+        from data import upstox_fetcher as up
+        if not up.is_configured():
+            return 0
+        sent = 0
+        end = _upstox_expiry(up._token())
+        left = (end - datetime.date.fromisoformat(today)).days if end else None
+        if left is not None and left <= _UPSTOX_WARN_DAYS and not _already_fired(state, "upstox_expiry", today):
+            if send_telegram(f"🔑 <b>Your Upstox price key runs out on {end:%d %b %Y}</b>\n"
+                             "Make a new Analytics Token in Upstox (Developer Apps) before then."):
+                _mark_fired(state, "upstox_expiry", today)
+                sent += 1
+        if up.get_batch_quotes(["RELIANCE.NS"]):
+            state.pop("upstox_down", None)
+            return sent
+        if state.get("upstox_down") != today:   # first miss: wait for the next run
+            state["upstox_down"] = today
+            return sent
+        if _already_fired(state, "upstox_stopped", today):
+            return sent
+        from data import nse_mcp
+        backup = "NSE (1-3 min behind)" if nse_mcp.get_quote("RELIANCE") else "Yahoo (can be 15 min behind)"
+        why = str(up.last_error().get("reason") or "").strip()
+        if send_telegram(f"⚠️ <b>Upstox live prices stopped</b> · {_now_hm()}\n"
+                         f"Prices now come from {backup}."
+                         + (f"\nReason: {_h(why[:120])}" if why else "")
+                         + ("\nIf it says 401 or 403, the key needs renewing." if why else "")):
+            _mark_fired(state, "upstox_stopped", today)
+            sent += 1
+        return sent
+    except Exception as e:                                  # noqa: BLE001
+        print(f"[upstox] check failed: {type(e).__name__}: {e}")
+        return 0
 
 
 def _parse_mode(argv: list[str]) -> str:
@@ -2722,6 +2779,7 @@ def main() -> int:
             "paper":     check_paper_targets(state, today),
             "rebuy":     check_rebuy_watch(state, today),
             "relay":     check_relay_heartbeat(state, today),
+            "upstox":    check_upstox(state, today),
         }
         print("[main] per-check: " + ", ".join(f"{k}={v}" for k, v in _counts.items()))
         total += sum(_counts.values())

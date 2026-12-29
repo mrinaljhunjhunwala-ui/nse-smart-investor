@@ -67,6 +67,10 @@ watch.update({r["ticker"]: "this week's pick" for r in week if r["ticker"] not i
 red = [(t, why, b[1]) for t, why in watch.items()
        if (b := hints.news_badge(news, t, today)) and b[0] == "🔴"]
 
+from utils.live_price import feed_status  # noqa: E402
+
+st.caption(st.cache_data(ttl=600, show_spinner=False)(feed_status)())
+
 ui.strip([("Main account", ui.signed(main["since_pct"]),
            f"since {c.short_day(main['since'], 'it started')}, after charges"),
           ("Average stock", ui.signed(main["avg_stock_since_pct"]), "same days, Nifty 500"),
