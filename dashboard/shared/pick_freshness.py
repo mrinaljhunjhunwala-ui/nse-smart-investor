@@ -141,12 +141,19 @@ def compose_finalverdict_for_card(pick: Dict[str, Any],
             from analysis.verdict_ledger import log_verdict as _vl_log
             _t = pick.get("ticker") or pick.get("symbol")
             _px = pick.get("entry") or pick.get("price") or pick.get("close")
+            _logged = fv
+            if pick.get("tier") == "watch" and fv.verdict in ("BUY", "STRONG BUY"):
+                # The card says "watch, not a buy", so the record must too (owner, 29 Dec 2026). Its own
+                # source, so a stock that clears the bar later the same day is still logged as a BUY.
+                import dataclasses
+                _logged = dataclasses.replace(fv, verdict="WATCH")
+                log_source = "shadow_watch"
             if _t:
                 _t = str(_t).upper()
                 if not _t.endswith(".NS") and not _t.endswith(".BO"):
                     _t = _t + ".NS"
                 _score = pick.get("score")
-                _vl_log(ticker=_t, final_verdict=fv,
+                _vl_log(ticker=_t, final_verdict=_logged,
                         entry_price=(float(_px) if _px else None),
                         composite_score=(float(_score) if _score is not None else None),
                         sub_scores=pick,

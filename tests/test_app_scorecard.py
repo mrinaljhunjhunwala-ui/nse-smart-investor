@@ -45,7 +45,7 @@ def test_watchlist_rows_by_bucket():
 
 
 def test_paper_trades_booked_and_real_fill_note():
-    levels = {"2026-12-01": 100.0, "2026-12-10": 102.0}
+    levels = {"2026-11-30": 100.0, "2026-12-01": 101.0, "2026-12-10": 102.0}   # counted from 30 Nov
     trades = pd.DataFrame([
         {"status": "CLOSED", "action": "BUY", "price": 100.0, "exit_price": 92.0, "timestamp": "2026-12-01 10:00",
          "exit_time": "2026-12-10 15:00", "exit_reason": "Stop; actual fill was ₹90.00"},

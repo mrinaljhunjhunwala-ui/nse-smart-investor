@@ -378,17 +378,13 @@ def _render_app_scorecard() -> None:
                "graded period of each call. Paper trades: closed in the last 7 / 30 days / ever. Lab books "
                "and portfolios: change over the last 5 / 20 recorded days / since tracking began. "
                "'About level' = within 0.5 points of the average stock. Real portfolios are tracked daily "
-               "from 21 Dec 2026, so they read 'Too early' for a while.")
+               "from 21 Dec 2026, so they read 'Too early' for a while. Corrected 29 Dec 2026: Top Picks "
+               "shown as 'watch' no longer count as BUY calls, and My Account trades are compared with the "
+               "average stock from the evening before the purchase, as in the Lab.")
     with st.expander("Full numbers"):
         for _k, _lab in _as.WINDOWS:
             st.markdown(f"**{_lab}**")
             st.dataframe(_as.detail(rows, _k), hide_index=True, use_container_width=True)
-    with st.expander("Two record fixes waiting for your OK: before and after"):
-        for _r in _as.before_after(_ledger_all, paper, levels, _dt.date.today()):
-            st.markdown(f"**{_r['Figure']}:** now {_r['Now']}, after {_r['After']}")
-        st.caption("Rupees ahead (+) or behind (-) for every ₹100, after charges. Nothing is changed yet. First: Top "
-                   "Picks marked 'watch' since 17 Dec would no longer count as BUY calls. Second: the average stock "
-                   "would be counted from the evening before a trade was bought, as the Lab does.")
 
 
 try:
@@ -584,6 +580,7 @@ _SOURCE_LABELS = {
     "analyze_page": "Analyze Stock",
     "tomorrow_watchlist": "Tomorrow's Watchlist",
     "shadow_auto": "Shadow trades (auto)",
+    "shadow_watch": "Top Picks shown as watch (not a buy)",
 }
 _by_source = _ledger.groupby("source").size().to_dict()
 _src_choice = st.selectbox(
