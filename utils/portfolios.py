@@ -38,6 +38,12 @@ def _store():
     return store
 
 
+def _strict():
+    """trade_store's read that raises on failure; the live app may still run a trade_store without it."""
+    from utils import kv
+    return getattr(_store(), "kv_get_strict", None) or kv.read_strict
+
+
 def base(t) -> str:
     return str(t or "").upper().replace(".NS", "").replace(".BO", "").strip()
 
@@ -46,7 +52,7 @@ def load(strict: bool = False) -> Dict[str, List[dict]]:
     """Every portfolio by name. Unreadable: empty lists, or raises when `strict` (anything that
     edits and saves the rows must be strict, or a database hiccup reads as "no holdings")."""
     try:
-        get = _store().kv_get_strict if strict else _store().kv_get
+        get = _strict() if strict else _store().kv_get
         raw = get(KEY, None)
         out = {k: list(v) for k, v in raw.items() if isinstance(v, list)} if isinstance(raw, dict) else {}
         _renamed(out)
@@ -67,10 +73,10 @@ def save(name: str, rows: List[dict]) -> bool:
     """Replace one portfolio's rows; the others are re-read and kept as they are.
     Raises, saving nothing, when that read fails: the others would be wiped."""
     store = _store()
-    raw = store.kv_get_strict(KEY, None)
+    raw = _strict()(KEY, None)
     cur = _renamed(dict(raw)) if isinstance(raw, dict) else {}
     if BROKER not in cur and name != BROKER:              # migrate the old list before writing
-        legacy = store.kv_get_strict(LEGACY_KEY, None)
+        legacy = _strict()(LEGACY_KEY, None)
         if isinstance(legacy, list):
             cur[BROKER] = legacy
     cur[name] = list(rows)

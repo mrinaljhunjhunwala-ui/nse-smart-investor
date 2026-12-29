@@ -24,6 +24,7 @@ import trade_store
 from analysis import verdict_ledger as vl
 from analysis.final_verdict import combine
 from data import nse_delivery
+from utils import kv
 
 pytestmark = pytest.mark.real_postgres
 
@@ -161,6 +162,26 @@ def test_concurrent_split_is_applied_once():
     finally:
         _exec("DELETE FROM trades WHERE id=?", (tid,))
         _exec("DELETE FROM user_kv WHERE k IN (?,?)", (f"splits_applied:{tid}", trade_store.levels_key(tid)))
+
+
+# ── two writers changing one list (orders for the next open) ─────────────────
+
+def test_concurrent_kv_updates_all_survive():
+    key, barrier = f"upd_{_sym('K')}", threading.Barrier(6)
+
+    def _worker(i):
+        barrier.wait()
+        kv.update(key, lambda now: [*(now or []), i], user_id="_system")
+
+    threads = [threading.Thread(target=_worker, args=(i,)) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    try:
+        assert sorted(trade_store.kv_get(key, user_id="_system")) == list(range(6))
+    finally:
+        _exec("DELETE FROM user_kv WHERE k=?", (key,))
 
 
 # ── calibration on Postgres dtypes (NULL NIFTY → object dtype on pandas 2) ───

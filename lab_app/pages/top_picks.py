@@ -108,8 +108,9 @@ with tab_cards:
 st.caption(ui.DISCLAIMER)
 # Record the shown calls in the lab ledger once per session (deduped per day anyway).
 if not st.session_state.get("_lab_logged"):
-    st.session_state["_lab_logged"] = True
     try:
-        c.log_lab_calls(picks)
+        if c.prices_are_final(scan):
+            st.session_state["_lab_logged"] = True
+            c.log_lab_calls(picks)
     except Exception:
         pass

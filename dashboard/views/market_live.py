@@ -22,6 +22,21 @@ def _eod_tag(q: dict) -> str:
     return f" · last traded {day}" if day else " · not live"
 
 
+def mover_picker(pool, everyone):
+    """The "Drill into a mover" box: the chosen ticker, or None. The options are tickers, and the choice stays
+    in the list when prices move, so a refresh does not reset it. pool: today's top movers; everyone: all
+    priced stocks (ticker, chg_pct)."""
+    import streamlit as st
+    now = st.session_state.get("ml_drill_sel")
+    chg = everyone.drop_duplicates("ticker").set_index("ticker")["chg_pct"]
+    opts = list(dict.fromkeys(pool["ticker"]))
+    if now in chg.index and now not in opts:
+        opts.append(now)
+    st.session_state["ml_drill_sel"] = now if now in opts else None   # new labels would drop the choice
+    return st.selectbox("🔍 Drill into a mover", [None, *opts], key="ml_drill_sel", format_func=lambda t: (
+        "— pick a stock —" if t is None else f"{t.replace('.NS', '')}  ({chg[t]:+.2f}%)"))
+
+
 def render() -> None:
     """Render the Live Ticker view (body moved verbatim from its old page)."""
     import os
@@ -446,15 +461,9 @@ def render() -> None:
 
         # ── Drill into any mover (one panel, no nested-expander clutter) ───────
         _drill_pool = pd.concat([top5, bot5]).drop_duplicates(subset=["ticker"])
-        _drill_opts = ["— pick a stock —"] + [
-            f"{r['ticker'].replace('.NS','')}  ({r['chg_pct']:+.2f}%)"
-            for _, r in _drill_pool.iterrows()
-        ]
-        _drill_sel = st.selectbox("🔍 Drill into a mover", _drill_opts, key="ml_drill_sel")
-        if _drill_sel != "— pick a stock —":
-            _dt_label = _drill_sel.split("  (")[0].strip()
-            _dt_full  = _dt_label if _dt_label.endswith(".NS") else _dt_label + ".NS"
-            _drow = _drill_pool[_drill_pool["ticker"].str.replace(".NS", "") == _dt_label]
+        _dt_full = mover_picker(_drill_pool, _priced)
+        if _dt_full:
+            _drow = _priced[_priced["ticker"] == _dt_full]
             if not _drow.empty:
                 _dr = _drow.iloc[0]
                 _dchg = _dr["chg_pct"]
@@ -485,7 +494,7 @@ def render() -> None:
                 if _dc.button("＋ Watchlist", key=f"ml_wl_{_dt_full}", width="stretch"):
                     if _dt_full not in st.session_state.get("watchlist", []):
                         st.session_state.setdefault("watchlist", []).append(_dt_full)
-                    st.toast(f"{_dt_label} added to watchlist ✓")
+                    st.toast(f"{_dt_full.replace('.NS', '')} added to watchlist ✓")
 
         # ── Full NSE snapshot table ────────────────────────────────────────────
         with st.expander(f"📋 Full NSE Snapshot ({len(snap)} stocks)", expanded=False):

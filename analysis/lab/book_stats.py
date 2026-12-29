@@ -22,15 +22,18 @@ GOAL_MONTH_PCT = 30.0
 _MAX_DAY_MOVE = 0.5   # a ±50% day is a split or a bad print, not a market move
 
 
-def results(trades: pd.DataFrame, prices: dict | None = None) -> pd.DataFrame:
+def results(trades: pd.DataFrame, prices: dict | None = None, as_of: str | None = None) -> pd.DataFrame:
     """Trades with gross / charges / tax / net / net_pct. Closed: at the exit price; open: as if
-    sold at prices[ticker] (no price: at entry). Empty frame in, empty frame out."""
+    sold at prices[ticker] (no price, or bought after as_of, the day of those prices: at entry).
+    Empty frame in, empty frame out."""
     if trades is None or trades.empty:
         return pd.DataFrame(columns=["gross", "charges", "tax", "net", "net_pct"])
     prices = prices or {}
 
     def one(t):
-        out = t["exit_price"] if t["status"] == "CLOSED" else prices.get(t["ticker"], t["price"])
+        newer = as_of and str(t["timestamp"])[:10] > str(as_of)[:10]
+        out = (t["exit_price"] if t["status"] == "CLOSED" else
+               t["price"] if newer else prices.get(t["ticker"], t["price"]))
         return pd.Series(costs.trade_result(float(t["price"]), float(out), int(t["quantity"])))
     return pd.concat([trades.reset_index(drop=True), trades.apply(one, axis=1).reset_index(drop=True)], axis=1)
 
@@ -74,10 +77,11 @@ def _on_or_before(daily: dict, d: str, pick):
     return _before(daily, d + "~", pick)   # "~" sorts after any date suffix
 
 
-def summary(book_key: str, trades: pd.DataFrame, prices: dict, daily: dict, today: _dt.date) -> dict:
+def summary(book_key: str, trades: pd.DataFrame, prices: dict, daily: dict, today: _dt.date,
+            as_of: str | None = None) -> dict:
     """One leaderboard row (numbers; the page formats them). Percent values are in %."""
     daily = daily or {}
-    r = results(trades, prices)
+    r = results(trades, prices, as_of)
     closed = r[r["status"] == "CLOSED"] if len(r) else r
     eq = CAPITAL + (float(r["net"].sum()) if len(r) else 0.0)
     month0 = today.replace(day=1).isoformat()

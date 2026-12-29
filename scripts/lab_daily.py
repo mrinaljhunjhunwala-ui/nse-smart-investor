@@ -58,6 +58,7 @@ WATCH_SOURCE = "lab_tomorrow_watchlist"
 _BUY = B.BUYS
 
 
+CHECKED_KEY = "lab_book_checked:"   # + book key: {trade id: last day its stop and exits were checked}
 SELLS_KEY = "lab_book_sells:"   # + book key: {"date", "sell": {ticker: why}} for the next open
 
 
@@ -161,7 +162,7 @@ def atr14(bars) -> Optional[float]:
 
 
 def _book_open(store, book) -> list:
-    """This book's open auto trades as dicts (hand-made lab trades are left alone)."""
+    """This book's open trades as dicts."""
     df = store.fetch_open(book.account)
     if df is None or df.empty or "strategy" not in df.columns:
         return []
@@ -221,13 +222,62 @@ def _repick_sells(book, today, bars, store) -> int:
     return n
 
 
-def _manage_book(book, today, scores, bars, store, week_end_: bool = True, members: Optional[set] = None) -> dict:
+def _sessions_to_check(store, trade: dict, bars, last: Optional[str], today: _dt.date) -> list:
+    """The days with a price bar this trade still has to be checked on, oldest first, `today` last when it
+    has one. `last` = the last day checked (None: a new trade, so from the day it was bought)."""
+    import pandas as pd
+    entered = _dt.date.fromisoformat(str(trade["timestamp"])[:10])
+    start = _dt.date.fromisoformat(last) if last else entered - _dt.timedelta(days=1)
+    if str(trade["timestamp"])[11:16] > "09:15":   # bought during the day: that day's low came before the buy
+        start = max(start, entered)
+    days = [] if bars is None else sorted({pd.Timestamp(ix).date() for ix in bars.index})
+    missed = [d for d in days if start < d < today]
+    if missed:   # a stop set later was not there on earlier days
+        moved = str(store.kv_get(store.levels_key(int(trade["id"]))) or "")[:10]
+        missed = [d for d in missed if d.isoformat() > moved]
+    return missed + [d for d in days if d == today and d > start]
+
+
+def _exit_open(book, today, scores, bars, store, week_end_: bool, members: Optional[set]) -> int:
+    """Check every open trade on each day since its last check, so a stop hit on a day this job did not run
+    (or had no prices for) still sells, at that day's price. Returns how many were closed."""
     from trading import split_adjust
+    seen = store.kv_get(CHECKED_KEY + book.key, None, user_id=KV_USER)
+    first_run = seen is None   # nothing recorded yet: today only, past results stay as they are
+    marks, closed = {}, 0
+    for t in _book_open(store, book):
+        tid, b = str(t["id"]), bars(t["ticker"])
+        last = (seen or {}).get(tid)
+        if first_run:
+            last = (today - _dt.timedelta(days=1)).isoformat()
+        for d in _sessions_to_check(store, t, b, last, today):
+            last = d.isoformat()
+            if _locked(b, d) == "down":   # no buyers at the lower limit: try again the next day
+                continue
+            live = d == today             # scores and the weekly check are only known for today
+            hit = B.exit_on_bar(book, t, _bar_on(b, d), d, scores.get(t["ticker"]) if live else None,
+                                _high_since(b, t, d) if book.trail_pct else None, week_end=week_end_ and live,
+                                member=not live or not members or t["ticker"] in members)
+            if not hit:
+                continue
+            if not split_adjust.blocks_exit(store, t, hit[0], today):
+                store.close_trade(int(t["id"]), round(hit[0], 2), hit[1],
+                                  exit_time=f"{d.isoformat()}T{'09:15' if book.at_close else '15:30'}:00")
+                closed += 1
+            break
+        if last:
+            marks[tid] = last
+    store.kv_set(CHECKED_KEY + book.key, marks, user_id=KV_USER)
+    return closed
+
+
+def _manage_book(book, today, scores, bars, store, week_end_: bool = True, members: Optional[set] = None) -> dict:
     from trading.watchlist_at_open import fill_order
+    from utils import kv
     counts = {"filled": 0, "closed": 0, "pending": 0, "lapsed": 0}
     if book.repick:
         counts["closed"] += _repick_sells(book, today, bars, store)
-    orders = store.kv_get(book.orders_key, [], user_id=KV_USER) or []
+    orders = (store.kv_get(book.orders_key, [], user_id=KV_USER) or []) if book.orders_key else []
     keep = []
     for o in orders:
         try:
@@ -257,20 +307,10 @@ def _manage_book(book, today, scores, bars, store, week_end_: bool = True, membe
             store.open_trade(o["ticker"], px, int(o["qty"]), sl, tp, **kw)
         counts["filled"] += 1
     if len(keep) != len(orders):
-        store.kv_set(book.orders_key, keep, user_id=KV_USER)
+        done = [o for o in orders if o not in keep]   # only these: a pick ordered meanwhile stays
+        kv.update(book.orders_key, lambda now: [o for o in now or [] if o not in done], user_id=KV_USER)
 
-    for t in _book_open(store, book):
-        b = bars(t["ticker"])
-        bar = _bar_on(b, today)
-        if bar is None or _locked(b, today) == "down":   # no buyers at the lower limit: try again tomorrow
-            continue
-        hit = B.exit_on_bar(book, t, bar, today, scores.get(t["ticker"]),
-                            _high_since(b, t, today) if book.trail_pct else None,
-                            week_end=week_end_, member=not members or t["ticker"] in members)
-        if hit and not split_adjust.blocks_exit(store, t, hit[0], today):
-            store.close_trade(int(t["id"]), round(hit[0], 2), hit[1],
-                              exit_time=f"{today.isoformat()}T{'09:15' if book.at_close else '15:30'}:00")
-            counts["closed"] += 1
+    counts["closed"] += _exit_open(book, today, scores, bars, store, week_end_, members)
     return counts
 
 
@@ -535,7 +575,7 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
     from alerts import lab_watchlist
     from analysis import verdict_ledger as vl
     step("telegram", lab_watchlist.send, rows, today, falling)   # Tomorrow's Watchlist, once a day
-    step("trades", fill_and_manage, today, scores, history_fn, B.BOOKS, week_end(today), n500)
+    step("trades", fill_and_manage, today, scores, history_fn, (*B.BOOKS, B.HAND), week_end(today), n500)
     step("returns", grade_all, vl)
     picks = [r for r in rows if r["score"].get("action") in _BUY][:20]   # what Top Picks shows
     step("calls", c.log_lab_calls, picks)

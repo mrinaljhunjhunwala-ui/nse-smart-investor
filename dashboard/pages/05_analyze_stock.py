@@ -591,6 +591,11 @@ if analyze_btn or _prefill_active or (
                     st.caption(f"Detail: {cs.headline}")
                 st.stop()
 
+            # Crash guard, same as Top Picks: get_composite_score already turned the BUY into WATCH.
+            from analysis.high_bar import crash_reason, hold_after_crash as _crash_hold
+            if _crash_why := crash_reason(getattr(cs, "worst_drop_3d", None)):
+                st.warning(f"⚠️ {_crash_why}. The score below does not know this, so treat it with care.")
+
             # ── Task 3.3: TQS x valuation sidecar overlay ───────────────────
             # Populate cs.overlay_score BEFORE the verdict card renders so it
             # picks up the Quality x Value stat in its footer row. Both
@@ -865,6 +870,7 @@ if analyze_btn or _prefill_active or (
                     horizon=_fv_horizon,
                     fundamentals_missing=_fv_fund_missing,
                 )
+                _fv = _crash_hold(_fv, getattr(cs, "worst_drop_3d", None))
                 # Business gate — SAME inputs as combine() above, plus the sector
                 # profile (lender routing) and the raw figures, so the headline's
                 # Business read and the FinalVerdict cannot disagree on facts.
@@ -889,7 +895,7 @@ if analyze_btn or _prefill_active or (
                 except Exception as _bg_e:
                     _log.debug("business gate failed for %s: %s", ticker, _bg_e)
                 for _hz in ("short", "medium", "long"):
-                    _hz_verdicts[_hz] = _fv_combine(
+                    _hz_verdicts[_hz] = _crash_hold(_fv_combine(
                         composite_score=cs.score,
                         composite_action=cs.action,
                         tqs=_fv_tqs,
@@ -902,7 +908,7 @@ if analyze_btn or _prefill_active or (
                         thesis_score=_fv_thesis_score,
                         horizon=_hz,
                         fundamentals_missing=_fv_fund_missing,
-                    )
+                    ), getattr(cs, "worst_drop_3d", None))
 
                 # ── VERDICT LEDGER — silent auto-log (Tier 1 #1/#2) ─────────
                 # Every FinalVerdict the user sees on this page is persisted so
@@ -1873,6 +1879,7 @@ if analyze_btn or _prefill_active or (
                                 def _peer_row(_t):
                                     try:
                                         _cs2 = _score_stock_peer(_t, period="1y")
+                                        _cs2 = _crash_hold(_cs2, getattr(_cs2, "worst_drop_3d", None))
                                         return {"Ticker": _t.replace(".NS", ""),
                                                 "Price ₹": round(_cs2.price, 2),
                                                 "Score /90": round(_cs2.score, 1),

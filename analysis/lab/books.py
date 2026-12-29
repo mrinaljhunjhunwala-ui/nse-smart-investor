@@ -161,7 +161,7 @@ BOOKS = (
           "Buys a lab score of 85+ (BUY, uptrend) and holds while the trend lasts: out when the score "
           "drops below 40, the trend turns into a downtrend (stage 4), after 120 sessions, or 15% below "
           "the entry price. Replay: +3.2% a trade better than the average stock, ahead in 6 of 10 years. "
-          "This is the daily, 20-stock version of the main account's rule, over all ~1,050 scanned stocks.",
+          "This is the daily, 20-stock version of the main account's rule, over every stock the lab scans.",
           stop_pct=0.15, **_FADE),
     _book("fade", "Hold till fade, no stop",
           "Same as the book above but with no 15% stop. Replay: +4.2% a trade better than the average "
@@ -246,6 +246,12 @@ BOOKS = (
 )
 # CONTROL: the winding-down old trades; MINE: your picks
 MAIN, CONTROL, MINE = BOOKS[0], next(b for b in BOOKS if b.key == "control"), BOOKS[-1]
+
+
+# "Add a trade by hand" on the Lab's Paper Trades page: the evening job sells at the stop or target typed
+# there, nothing else. Not in BOOKS: it is no experiment, has no rule and no result row of its own.
+HAND = Book("hand", "Added by hand", "Trades you typed in yourself.", account="Lab", strategy="Lab score",
+            orders_key="", retired=True)
 
 
 def _breakout(row: dict):

@@ -130,6 +130,7 @@ def render() -> None:
         since a watchlist card is a "should I do something this week?" view).
         The verdict column is what a user actually scans for.
         """
+            from analysis.high_bar import hold_after_crash
             from dashboard.shared.pick_freshness import compose_finalverdict_for_card
             rows = []
             for tkr in tickers_tuple:
@@ -141,7 +142,8 @@ def render() -> None:
                         "action":  getattr(cs, "action", "HOLD"),
                         "horizon": getattr(cs, "horizon", ""),
                     }
-                    _fv = compose_finalverdict_for_card(_pick_shape, tqs=None)
+                    _fv = hold_after_crash(compose_finalverdict_for_card(_pick_shape, tqs=None),
+                                           getattr(cs, "worst_drop_3d", None))
                     rows.append({
                         "ticker":       tkr,
                         "price":        float(getattr(cs, "price", 0) or 0),
