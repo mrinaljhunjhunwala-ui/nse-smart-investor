@@ -222,6 +222,7 @@ def _repick_sells(book, today, bars, store) -> int:
 
 
 def _manage_book(book, today, scores, bars, store, week_end_: bool = True, members: Optional[set] = None) -> dict:
+    from trading import split_adjust
     from trading.watchlist_at_open import fill_order
     counts = {"filled": 0, "closed": 0, "pending": 0, "lapsed": 0}
     if book.repick:
@@ -266,7 +267,7 @@ def _manage_book(book, today, scores, bars, store, week_end_: bool = True, membe
         hit = B.exit_on_bar(book, t, bar, today, scores.get(t["ticker"]),
                             _high_since(b, t, today) if book.trail_pct else None,
                             week_end=week_end_, member=not members or t["ticker"] in members)
-        if hit:
+        if hit and not split_adjust.blocks_exit(store, t, hit[0], today):
             store.close_trade(int(t["id"]), round(hit[0], 2), hit[1],
                               exit_time=f"{today.isoformat()}T{'09:15' if book.at_close else '15:30'}:00")
             counts["closed"] += 1
@@ -278,6 +279,12 @@ def fill_and_manage(today: _dt.date, scores: dict, history_fn: Callable, books=B
     """Per book: fill pending orders at today's open, then exit open trades on today's bar.
     week_end_ / members: the study books' weekly fade check and the Nifty 500 list."""
     import trade_store as store
+    from trading import split_adjust
+    held = store.fetch_open()
+    if held is not None and not held.empty:
+        done = split_adjust.sweep(store, held.to_dict("records"), today)
+        if done:
+            _log.info("split / bonus: open lab trades rescaled: %s", ", ".join(sorted(set(done))))
     cache: dict = {}
 
     def bars(t):

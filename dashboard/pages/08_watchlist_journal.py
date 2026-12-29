@@ -4,8 +4,8 @@ My Watchlist and Research Notes as two tabs. Research Notes replaced the Stock
 Journal tab on 2026-11-17 (owner: the journal had no use; journal entries stay
 in data/stock_journal.csv and the weekly digest still reads them). View bodies
 live in dashboard/views/. The page is not PIN-gated (owner's choice, see
-HANDOFF.md); the portfolio briefing inside Research Notes needs the My Portfolio
-PIN. Arriving from Analyze Stock ("Open in Research Notes") puts that tab first.
+HANDOFF.md); the portfolio briefing inside Research Notes and the Filings tab
+(owner, 29 Dec 2026) need the My Portfolio PIN. Arriving from Analyze Stock ("Open in Research Notes") puts that tab first.
 """
 import os
 import sys

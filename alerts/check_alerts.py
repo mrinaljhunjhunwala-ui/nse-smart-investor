@@ -137,9 +137,34 @@ def send_telegram(text: str, model: bool = False) -> bool:
     for i, (token, chat_id) in enumerate(pairs):
         if i:
             print("[telegram] model bot failed — sending on the main bot")
-        if _tg_post(token, chat_id, text):
+        # all(): a lost part counts as not sent, so the alert is retried.
+        if all(_tg_post(token, chat_id, part) for part in _tg_parts(text)):
             return True
     return False
+
+
+_TG_LIMIT = 4000     # Telegram refuses messages over 4,096 characters
+
+
+def _tg_parts(text: str) -> list:
+    """`text` cut between blocks (or lines) into pieces Telegram accepts, so no tag is split."""
+    if len(text) <= _TG_LIMIT:
+        return [text]
+    parts, cur = [], ""
+    for block in text.split("\n\n"):
+        joined = f"{cur}\n\n{block}" if cur else block
+        if len(joined) <= _TG_LIMIT:
+            cur = joined
+            continue
+        if cur:
+            parts.append(cur)
+        while len(block) > _TG_LIMIT:
+            cut = block.rfind("\n", 1, _TG_LIMIT)
+            cut = cut if cut > 0 else _TG_LIMIT
+            parts.append(block[:cut])
+            block = block[cut:].lstrip("\n")
+        cur = block
+    return parts + ([cur] if cur else [])
 
 
 def _tg_post(token: str, chat_id: str, text: str) -> bool:
@@ -219,6 +244,14 @@ def _subject_from_message(msg: str, fallback: str) -> str:
     return (first[:120] + "...") if len(first) > 120 else first
 
 
+def _gmail_configured() -> bool:
+    try:
+        from utils.alerts_gmail import GmailAlerter
+        return not GmailAlerter()._console_only
+    except Exception:
+        return False
+
+
 def dispatch(msg: str, *, subject: str = "NSE Smart Investor alert", model: bool = False) -> bool:
     """Fan one alert out to every configured channel. Returns True if at
     least one channel accepted the message (so the de-dup marker gets
@@ -233,6 +266,10 @@ def dispatch(msg: str, *, subject: str = "NSE Smart Investor alert", model: bool
     # Name the alert in the run log — "1 alert(s) sent" alone didn't say which.
     print(f"[sent] {_subj} (telegram={'ok' if _tg_ok else 'fail'}, "
           f"gmail={'ok' if _gmail_ok else 'fail'})")
+    # Email that is not set up only prints and says True: that is delivery on a laptop with
+    # nothing configured, but not when Telegram is set up and refused the message.
+    if not _tg_ok and _gmail_ok and bots(model) and not _gmail_configured():
+        _gmail_ok = False
     ok = bool(_tg_ok or _gmail_ok)
     if ok:
         _log_sent(_subj, msg)
@@ -449,7 +486,14 @@ def check_paper_targets(state: dict, today: str) -> int:
     try:
         import trade_store as store
         from utils.live_price import get_live_prices_batch
+        from trading import split_adjust
+        day = datetime.date.fromisoformat(today)
         rows = store.fetch_open()
+        split = []
+        if rows is not None and not rows.empty and not _already_fired(state, "paper_splits", today):
+            split = split_adjust.sweep(store, rows.to_dict("records"), day)
+            _mark_fired(state, "paper_splits", today)
+            rows = store.fetch_open() if split else rows
     except Exception as e:
         print(f"[paper] open trades unavailable: {e}")
         return 0
@@ -474,7 +518,10 @@ def check_paper_targets(state: dict, today: str) -> int:
     except Exception as e:
         print(f"[paper] quotes failed: {e}")
         return 0
-    lines = []
+    def _split_line(sym: str) -> str:
+        return (f"✂️ <b>{_h(sym.replace('.NS', ''))}</b>  had a share split or bonus: more shares at a lower "
+                "price, same money. The paper trade was updated.")
+    lines = [_split_line(s) for s in dict.fromkeys(split)]
     for r in recs:
         q = quotes.get(str(r["ticker"])) or {}
         # The day's high only counts for trades opened before today: a high made
@@ -492,6 +539,10 @@ def check_paper_targets(state: dict, today: str) -> int:
             warn = _paper_warning(store, r, q, ep)
             if warn:
                 lines.append(f"⚠️ <b>{name}</b>  {warn}")
+            continue
+        if split_adjust.blocks_exit(store, r, ex, day):
+            if store.kv_get(f"splits_applied:{int(r['id'])}"):
+                lines.append(_split_line(str(r["ticker"])))
             continue
         try:
             ok = store.close_trade(int(r["id"]), ex, reason=("Target hit" if word == "🎯" else "Stop-loss hit")

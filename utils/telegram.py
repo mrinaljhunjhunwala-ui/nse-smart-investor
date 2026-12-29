@@ -206,5 +206,6 @@ class TelegramAlerter:
             print(f"  [Telegram] Error {resp.status_code}: {resp.text[:200]}")
             return False
         except requests.RequestException as e:
-            print(f"  [Telegram] Network error: {e}")
+            # The exception text quotes the URL, and the URL holds the bot token.
+            print(f"  [Telegram] Network error: {str(e).replace(token, '***')}")
             return False

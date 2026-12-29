@@ -1,6 +1,7 @@
 """Paper Trades: Closed Trade History grid with a filter dropdown per column (Dec 2026)."""
 from __future__ import annotations
 
+import time
 import os
 import socket
 
@@ -28,7 +29,9 @@ def store(tmp_path, monkeypatch):
 
 
 def test_history_grid_lists_every_trade_and_filters(store):
-    at = AppTest.from_file(_PAGE, default_timeout=120).run()
+    at = AppTest.from_file(_PAGE, default_timeout=120)
+    at.session_state["_pin_unlocked_at_my_portfolio"] = time.time()
+    at.run()
     assert not at.exception
     grid = at.dataframe[0].value
     assert grid["Stock"].iloc[0] == "PHOENIXLTD"                                # newest exit first
@@ -43,6 +46,8 @@ def test_top_setups_win_rate_is_not_rounded_to_0_or_100(store):
     for px in (110.0, 95.0):
         t = store.open_trade("ABC.NS", 100.0, 10, 90.0, 120.0, reason="Top Pick: healthy setup — good")
         store.close_trade(t, px, "test", exit_time="2026-11-20T15:30:00")
-    at = AppTest.from_file(_PAGE, default_timeout=120).run()
+    at = AppTest.from_file(_PAGE, default_timeout=120)
+    at.session_state["_pin_unlocked_at_my_portfolio"] = time.time()
+    at.run()
     text = " ".join(m.value for m in at.markdown)
     assert "2 trades · 50% WR" in text

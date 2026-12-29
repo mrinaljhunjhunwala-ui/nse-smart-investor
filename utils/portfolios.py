@@ -42,17 +42,21 @@ def base(t) -> str:
     return str(t or "").upper().replace(".NS", "").replace(".BO", "").strip()
 
 
-def load() -> Dict[str, List[dict]]:
-    """Every portfolio by name (empty lists when unreadable). Never raises."""
+def load(strict: bool = False) -> Dict[str, List[dict]]:
+    """Every portfolio by name. Unreadable: empty lists, or raises when `strict` (anything that
+    edits and saves the rows must be strict, or a database hiccup reads as "no holdings")."""
     try:
-        raw = _store().kv_get(KEY, None)
+        get = _store().kv_get_strict if strict else _store().kv_get
+        raw = get(KEY, None)
         out = {k: list(v) for k, v in raw.items() if isinstance(v, list)} if isinstance(raw, dict) else {}
         _renamed(out)
         if BROKER not in out:
-            legacy = _store().kv_get(LEGACY_KEY, None)
+            legacy = get(LEGACY_KEY, None)
             if isinstance(legacy, list):
                 out[BROKER] = list(legacy)
     except Exception:                                       # noqa: BLE001
+        if strict:
+            raise
         out = {}
     for n in NAMES:
         out.setdefault(n, [])
@@ -60,12 +64,13 @@ def load() -> Dict[str, List[dict]]:
 
 
 def save(name: str, rows: List[dict]) -> bool:
-    """Replace one portfolio's rows; the others are re-read and kept as they are."""
+    """Replace one portfolio's rows; the others are re-read and kept as they are.
+    Raises, saving nothing, when that read fails: the others would be wiped."""
     store = _store()
-    raw = store.kv_get(KEY, None)
+    raw = store.kv_get_strict(KEY, None)
     cur = _renamed(dict(raw)) if isinstance(raw, dict) else {}
     if BROKER not in cur and name != BROKER:              # migrate the old list before writing
-        legacy = store.kv_get(LEGACY_KEY, None)
+        legacy = store.kv_get_strict(LEGACY_KEY, None)
         if isinstance(legacy, list):
             cur[BROKER] = legacy
     cur[name] = list(rows)

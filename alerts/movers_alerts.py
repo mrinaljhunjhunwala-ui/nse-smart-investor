@@ -423,8 +423,13 @@ def sync_broker_holdings() -> List[str]:
     if not broker:
         return []
     from utils import portfolios as P
-    rows, added, removed, changed = P.mirror_broker(P.load()[P.BROKER], broker)
-    if (added or removed or changed) and P.save(P.BROKER, rows):
+    try:
+        rows, added, removed, changed = P.mirror_broker(P.load(strict=True)[P.BROKER], broker)
+        saved = bool(added or removed or changed) and P.save(P.BROKER, rows)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"[holding-sync] skipped, saved holdings unreadable: {type(e).__name__}")
+        return []
+    if saved:
         print(f"[holding-sync] Angel One: added {added or '-'}, removed {removed or '-'}, "
               f"updated {changed or '-'}")
         return added

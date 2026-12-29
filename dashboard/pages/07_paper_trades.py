@@ -91,6 +91,10 @@ render_top_bar()
 # ─────────────────────────────────────────────────────────────────────────────
 st.markdown('<h1 class="page-title-serif">Paper <em>Trading Simulator</em></h1>', unsafe_allow_html=True)
 
+# The app has no login: without the PIN any visitor could open, close or delete these trades.
+from dashboard.shared.pin_gate import require_pin as _require_pin  # noqa: E402
+_require_pin("my_portfolio", "Paper Trades", guards="and change your practice trades")
+
 st.markdown(
     "Practice trading **without real money**. Open virtual trades, track live P&L, "
     "and measure your decision quality over time. All prices are from live market data."
