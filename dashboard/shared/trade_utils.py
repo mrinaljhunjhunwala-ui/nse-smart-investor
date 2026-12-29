@@ -80,7 +80,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 import trade_store as _store
-from trading import split_adjust as _split_adjust
+from trading import split_adjust as _split_adjust  # noqa: E402
 
 
 # ─────────────────────────────────────────────────────────────────────────────
