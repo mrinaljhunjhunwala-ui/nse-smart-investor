@@ -633,6 +633,32 @@ def lab_kv_get(key: str, default: Any = None, user_id: str = "default") -> Any:
         return default
 
 
+def lab_trades(strategy: str) -> pd.DataFrame:
+    """One lab book's trades from the lab app's storage, without switching this process to it.
+    Read-only; an empty frame when the lab has none or on any failure."""
+    try:
+        if _is_pg():
+            with _get_conn() as conn:
+                try:
+                    return read_sql_df("SELECT * FROM lab.trades WHERE strategy=%s ORDER BY id", conn,
+                                       params=(strategy,))
+                finally:
+                    conn.rollback()   # leave no open transaction on the pooled connection
+        import sqlite3
+        d, name = os.path.split(_SQLITE_PATH)
+        path = os.path.abspath(os.path.join(d, name if name.startswith("lab_") else "lab_" + name))
+        if not os.path.exists(path):
+            return pd.DataFrame()
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            return read_sql_df("SELECT * FROM trades WHERE strategy=? ORDER BY id", conn, params=(strategy,))
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.debug("lab_trades(%r) failed: %s", strategy, e)
+        return pd.DataFrame()
+
+
 def kv_set(key: str, value: Any, user_id: str = "default", compact: bool = False) -> bool:
     """
     Upsert a JSON-serialisable setting for a specific user.
