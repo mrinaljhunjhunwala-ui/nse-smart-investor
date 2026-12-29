@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from analysis.lab import fundamentals as fund
 
 CAPITAL = 1_000_000.0
-SCORE_WORDS = {"total": "lab score", "score3": "steady-rise score", "blend": "main + 52-week score"}
+SCORE_WORDS = {"total": "lab score", "score3": "steady-rise score", "blend": "main + 52-week score",
+               "climb": "long-climb score"}
 SCORE_MAX = {"blend": 110}   # main 0-90 + the lab's 52-week part 0-20; the others are out of 100
 BUYS = ("STRONG BUY", "BUY")
 HUNTER_MOMENTUM = 16.0   # momentum part (out of 20) that counts as "strong momentum"
@@ -49,7 +50,7 @@ class Book:
     # slot = book value / max_open, fade and Nifty 500 membership checked on the week's last trading
     # day) but new buys after the close of every week's last trading day.
     weekly: bool = False
-    score_key: str = "total"      # the score entry, ranking and fade use: "total" (lab) or "score3" (steady)
+    score_key: str = "total"      # the score entry, ranking and fade use (keys of SCORE_WORDS)
     retired: bool = False         # places no new orders; open trades and pending orders run out
     replay: str = ""              # the book's own replay result, quoted by the Explain card
     repick: bool = False          # monthly: what is no longer in the top max_open sells at the next open
@@ -114,6 +115,21 @@ BOOKS = (
                  "(average Nifty 500 stock 11.8%) and 20.1% a year in 2005-2016 (average stock 10.3%). It fell up "
                  "to 36% from a peak in 2017-2026 and 74% in 2005-2016. Its lead over the lab score was not "
                  "reliable in both halves of the data. Past results, not a promise.",
+          **_WINNER),
+    # Owner decision 29 Dec 2026, from the 28 Dec picking test (12 ways of picking, same selling rule).
+    _book("climb", "New method: long climb, small swings",
+          "The best of 12 picking methods in the 28 Dec 2026 test: how far a stock climbed over the last 6 and 12 "
+          "months (leaving out the latest month), divided by how much its price swings from day to day, ranked "
+          "against the other Nifty 500 stocks that day as 0-100. Same rules as the main account: 85+ and an "
+          "uptrend (stage 2), 10 slots, weekly buys, sell at 15% below the buy price, when this score falls below "
+          "40, on a downtrend or after 120 sessions. Replay: about 23% a year in Dec 2017 - Dec 2026 against 11% "
+          "for the average stock. Not proven, so it practises here first.",
+          score_key="climb", actions=(),
+          replay="In the 28 Dec 2026 replay this book grew about 23% a year after charges, before tax, in Dec "
+                 "2017 - Dec 2026 (average Nifty 500 stock 11%) and about 17% a year since 2022 (average stock "
+                 "12%). It fell up to 39% from a peak, lost money in 2025, and beat the average stock in only 5 of "
+                 "2026's 12 months. It was the best of 12 methods tried, so part of its lead may be luck, and some "
+                 "delisted stocks have no prices in the test. Past results, not a promise.",
           **_WINNER),
     _book("blend", "Blend: main + 52-week + high bar",
           "The main app's 0-90 score plus the lab's 'near its 52-week high, price swings tightening' part "
@@ -413,7 +429,7 @@ def entry_why(book: Book, row: dict, rule: str, plan: dict, f: dict | None, fall
     """Everything behind one entry, stored with the trade so the page can explain it."""
     s = row["score"]
     out = {"book": book.name, "rule": rule, "logged": day.isoformat(),
-           "score": {k: s.get(k) for k in ("total", "action", "stage", "parts", "reasons", "score3")},
+           "score": {k: s.get(k) for k in ("total", "action", "stage", "parts", "reasons", "score3", "climb")},
            "fundamentals": f,
            "market": ("Nifty below its 200-day average (falling market)" if falling
                       else "Nifty above its 200-day average (rising market)"),

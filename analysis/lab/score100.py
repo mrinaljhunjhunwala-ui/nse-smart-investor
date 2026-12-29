@@ -72,6 +72,22 @@ def steady_rise_scores(smooth: dict[str, float | None]) -> dict[str, float]:
     return {} if vals.empty else {t: float(v) for t, v in (vals.rank(pct=True) * 100).items()}
 
 
+def climb_per_swing(c: pd.Series) -> float | None:
+    """Ingredient of the 28 Dec 2026 picking test's new method: the 6-month plus the 12-month rise (log), both
+    ending 21 sessions ago, divided by the last year's daily swing (std of 252 log returns). None without 253
+    usable closes or with no movement. Uses only the rows given, so no look-ahead."""
+    y = np.log(pd.to_numeric(c, errors="coerce").dropna().to_numpy(dtype=float)[-253:])
+    if len(y) < 253 or not np.isfinite(y).all():
+        return None
+    swing = float(np.diff(y).std(ddof=1))
+    return float((2 * y[-22] - y[-148] - y[-253]) / swing) if swing > 1e-9 else None
+
+
+def percentile_scores(raw: dict[str, float | None]) -> dict[str, float]:
+    """Each stock's raw number as a percentile (0-100) among the stocks given that day."""
+    return steady_rise_scores(raw)
+
+
 def sector_rs(closes: dict[str, pd.Series], sectors: dict[str, str], lookbacks=(63, 126, 252),
               weights=(0.4, 0.3, 0.3), min_members: int = MIN_INDUSTRY) -> dict[str, float]:
     """0-100 industry term per ticker, for score_stock_100(sector_rs_pct=...).

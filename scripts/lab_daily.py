@@ -329,6 +329,17 @@ def add_score3(rows: list, members: set) -> int:
     return len(ranks)
 
 
+def add_climb(rows: list, members: set) -> int:
+    """The long-climb score (28 Dec 2026 picking test): each Nifty 500 member's climb_per_swing as a percentile
+    among the members scanned today, stored as row["score"]["climb"]. Returns how many stocks got one."""
+    from analysis.lab.score100 import percentile_scores
+    ranks = percentile_scores({r["ticker"]: r.get("climb") for r in rows if r["ticker"] in members})
+    for r in rows:
+        if r["ticker"] in ranks:
+            r["score"]["climb"] = round(ranks[r["ticker"]], 1)
+    return len(ranks)
+
+
 def add_blend(rows: list, main: dict) -> int:
     """The blend book's score (HIGH_BAR_2026-12): the main app's 0-90 score + the lab's 52-week part
     (0-20), stored as row["score"]["blend"] when both are known. Returns how many stocks got one."""
@@ -511,6 +522,7 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
     out["market_falling"] = falling
     n500, signal = nifty500(), month_start(today)
     step("score3", add_score3, rows, n500)   # before the save: Top Picks shows it, the exits use it
+    step("climb", add_climb, rows, n500)     # the long-climb book's entry and fade score
     step("blend", add_blend, rows, c.main_scores(today))   # the blend book's entry and fade score
     step("saved", c.save_scan, dict(scan, market_falling=falling), today)
     from alerts import lab_watchlist

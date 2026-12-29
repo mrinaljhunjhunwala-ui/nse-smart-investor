@@ -323,6 +323,23 @@ def test_steady_rise_book_uses_its_own_score():
     assert B.exit_on_bar(st, t, _bar(), TUE, {"total": 30, "score3": 70.0, "stage": 2}) is None   # lab score: no
 
 
+def test_long_climb_book_uses_its_own_score():
+    cb = BOOK["climb"]
+    assert cb.weekly and cb.score_key == "climb" and cb.max_open == 10 and cb.stop_pct == 0.15 and cb.fade_below == 40
+    row = dict(_srow("WATCH", 60), score=dict(_row("WATCH", 60)["score"], climb=91.0))
+    assert B.entry_rule(cb, row, None).startswith("long-climb score 91 (needs 85+)")
+    assert B.entry_rule(cb, dict(row, score=dict(row["score"], climb=84.0)), None) is None
+    assert B.entry_rule(cb, dict(row, score=dict(row["score"], stage=3)), None) is None
+    assert B.entry_rule(cb, _srow("BUY", 90), None) is None                       # no long-climb score
+    t = dict(_trade(85.0), price=100.0)
+    assert B.exit_on_bar(cb, t, _bar(), TUE, {"total": 90, "climb": 35.0, "stage": 2}) == (
+        100.0, "Long-climb score faded to 35/100 (below 40): sold at the close")
+    assert B.exit_on_bar(cb, t, _bar(), TUE, {"total": 30, "climb": 70.0, "stage": 2}) is None
+    from analysis.lab.explain import explain
+    said = " ".join(x for part in explain(cb, row["score"], 100.0).values() for x in part)
+    assert "long-climb score 91/100" in said and "How long to hold" not in said
+
+
 def test_trailing_stop():
     trail = B.Book("t", "t", "", "a", "s", "o", stop_pct=0.15, trail_pct=0.10)
     t = _trade(85.0)

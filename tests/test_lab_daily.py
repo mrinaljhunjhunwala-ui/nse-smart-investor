@@ -457,6 +457,18 @@ def test_steady_rise_score_ranks_nifty500_members_and_feeds_its_book(monkeypatch
     assert common.saved_scan()["rows"][9]["score"]["score3"] == 100.0           # Top Picks can show it
 
 
+def test_long_climb_score_ranks_nifty500_members_and_feeds_its_book(monkeypatch):
+    members = {f"N{i}.NS" for i in range(10)}
+    monkeypatch.setattr(ld, "nifty500", lambda: members)
+    rows = [dict(_row(f"N{i}.NS", "WATCH", 60), climb=float(i)) for i in range(10)] + [
+        dict(_row("X.NS", "BUY", 99), climb=99.0)]
+    out = ld.run(today=FRI, history_fn=lambda t: _bars(FRI), scan_fn=_scan(rows))
+    assert out["climb"] == 10 and "climb" not in rows[10]["score"]             # X.NS: not a member
+    q = trade_store.kv_get("lab_book_orders:climb", [], user_id=ld.KV_USER)
+    assert out["orders"]["climb"] == 2 and [o["ticker"] for o in q] == ["N9.NS", "N8.NS"]   # 100 and 90
+    assert q[0]["why"]["score"]["climb"] == 100.0
+
+
 # ── the main "Lab" account: the 13 Dec face-off winner, plus its winding-down old trades ──
 
 FRI = dt.date(2026, 12, 11)

@@ -141,6 +141,9 @@ def why_now(score: dict, f: dict | None = None, feats: dict | None = None) -> li
     if score.get("score3") is not None:
         out.append(f"steady-rise score {float(score['score3']):.0f}/100 (how evenly it climbed over 6 months, "
                    "ranked against the other Nifty 500 stocks)")
+    if score.get("climb") is not None:
+        out.append(f"long-climb score {float(score['climb']):.0f}/100 (how far it climbed over 6 and 12 months for "
+                   "the size of its daily swings, ranked against the other Nifty 500 stocks)")
     bits = [f"{B.NEED_WORDS[k][0]} {B.NEED_WORDS[k][1].format(v)}" for k, v in (feats or {}).items()
             if k in B.NEED_WORDS and v is not None]
     if bits:
@@ -277,8 +280,9 @@ def explain(book, score: dict | None, entry: float, sl=None, tp=None, qty=None, 
     score = score or {}
     sl, tp = (float(x) if x is not None and x == x and x > 0 else None for x in (sl, tp))   # x == x: not NaN
     when = sell(book, entry, sl, tp)
-    hold = hints.hold_hint(score.get(book.score_key), score.get("stage"),
-                           "third" if book.score_key == "score3" else "lab")
+    # the holding-time study never graded the long-climb score, so that book gets no hint
+    hold = None if book.score_key == "climb" else hints.hold_hint(
+        score.get(book.score_key), score.get("stage"), "third" if book.score_key == "score3" else "lab")
     if hold:
         when.insert(-1, "How long to hold: " + hold)
     return {"why_now": why_now(score, f, feats), "wrong_if": wrong_if(book, entry, sl),
