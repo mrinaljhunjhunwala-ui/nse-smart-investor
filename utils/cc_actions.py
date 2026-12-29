@@ -80,7 +80,8 @@ def main_vs_lab_html(data) -> str:
         cells += (f'<div style="min-width:170px"><div style="font-size:12px;color:var(--dim)">{app} '
                   f'({int(a.get("n") or 0)} buy calls)</div><div style="font-size:20px;font-weight:800;'
                   f'color:var(--{color})">{text}</div></div>')
-    note = (f"For every ₹100 put into a BUY call and held 5 trading days, after charges, before tax (the 7 pm Telegram note shows these calls before charges). "
+    note = (f"For every ₹100 put into a BUY call and held 5 trading days, after charges, before tax "
+            f"(the 7 pm Telegram note shows these calls before charges). "
             f"Same dates for both, from {_day(data.get('start')) or 'the start'}. Updated {_day(data.get('date'))}.")
     if data.get("too_early"):
         note += " Too early to name a winner."
