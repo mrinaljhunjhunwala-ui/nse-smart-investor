@@ -17,7 +17,7 @@ from lab_app.common import PAGES, enable_lab_storage  # noqa: E402
 
 enable_lab_storage()   # before any page touches storage
 st.set_page_config(page_title="NSE Lab", page_icon="🧪", layout="wide",
-                   initial_sidebar_state="expanded")
+                   initial_sidebar_state="auto")
 # position="hidden": the repo config hides sidebar nav; common.boot() draws the links.
 st.navigation([st.Page(os.path.join(_ROOT, "lab_app", p), title=t, icon=i, default=(n == 0))
                for n, (p, t, i) in enumerate(PAGES)], position="hidden").run()
