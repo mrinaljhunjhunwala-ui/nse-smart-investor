@@ -530,6 +530,8 @@ def check_paper_targets(state: dict, today: str) -> int:
         _lo = q.get("low") if str(r.get("timestamp") or "")[:10] < today else None
         name = _h(str(r["ticker"]).replace(".NS", ""))
         ep, qty = float(r.get("price") or 0), int(r.get("quantity") or 0)
+        if (_hi or _lo) and str(store.kv_get(store.levels_key(int(r["id"]))) or "")[:10] == today:
+            _hi = _lo = None   # stop or target changed today: this morning's high / low came before it
         ex = paper_target_exit(q.get("price"), _hi, r.get("tp"))
         word, why = "🎯", f"target ₹{float(r.get('tp') or 0):,.2f} met"
         if ex is None:

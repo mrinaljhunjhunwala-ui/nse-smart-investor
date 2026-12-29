@@ -55,7 +55,7 @@ def _book_trades(book):
     return df if df is None or df.empty else df[df["strategy"] == book.strategy]
 
 
-standings = [(b, bs.summary(b.key, _book_trades(b), prices, daily, today)) for b in B.BOOKS]
+standings = [(b, bs.summary(b.key, _book_trades(b), prices, daily, today, scan.get("as_of"))) for b in B.BOOKS]
 main = standings[0][1]
 n500 = set(c.nifty500())
 week = [r for r in rows if float(r["score"].get("total") or 0) >= B.MAIN.min_score and r["score"].get("stage") == 2
@@ -102,15 +102,15 @@ with left:
         st.markdown(ui.empty_state("No open trades yet", "The main account buys after the week's last close. "
                                    "Use 📝 Paper trade this on a pick to add your own."), unsafe_allow_html=True)
     else:
-        res = bs.results(opened, prices)
+        res = bs.results(opened, prices, scan.get("as_of"))
         who = {B.MAIN.strategy: "Main", B.MINE.strategy: "You", B.CONTROL.strategy: "Old rule"}
         body = [[f"<b>{ui.esc(ui.name(t['ticker']))}</b>", who.get(t["strategy"], "By hand"),
                  c.short_day(t["timestamp"], "—")[4:], f"₹{float(t['price']):,.2f}",
-                 f"₹{prices.get(t['ticker'], float(t['price'])):,.2f}", ui.signed(t["net_pct"])]
-                for t in res.to_dict("records")]
+                 f"₹{now:,.2f}" if now else "—", ui.signed(t["net_pct"] if now else None)]
+                for t in res.to_dict("records") for now in [ui.price_now(t, prices, scan.get("as_of"))]]
         st.markdown(signal_table([("Stock", "l"), ("For", "l"), ("Bought", "l"), ("Entry", "r"), ("Now", "r"),
                                   ("P&L", "r")], body), unsafe_allow_html=True)
-        st.caption("P&L after charges, before tax, at the last scan's prices.")
+        st.caption("P&L after charges, before tax, at the last scan's prices (— = bought after that scan).")
 with right:
     ui.section("Practice books", "since start")
     st.caption("Each tries one trading idea with its own pretend ₹10 lakh. Best first.")

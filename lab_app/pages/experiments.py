@@ -28,7 +28,7 @@ import trade_store as store  # noqa: E402
 EXPLAINER = f"""
 **What is a practice book?** A pretend trading account with ₹10 lakh. Each book follows one fixed set of rules,
 written down before any trade happens. Every weekday after the market closes, the lab's computer:
-1. scores about 1,050 NSE stocks from 0 to 100,
+1. scores every NSE stock it follows from 0 to 100,
 2. for each book, picks the stocks that book's rules allow and orders them at the next morning's opening price,
 3. sells when the book's rules say so (for example a *stop*: sell if the price falls a set amount below
    what was paid; a *target*: sell once it rises a set amount).
@@ -120,7 +120,7 @@ trades = {b.key: _load(b) for b in B.BOOKS}
 
 board, tax_est, board_raw = [], [], []
 for b in B.BOOKS:
-    s = bs.summary(b.key, trades[b.key], prices, daily, today)
+    s = bs.summary(b.key, trades[b.key], prices, daily, today, scan.get("as_of"))
     board_raw.append((b, s))
     tax_est.append((b.name, s["tax_est"]))
     board.append({"Book": b.name, "Equity ₹": f"{s['equity']:,.0f}", "Open": s["open"], "Closed": s["closed"],
@@ -162,7 +162,7 @@ for tab, b in zip(st.tabs([b.name for b in B.BOOKS]), B.BOOKS):
         if df.empty:
             st.info("No trades yet. The daily job places this book's orders after the close.")
             continue
-        r = bs.results(df, prices)
+        r = bs.results(df, prices, scan.get("as_of"))
         labels = [(reviews.get(str(i)) or {}).get("label") for i in r["id"]]
         done = [x for x in labels if x]
         if done:

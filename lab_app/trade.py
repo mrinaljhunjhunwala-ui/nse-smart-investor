@@ -68,7 +68,10 @@ def place(row: dict, qty: int, price: float, now_open: bool, today: _dt.date | N
     """Buy now (market open, live price) or queue for the next open. Returns a plain confirmation."""
     import trade_store as store
     from analysis.lab import books as B
-    book, today = _book(), today or c.today_ist()
+    from analysis.verdict_ledger import session_date
+    from utils import kv
+    # Before 9:15 the last session is yesterday's, so the order still buys this morning.
+    book, today = _book(), today or session_date()
     s, t = row["score"], row["ticker"]
     rule = (f"your pick: lab score {float(s.get('total') or 0):.0f}, action {s.get('action')}, "
             + ("stage 2 uptrend" if s.get("stage") == 2 else f"stage {s.get('stage')}"))
@@ -84,12 +87,13 @@ def place(row: dict, qty: int, price: float, now_open: bool, today: _dt.date | N
         store.open_trade(t, round(price, 2), int(qty), sl, None, reason="Auto: " + json.dumps(why, default=str),
                          account=book.account, strategy=book.strategy, timestamp=stamp)
         return f"Bought {qty} {ui.name(t)} at ₹{price:,.2f} (paper). Stop ₹{sl:,.2f}; the lab runs the exits."
-    orders = store.kv_get(book.orders_key, [], user_id=c.SCAN_USER) or []
-    orders.append({"ticker": t, "logged_date": today.isoformat(), "ref_close": round(price, 2), "qty": int(qty),
-                   "sl": None, "tp": None, "reason": f"Your pick (score {s.get('total')}, stage {s.get('stage')})",
-                   "why": why})
-    if not store.kv_set(book.orders_key, orders, user_id=c.SCAN_USER):
-        raise RuntimeError("the order could not be saved")
+    order = {"ticker": t, "logged_date": today.isoformat(), "ref_close": round(price, 2), "qty": int(qty),
+             "sl": None, "tp": None, "reason": f"Your pick (score {s.get('total')}, stage {s.get('stage')})",
+             "why": json.loads(json.dumps(why, default=str))}
+    try:   # added to whatever is there now: the evening job may be filling other orders
+        kv.update(book.orders_key, lambda now: [*(now or []), order], user_id=c.SCAN_USER)
+    except Exception as e:
+        raise RuntimeError("the order could not be saved") from e
     return (f"Ordered {qty} {ui.name(t)} for the next session's open (paper). The stop is set 15% under "
             "the price it fills at; the lab runs the exits.")
 

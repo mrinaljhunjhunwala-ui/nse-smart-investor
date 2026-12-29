@@ -99,7 +99,7 @@ NSE_HOLIDAYS: frozenset[str] = frozenset({
     "2027-04-15",   # Ram Navami                       (lunar — projected)
     "2027-04-19",   # Mahavir Jayanti                  (lunar — projected)
     "2027-05-17",   # Bakri Id                         (lunar — projected)
-    "2027-06-15",   # Muharram                         (lunar — projected)
+    "2027-06-16",   # Muharram                         (NSE circular CMTR78111)
     "2027-10-29",   # Diwali — Laxmi Pujan / Balipratipada (lunar — projected)
 })
 

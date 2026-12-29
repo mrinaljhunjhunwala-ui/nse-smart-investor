@@ -242,12 +242,12 @@ def _side(row) -> int:
 def _retarget_orders(old_name: str, new_name: str | None) -> None:
     """Point queued next-open orders at the renamed account, or drop them (new_name None)."""
     from trading.watchlist_at_open import KV_USER, ORDERS_KEY
+    from utils import kv
     try:
-        orders = _store.kv_get(ORDERS_KEY, [], user_id=KV_USER) or []
-        kept = [dict(o, account=new_name) if o.get("account") == old_name else o
-                for o in orders if new_name is not None or o.get("account") != old_name]
-        if kept != orders:
-            _store.kv_set(ORDERS_KEY, kept, user_id=KV_USER)
+        if any(o.get("account") == old_name for o in _store.kv_get(ORDERS_KEY, [], user_id=KV_USER) or []):
+            kv.update(ORDERS_KEY, lambda now: [
+                dict(o, account=new_name) if o.get("account") == old_name else o
+                for o in now or [] if new_name is not None or o.get("account") != old_name], user_id=KV_USER)
     except Exception as _e:
         _log.warning("trade_utils: pending orders for '%s' not updated: %s", old_name, _e)
 
@@ -977,6 +977,8 @@ def _paper_trade_popover(
             step=0.05, format="%.2f", key=f"{key}_entry",
         )
         sl_use = round(entry_use - _sl_dist, 2) if _sl_dist is not None else (float(sl) if sl else 0.0)
+        if sl_use > 0:   # show the stop paper_open_trade saves: never more than 8% below the entry
+            sl_use = _store.cap_buy_stop(entry_use, sl_use)
         tp_use = round(entry_use + _tp_dist, 2) if _tp_dist is not None else (float(tp) if tp else 0.0)
 
         sugg = _suggest_position(entry_use, sl_use)

@@ -38,6 +38,7 @@ import pandas as pd
 
 import trade_store as _store
 from analysis.verdict_ledger import horizon_target_date
+from utils import kv
 
 _log = logging.getLogger(__name__)
 
@@ -107,13 +108,17 @@ def queue_order(ticker: str, ref_close: float, sl: float, tp: float, qty: int, a
     if not (lim and sl_v < lim < tp_v):
         raise ValueError(f"limit {limit} must be above the stop {sl_v} and below the target {tp_v}")
     ld = (logged_date or session_date()).isoformat()
-    orders = [o for o in (_store.kv_get(ORDERS_KEY, [], user_id=KV_USER) or [])
-              if (o.get("logged_date"), o.get("ticker"), o.get("account")) != (ld, ticker, account)]
-    orders.append({"logged_date": ld, "ticker": ticker, "account": account, "qty": int(qty),
-                   "ref_close": round(ref, 2), "sl": round(sl_v, 2), "tp": round(tp_v, 2),
-                   "limit": round(lim, 2), "reason": reason})
-    if not _store.kv_set(ORDERS_KEY, orders, user_id=KV_USER):
-        raise ValueError("order not saved (database unavailable)")
+    order = {"logged_date": ld, "ticker": ticker, "account": account, "qty": int(qty),
+             "ref_close": round(ref, 2), "sl": round(sl_v, 2), "tp": round(tp_v, 2),
+             "limit": round(lim, 2), "reason": reason}
+
+    def _add(now):
+        return [o for o in now or []
+                if (o.get("logged_date"), o.get("ticker"), o.get("account")) != (ld, ticker, account)] + [order]
+    try:
+        kv.update(ORDERS_KEY, _add, user_id=KV_USER)
+    except Exception as e:
+        raise ValueError("order not saved (database unavailable)") from e
     return fill_day_of(ld)
 
 
@@ -262,8 +267,12 @@ def process_orders(today: Optional[_dt.date] = None,
             _store.kv_set(LAPSED_KEY, (old + lapsed)[-LAPSED_KEEP:], user_id=KV_USER)
         except Exception as e:
             _log.warning("watchlist_at_open: unfilled orders not recorded: %s", e)
-    if len(keep) != len(orders) and not _store.kv_set(ORDERS_KEY, keep, user_id=KV_USER):
-        _log.error("watchlist_at_open: order list not saved; next run skips the recorded fills")
+    done = [o for o in orders if o not in keep]
+    if done:   # take out only these: the prices took a while and a new order may have come in
+        try:
+            kv.update(ORDERS_KEY, lambda now: [o for o in now or [] if o not in done], user_id=KV_USER)
+        except Exception as e:
+            _log.error("watchlist_at_open: order list not saved (%s); next run skips the recorded fills", e)
     return counts
 
 

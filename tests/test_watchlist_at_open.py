@@ -132,7 +132,10 @@ def test_queue_fill_and_close_round_trip(store, monkeypatch):
 def test_a_rerun_after_a_crash_does_not_fill_twice(store, monkeypatch):
     wao.queue_order("AAA.NS", 100, 95, 110, 10, ACCT, logged_date=dt.date(2026, 11, 27))
     frames = {"AAA.NS": _bars([("2026-11-30", 101, 103, 100, 102)])}
-    monkeypatch.setattr(store, "kv_set", lambda *a, **k: False)        # order list save fails
+
+    def fails(*a, **k):
+        raise OSError("database gone")
+    monkeypatch.setattr(wao.kv, "update", fails)        # order list save fails
     wao.process_orders(today=MON, history_fn=frames.get)
     wao.process_orders(today=MON, history_fn=frames.get)
     assert (store.load_by_account(ACCT)["ticker"] == "AAA.NS").sum() == 1

@@ -1792,7 +1792,7 @@ def _tw_session_from_ledger(today: "datetime.date") -> dict:
         return {}
 
 
-def get_tomorrow_watchlist(n: int = 15) -> dict:
+def get_tomorrow_watchlist(n: int = 15, force_live: bool = False) -> dict:
     """
     Fast-path wrapper around _tomorrow_watchlist(), mirroring get_top_picks()'s
     snapshot pattern exactly (see that function's docstring for the full
@@ -1808,7 +1808,14 @@ def get_tomorrow_watchlist(n: int = 15) -> dict:
     latest closed session (_tw_snapshot_current) does it fall back to a live scan (which
     11_tomorrow_watchlist.py's own FIX W1 stale-while-revalidate handles
     non-blockingly either way).
+
+    force_live ("Re-scan now"): the live scan, even when the saved list is
+    current. A scan that priced nothing (feeds down) keeps the saved list.
     """
+    if force_live:
+        live = _tomorrow_watchlist(n=n)
+        if live.get("n_scored"):
+            return dict(live, source="live_scan")
     try:
         snap = _kv_snapshot(_TW_KV_KEY, _TW_KV_USER)
         if snap and isinstance(snap, dict):
@@ -2117,8 +2124,9 @@ def get_composite_score(ticker: str):
     try:
         vix_info = get_vix_info()
         sectors  = _sector_ranking()
-        return score_stock(ticker, period="2y", vix_info=vix_info,
-                           sector_scores_df=sectors)
+        from analysis.high_bar import hold_after_crash
+        cs = score_stock(ticker, period="2y", vix_info=vix_info, sector_scores_df=sectors)
+        return hold_after_crash(cs, getattr(cs, "worst_drop_3d", None))
     except Exception as _e:
         # FIX C3: previously uncaught — now returns a usable sentinel
         _log.warning("cache.get_composite_score(%s) failed: %s", ticker, _e)

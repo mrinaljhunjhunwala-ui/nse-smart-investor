@@ -100,14 +100,14 @@ if "tw_stale" not in st.session_state:
     st.session_state["tw_stale"] = False
 
 
-def _tw_worker(result_holder: list):
+def _tw_worker(result_holder: list, force_live: bool = False):
     """Background worker — runs the (potentially slow) EOD scan once.
     FIX W-SPEED: calls get_tomorrow_watchlist() (snapshot-aware) rather than
     _tomorrow_watchlist() directly, so a fresh pre-warmed snapshot (written
     by scripts/warm_tomorrow_watchlist.py) is read instantly instead of this
     page unconditionally re-running its own live scan."""
     try:
-        _r = get_tomorrow_watchlist()
+        _r = get_tomorrow_watchlist(force_live=True) if force_live else get_tomorrow_watchlist()
         result_holder.append(("ok", _r))
     except Exception as _e:
         result_holder.append(("error", str(_e)))
@@ -125,7 +125,9 @@ if not st.session_state["tw_running"]:
     # great. If it's still running after ~0.3s, treat as cold and switch to
     # the background-scan UI instead of blocking.
     _probe_holder = []
-    _probe_thread = threading.Thread(target=_tw_worker, args=(_probe_holder,), daemon=True)
+    # "Re-scan now" was pressed in the last hour: keep showing that scan, not the saved list.
+    _rescan = time.time() - st.session_state.get("tw_rescan_at", 0) < 3600
+    _probe_thread = threading.Thread(target=_tw_worker, args=(_probe_holder, _rescan), daemon=True)
     _probe_thread.start()
     _probe_thread.join(timeout=0.3)
 
@@ -1109,6 +1111,7 @@ with _rf2:
         # just this page's own scan. _tomorrow_watchlist is already
         # imported at the top of this module, so it's safe to clear here.
         _tomorrow_watchlist.clear()
+        st.session_state["tw_rescan_at"] = time.time()
         st.session_state["tw_running"]   = False
         st.session_state.pop("tw_bg_holder", None)
         st.session_state.pop("tw_bg_thread", None)

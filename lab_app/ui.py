@@ -159,7 +159,7 @@ def one_reason(score: dict) -> str:
 def sell_rule(book) -> str:
     """What sells an open trade besides its stop, in plain words, from the book's own settings."""
     if book is None:
-        return "The lab does not sell this one on its own: you close it."
+        return "Sells at the stop or target you typed, checked every evening. Otherwise you close it."
     if book.at_close:
         return "No fixed target: sells at the next morning's opening price."
     when = []

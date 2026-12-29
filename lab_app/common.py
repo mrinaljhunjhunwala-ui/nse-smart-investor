@@ -372,7 +372,7 @@ def scan_line(scan: dict) -> str:
     """Subtitle words for where the scores come from ('' when unknown)."""
     if not scan.get("as_of"):
         return f"{today()} · live scores"
-    return f"{today()} · scores from the {short_day(scan['as_of'])} close, about 1,050 NSE stocks"
+    return f"{today()} · scores from the {short_day(scan['as_of'])} close, {len(scan.get('rows') or []):,} NSE stocks"
 
 
 def score_table(rows: list) -> pd.DataFrame:
@@ -432,6 +432,14 @@ def company_basics(tickers: tuple) -> dict:
             return "No company data"
     with ThreadPoolExecutor(max_workers=4) as ex:
         return dict(zip(tickers, ex.map(one, tickers)))
+
+
+def prices_are_final(scan: dict) -> bool:
+    """True when the scan holds the latest session's closing prices, so its picks can be saved as that
+    day's calls. In market hours (or before the evening job) the saved scan is still yesterday's."""
+    from analysis import verdict_ledger as vl
+    day = vl.session_date()
+    return day == vl.last_closed_session() and str(scan.get("as_of") or day)[:10] == day.isoformat()
 
 
 def log_lab_calls(rows: list) -> int:

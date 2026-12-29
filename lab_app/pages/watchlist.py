@@ -80,7 +80,8 @@ def _px(v) -> str:
 
 try:   # one ledger read for the strip, Previous picks and Past results; never fatal (network-blocked smoke)
     from analysis.verdict_ledger import session_date
-    ledger = get_tw_ledger(limit=1500, source=WL_SOURCE)
+    # about 385 names are saved each evening: enough for a month, so 5-day results can show
+    ledger = get_tw_ledger(limit=10_000, source=WL_SOURCE)
     prior = prior_picks(ledger, session_date().isoformat())
 except Exception:
     ledger, prior = None, None

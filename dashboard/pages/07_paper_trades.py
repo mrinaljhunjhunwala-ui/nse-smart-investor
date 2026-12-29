@@ -532,13 +532,14 @@ with st.expander("➕ Open a New Paper Trade", expanded=True):
     # Input fields — keyed by ticker so they reset when stock changes
     _tk_key    = _form_ticker or "none"
     _def_price = _sugg["price"] or 100.0
-    # Owner, 17 Dec 2026: hold-till-fade defaults (stop 15% under the entry, no target).
-    # Hand trades are the owner's own: both stay editable.
+    # Hand trades: no target, and the stop shown is the one that is saved. trade_store.cap_buy_stop raises a
+    # wider stop to 8% below the entry (owner, 21 Dec 2026), so the form never shows 15% and saves 8%.
+    from trade_store import MAX_BUY_STOP_PCT, cap_buy_stop
     import trading.watchlist_at_open as _wao_f
     if not hasattr(_wao_f, "hold_stop"):     # an in-place redeploy can keep the old module
         import importlib as _il_f
         _wao_f = _il_f.reload(_wao_f)
-    _def_sl    = _wao_f.hold_stop(_def_price)
+    _def_sl    = cap_buy_stop(_def_price, _wao_f.hold_stop(_def_price))
     _def_qty   = _sugg["qty_suggest"] or 10
 
     _pa, _pb, _pc, _pd = st.columns(4)
@@ -551,9 +552,10 @@ with st.expander("➕ Open a New Paper Trade", expanded=True):
         key=f"pt_price_{_tk_key}", format="%.2f",
     )
     _form_sl    = _pc.number_input(
-        "Stop-Loss (₹) — 15% below entry", 0.01, 1e7, float(_def_sl),
+        f"Stop-Loss (₹) — at most {MAX_BUY_STOP_PCT:.0f}% below entry", 0.01, 1e7, float(_def_sl),
         key=f"pt_sl_{_tk_key}", format="%.2f",
-        help="Default = 15% below the live price (the hold-till-fade rule). Type your own if you like.",
+        help=f"Starts {MAX_BUY_STOP_PCT:.0f}% below the live price. You can type a closer stop; a wider one is "
+             f"raised to {MAX_BUY_STOP_PCT:.0f}%.",
     )
     _form_tp    = _pd.number_input(
         "Target (₹) — optional", 0.0, 1e7, 0.0,
@@ -562,14 +564,19 @@ with st.expander("➕ Open a New Paper Trade", expanded=True):
     )
 
     # Live risk summary (no R:R gate since the 17 Dec hold-till-fade rule)
+    _save_sl = cap_buy_stop(_form_price, _form_sl)
+    if _save_sl != _form_sl and _form_sl < _form_price:
+        st.caption(f"Your stop is more than {MAX_BUY_STOP_PCT:.0f}% below the entry, so it will be saved at "
+                   f"₹{_save_sl:,.2f}.")
     if _form_price > 0 and _form_sl < _form_price:
-        _risk_ps  = _form_price - _form_sl
+        _risk_ps  = _form_price - _save_sl
         st.markdown(
             f'<div style="background:var(--sunken);padding:10px 16px;border-radius:8px;margin:8px 0">'
             f'Risk/share: <b style="color:var(--bear)">₹{_risk_ps:.2f}</b> '
             f'({_risk_ps / _form_price * 100:.1f}% below entry) &nbsp;|&nbsp; '
             f'Max loss: <b style="color:var(--bear)">₹{_risk_ps * _form_qty:,.0f}</b><br>'
-            f'<span style="font-size:12px;color:var(--ink-mid)">{html.escape(_wao_f.NEW_RULE_PLAN)}</span>'
+            '<span style="font-size:12px;color:var(--ink-mid)">'
+            'Sells at the stop. Otherwise hold while the score stays strong.</span>'
             f'</div>',
             unsafe_allow_html=True,
         )
@@ -591,14 +598,14 @@ with st.expander("➕ Open a New Paper Trade", expanded=True):
         else:
             _new_id = paper_open_trade(
                 _form_ticker, _form_price, int(_form_qty),
-                sl=_form_sl, tp=_form_tp or None, reason=_form_reason,
+                sl=_save_sl, tp=_form_tp or None, reason=_form_reason,
                 account=st.session_state.get("pt_account", "My Account"),
             )
             st.success(
                 f"✅ Paper trade #{_new_id} opened in "
                 f"**{st.session_state.get('pt_account','My Account')}**: "
                 f"**{int(_form_qty)} × {_form_ticker.replace('.NS','')}** @ ₹{_form_price:,.2f}  "
-                f"| SL ₹{_form_sl:,.2f}" + (f" | Target ₹{_form_tp:,.2f}" if _form_tp else " | no target")
+                f"| SL ₹{_save_sl:,.2f}" + (f" | Target ₹{_form_tp:,.2f}" if _form_tp else " | no target")
             )
             # FIX MKT7: was a blanket st.cache_data.clear() (x7 sites in this
             # file) — wiped every other page's cached data too (Top Picks,
