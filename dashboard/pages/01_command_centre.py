@@ -113,8 +113,17 @@ def _index_cell(label: str, name: str) -> tuple:
     return (name, fmt_inr(px_chg[0], 0), chip_delta(px_chg[1]) + session_label())
 
 
+def _top_sector_cell() -> tuple:
+    from dashboard.shared.breadth_panel import top_sector_cell
+    top = top_sector_cell(_cc_idx)
+    if not top:
+        return ("Top sector", "–", "feed unavailable")
+    title, price, chg = top
+    return (title, fmt_inr(price, 0), chip_delta(chg) + session_label())
+
+
 def _pulse_cells() -> list:
-    cells = [_index_cell("NIFTY 50", "Nifty 50"), _index_cell("BANK NIFTY", "Bank Nifty")]
+    cells = [_index_cell("NIFTY 50", "Nifty 50"), _top_sector_cell()]
     cells.append(("India VIX",
                   f"{_cc_vix_v:.2f}" if isinstance(_cc_vix_v, (int, float)) else "–",
                   _tinted(_cc_vix_r.title() + " zone", _cc_vix_r)
