@@ -46,6 +46,9 @@ import pytest
 
 import trade_store
 
+# No test calls NSE's price service (tests/test_data_backups.py re-enables it with a fake).
+os.environ["NSE_MCP_DISABLED"] = "1"
+
 # ── Layer 1: session-wide hard block (runs at conftest import) ───────────────
 
 # Keep only a fingerprint of the production URL — enough to refuse a

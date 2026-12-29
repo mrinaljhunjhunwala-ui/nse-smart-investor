@@ -1222,6 +1222,7 @@ def _auto_close_breached(account: str = None, path: str = "trades.db") -> list:
         if rows.empty:
             return closed
 
+        from utils.live_price import recent_enough
         syms = tuple(rows["ticker"].tolist())
         lp   = _portfolio_live_prices(syms)
 
@@ -1236,7 +1237,7 @@ def _auto_close_breached(account: str = None, path: str = "trades.db") -> list:
             acct_type = paper_account_type(acct)
             _q        = lp.get(tk, {})
             # An end-of-day quote (suspended stock: days-old price) is not a live price.
-            cur       = None if _q.get("eod") else _q.get("price")
+            cur       = _q.get("price") if recent_enough(_q) else None
             side      = _side(r)
 
             # ── MIS square-off ──────────────────────────────────────────────

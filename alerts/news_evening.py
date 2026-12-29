@@ -281,6 +281,11 @@ def run(state: dict, today: str, now: Optional[_dt.datetime] = None) -> int:
         since = previous_session_close(n.replace(hour=15, minute=29), hol)
         items = collect(targets, since, n, {r.get("key") for r in rows}, set(first)) if targets else []
         judged = rate(items) if items else False
+        from data.nse_announcements import announcements_failed
+        if targets and not items and announcements_failed() and state.get("filings_unchecked_evening") != today:
+            if dispatch("📄 <b>Couldn't check filings tonight</b>\nNone of NSE or BSE answered. This is not "
+                        "the same as no new filings.", subject="Filings not checked — NSE Smart Investor"):
+                state["filings_unchecked_evening"] = today
         new = [to_row(it, hol) for it in items]
         news_log.save(rows + new)
         print(f"[news-evening] {len(targets)} stocks, {len(new)} new item(s) since {since:%d %b %H:%M}, "

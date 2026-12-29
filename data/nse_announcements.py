@@ -365,6 +365,14 @@ def _bse_announcements(since: _dt.datetime, until: _dt.datetime, max_pages: int 
     return out
 
 
+_all_failed = False
+
+
+def announcements_failed() -> bool:
+    """True when the last fetch_announcements got no answer from any source (not a quiet day)."""
+    return _all_failed
+
+
 def fetch_announcements(since: _dt.datetime, until: Optional[_dt.datetime] = None) -> List[dict]:
     """Market-wide announcements in [since, until], newest first. Tiers: NSE API -> NSE RSS -> BSE.
     Rows: {symbol, when (IST), category, headline, detail, url, source}. [] on total failure."""
@@ -376,6 +384,7 @@ def fetch_announcements(since: _dt.datetime, until: Optional[_dt.datetime] = Non
         key = f"ann|{s:%Y%m%d%H%M}|{u:%Y%m%d%H%M}"
         hit = _cache_get(key)
         if hit is not None:
+            _set_failed(False)
             return list(hit)
         for source, fn in (("nse_api", lambda: _nse_announcements(s, u)),
                            ("nse_rss", _rss_announcements),
@@ -385,11 +394,19 @@ def fetch_announcements(since: _dt.datetime, until: Optional[_dt.datetime] = Non
                 continue
             out = _window(items, s, u)
             _cache_set(key, out)
+            _set_failed(False)
             return list(out)
+        _set_failed(True)
         return []
     except Exception as e:                                  # noqa: BLE001
         _log_once("fetch_announcements", f"{type(e).__name__}: {e}")
+        _set_failed(True)
         return []
+
+
+def _set_failed(value: bool) -> None:
+    global _all_failed
+    _all_failed = value
 
 
 # ── 2. results filed ────────────────────────────────────────────────────────
