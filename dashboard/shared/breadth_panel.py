@@ -83,6 +83,16 @@ def render_breadth_panel(regime_label: str) -> None:
     )
 
 
+def top_sector_cell(idx: dict):
+    """(tile title, price, 1-day change %) of the best sector index right now, or None."""
+    rows = [(name, *idx[lbl]) for lbl, name in SECTOR_IDX
+            if lbl in idx and isinstance(idx[lbl][1], (int, float))]
+    if not rows:
+        return None
+    name, price, chg = max(rows, key=lambda r: r[2])
+    return (f"{'Top sector' if chg > 0 else 'Least fallen'} · {name}", price, chg)
+
+
 def summary_line(b, idx: dict) -> str:
     """One escaped line: breadth numbers + strongest / weakest sector index.
 
