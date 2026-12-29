@@ -275,6 +275,8 @@ def test_paper_trade_this_queues_or_buys_into_your_picks(tmp_path, monkeypatch):
     assert ex.parse_why(t["reason"])["filled"]["price"] == 300.0   # Experiments can explain it
     assert json.loads(t["reason"][len("Auto: "):])["by"] == "you"
     assert trade.held_or_queued("BBB.NS") == "already held in the Lab account"
+    note = trade.not_placed_note("BBB.NS", "already held in the Lab account")
+    assert "10 shares bought" in note and "₹300.00" in note and "nothing new was bought or ordered" in note
 
 
 def test_daily_job_fills_your_queued_pick(tmp_path, monkeypatch):
