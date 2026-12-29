@@ -79,3 +79,13 @@ def test_render_has_the_section_and_every_part():
     for part in ("## Main vs Lab, side by side", "Ahead:", "BUY + STRONG BUY", "Tomorrow's Watchlist",
                  "Paper books after charges", "lab trades unavailable"):
         assert part in out
+
+
+def test_short_message_has_both_lists_for_both_apps():
+    buy = {h: {"vs_avg": 0.9, "n_ew": 388, "sessions": 8} for h in mvl.HORIZONS}
+    tw = {"net_vs_avg": -1.24, "buy_n": 40}
+    none = {"net_vs_avg": None, "buy_n": 0}
+    text = mvl.short({"buy": {"Main": buy, "Lab": buy}, "tw": {"Main": tw, "Lab": none}})
+    assert "Tomorrow's Watchlist" in text and "• Main: 1.2% behind (40 picks)" in text
+    assert "• Main: 0.9% ahead (388 picks)" in text and "• Lab: no results yet" in text
+    assert "Ahead: too early to say" in text
