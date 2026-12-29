@@ -21,6 +21,8 @@ rc=$?
 [ $rc -eq 0 ] && [ -n "$out" ] || { echo "weekly review failed: $(echo "$out" | tail -n 3)"; exit 1; }
 printf '%s\n' "# Weekly review $DAY" "" "$out" > "$OUT"
 echo "written: $OUT"
+copied=0
+"$PY" scripts/save_report_copy.py "$OUT" || copied=1
 "$PY" - "$OUT" <<'EOF2'
 import sys
 from utils.telegram import TelegramAlerter
@@ -29,3 +31,4 @@ t = TelegramAlerter(model=True)
 for i in range(0, len(text), 3800):
     t.send_text(text[i:i + 3800])
 EOF2
+[ "$copied" -eq 0 ] || { echo "report copy to the database failed"; exit 1; }

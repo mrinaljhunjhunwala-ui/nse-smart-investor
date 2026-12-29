@@ -25,6 +25,9 @@ CALIB="$DIR/$DAY-calibration.txt"
 timeout 15m "$PY" scripts/calibration_report.py > "$CALIB" 2>&1 || echo "(calibration report failed)" >> "$CALIB"
 MOVERS="$DIR/$DAY-movers.txt"
 timeout 5m "$PY" scripts/missed_movers.py > "$MOVERS" 2>&1 || echo "(missed-movers report failed)" >> "$MOVERS"
+# Main vs Lab against the average stock (free, no AI), so it no longer depends on the owner's laptop.
+MAINLAB="$DIR/$DAY-mainlab.txt"
+timeout 10m "$PY" tools/main_vs_lab.py > "$MAINLAB" 2>&1 || echo "(Main vs Lab report failed)" >> "$MAINLAB"
 
 {
   echo "# NSE Smart Investor — VM day report $DAY"
@@ -48,6 +51,9 @@ timeout 5m "$PY" scripts/missed_movers.py > "$MOVERS" 2>&1 || echo "(missed-move
   tail -n 80 "$CALIB"
   echo '```'
   echo
+  echo "## Main vs Lab (against the average stock)"
+  cat "$MAINLAB"
+  echo
   echo "## Big movers: caught or missed"
   echo '```'
   cat "$MOVERS"
@@ -65,7 +71,7 @@ if [ -x "$CLAUDE" ] && [ -d "$ANALYST_HOME/.claude" ]; then
   touch "$MEMORY"
   prompt="You are the daily analyst for a personal NSE (Indian stock market) screening app. The owner is not a coder or trader: write in plain words, no jargon.
 Below are (1) MEMORY: facts learned on earlier days, and (2) today's VM job report.
-Write, in under 300 words: what ran and what failed (and the likely reason), anything in the numbers that looks wrong, what today's picks/alerts were, which big movers the app missed and the most common reason, what the calibration numbers say (are BUY calls beating the Nifty, is anything getting better or worse versus MEMORY), and what to watch tomorrow. Do not invent numbers that are not in the report.
+Write, in under 300 words: first, Main and Lab side by side against the average stock and who is ahead (or too early to say); then what ran and what failed (and the likely reason), anything in the numbers that looks wrong, what today's picks/alerts were, which big movers the app missed and the most common reason, what the calibration numbers say (are BUY calls beating the Nifty, is anything getting better or worse versus MEMORY), and what to watch tomorrow. Do not invent numbers that are not in the report.
 Then a line containing only === MEMORY === followed by the updated MEMORY: the old facts that still matter plus today's new lasting facts, at most 40 short bullet lines, each starting with a date."
   out=$( { echo "=== MEMORY ==="; cat "$MEMORY"; echo; echo "=== TODAY ==="; cat "$REPORT"; } \
          | (cd "$ANALYST_HOME" && HOME="$ANALYST_HOME" timeout 10m "$CLAUDE" -p --model sonnet "$prompt") 2>&1 )
@@ -79,6 +85,10 @@ Then a line containing only === MEMORY === followed by the updated MEMORY: the o
   fi
 fi
 
+# Copy the written notes into the database, which is backed up off this VM every night.
+copied=0
+"$PY" scripts/save_report_copy.py "$REPORT" "$ANALYSIS" "$MEMORY" || copied=1
+
 # Telegram caps a message at 4096 characters: send in pieces.
 "$PY" - "$send" <<'EOF'
 import sys
@@ -88,3 +98,4 @@ t = TelegramAlerter(model=True)
 for i in range(0, len(text), 3800):
     t.send_text(text[i:i + 3800])
 EOF
+[ "$copied" -eq 0 ] || { echo "report copy to the database failed"; exit 1; }
