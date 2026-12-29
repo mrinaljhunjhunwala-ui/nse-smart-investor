@@ -1,4 +1,5 @@
 """Evening news and results reader (owner, 2026-12-13): rating rules, CLI reply, tracking, badge."""
+import time
 import datetime as dt
 
 import pandas as pd
@@ -105,7 +106,9 @@ def test_filings_tab_shows_news_tracking(monkeypatch):
         from dashboard.views import filings
         filings.render()
 
-    at = AppTest.from_function(_app).run()
+    at = AppTest.from_function(_app)
+    at.session_state["_pin_unlocked_at_my_portfolio"] = time.time()
+    at.run()
     assert not at.exception, at.exception
     assert any("Gapped up next open" in d.value.columns for d in at.dataframe)
     assert any("CUPID" in d.value.get("Stock", pd.Series(dtype=str)).tolist() for d in at.dataframe)

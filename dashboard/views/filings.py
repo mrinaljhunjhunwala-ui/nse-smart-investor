@@ -4,6 +4,9 @@ from __future__ import annotations
 
 
 def render() -> None:
+    from dashboard.shared.pin_gate import unlock_inline
+    if not unlock_inline("my_portfolio", "Filings on your stocks", "filings", collapsible=False):
+        return
     _render_filings()
     _render_news_tracking()
 

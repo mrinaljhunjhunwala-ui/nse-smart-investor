@@ -139,6 +139,30 @@ def test_concurrent_log_verdict_writes_exactly_one_row():
     assert len([i for i in ids if i is not None]) == 1
 
 
+# ── a share split applied by two jobs at once ─────────────────────────────────
+
+def test_concurrent_split_is_applied_once():
+    tid = trade_store.open_trade(f"{_sym('S')}.NS", 1000.0, 100, 850.0, 1300.0, timestamp="2026-12-01T10:00:00")
+    barrier, done = threading.Barrier(6), []
+
+    def _worker():
+        barrier.wait()
+        done.append(trade_store.rescale_trade(tid, 2.0, "2026-12-15"))
+
+    threads = [threading.Thread(target=_worker) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    try:
+        r = trade_store.fetch_open().set_index("id").loc[tid]
+        assert (r["price"], r["quantity"], r["sl"], r["tp"]) == (500.0, 200, 425.0, 650.0)
+        assert sorted(done) == [False] * 5 + [True]
+    finally:
+        _exec("DELETE FROM trades WHERE id=?", (tid,))
+        _exec("DELETE FROM user_kv WHERE k IN (?,?)", (f"splits_applied:{tid}", trade_store.levels_key(tid)))
+
+
 # ── calibration on Postgres dtypes (NULL NIFTY → object dtype on pandas 2) ───
 
 def test_calibration_with_all_null_nifty_returns():

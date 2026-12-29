@@ -1,6 +1,7 @@
 """Paper record of Tomorrow's Watchlist picks filled at the next session's open."""
 from __future__ import annotations
 
+import time
 import datetime as dt
 
 import pandas as pd
@@ -150,7 +151,9 @@ def test_watchlist_button_places_an_order_for_the_open_when_closed(store, monkey
     monkeypatch.setattr(tu, "_live_quote_price", lambda tk: 105.0)
     monkeypatch.setattr(tu, "paper_list_accounts", lambda: ["My Account"])
     monkeypatch.setattr(tu, "paper_account_type", lambda name: "CNC")
-    at = AppTest.from_function(_popover_app, kwargs={"next_open": True}).run()
+    at = AppTest.from_function(_popover_app, kwargs={"next_open": True})
+    at.session_state["_pin_unlocked_at_my_portfolio"] = time.time()
+    at.run()
     assert not at.exception
     assert at.number_input(key="t_limit_open").value == 100.5     # close + 0.5%
     at.number_input(key="t_limit_open").set_value(99.0).run()
@@ -158,7 +161,9 @@ def test_watchlist_button_places_an_order_for_the_open_when_closed(store, monkey
     assert [(o["ticker"], o["limit"]) for o in wao.pending_orders("My Account")] == [("AAA.NS", 99.0)]
     assert store.load_by_account("My Account").empty                   # nothing filled at the close
     # Other pages (no next_open) still fill straight away at the live price
-    at2 = AppTest.from_function(_popover_app, kwargs={"next_open": False}).run()
+    at2 = AppTest.from_function(_popover_app, kwargs={"next_open": False})
+    at2.session_state["_pin_unlocked_at_my_portfolio"] = time.time()
+    at2.run()
     assert not at2.exception and at2.button(key="t_confirm") is not None
 
 

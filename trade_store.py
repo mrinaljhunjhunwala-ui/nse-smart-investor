@@ -497,6 +497,43 @@ def edit_trade(
         kv_set(levels_key(trade_id), _now_ist_iso())
 
 
+def rescale_trade(trade_id: int, factor: float, ex_date: str, same_days: int = 5) -> bool:
+    """A split / bonus: `factor` new shares per old one from ex_date (YYYY-MM-DD). Quantity goes up and
+    entry, stop and target come down by it, so the money in the trade is unchanged. The change and its
+    record are one transaction, so two jobs running together can't apply one split twice. True when the
+    trade changed; False when closed, or a split within same_days of ex_date is already recorded."""
+    ensure_schema()
+    _kv_ensure()
+    key, day = f"splits_applied:{int(trade_id)}", datetime.datetime.fromisoformat(ex_date).date()
+    with _get_conn() as conn:
+        cur = conn.cursor()
+        if not _is_pg():
+            cur.execute("BEGIN IMMEDIATE")
+        cur.execute(_q("SELECT price, quantity, sl, tp FROM trades WHERE id=? AND status='OPEN'"
+                       + (" FOR UPDATE" if _is_pg() else "")), (int(trade_id),))
+        row = cur.fetchone()
+        cur.execute(_q("SELECT v FROM user_kv WHERE user_id=? AND k=?"), ("default", key))
+        kv = cur.fetchone()
+        seen = json.loads(kv[0]) if kv and kv[0] else []
+        qty = int(int(row[1]) * factor + 1e-6) if row else 0      # a part share is paid out in cash
+        if qty < 1 or any(abs((datetime.datetime.fromisoformat(s).date() - day).days) <= same_days for s in seen):
+            conn.rollback()
+            return False
+        price, sl, tp = (round(float(x) / factor, 4) if x else x for x in (row[0], row[2], row[3]))
+        cur.execute(_q("UPDATE trades SET price=?, quantity=?, sl=?, tp=? WHERE id=?"),
+                    (price, qty, sl, tp, int(trade_id)))
+        cur.execute(_q("DELETE FROM user_kv WHERE user_id=? AND k=?"), ("default", key))
+        cur.execute(_q("INSERT INTO user_kv (user_id, k, v) VALUES (?,?,?)"),
+                    ("default", key, json.dumps(seen + [ex_date])))
+        conn.commit()
+    # Older daily bars may still be in old prices: the catch-up replays from now on only.
+    kv_set(levels_key(trade_id), _now_ist_iso())
+    peak = kv_get(f"paper_peak:{int(trade_id)}")
+    if peak:
+        kv_set(f"paper_peak:{int(trade_id)}", float(peak) / factor)
+    return True
+
+
 def levels_key(trade_id: int) -> str:
     """kv key holding when a trade's SL / TP were last changed (IST ISO)."""
     return f"levels_set_at:{int(trade_id)}"
@@ -593,15 +630,21 @@ def kv_get(key: str, default: Any = None, user_id: str = "default") -> Any:
     per-user isolation on Streamlit Cloud with login enabled.
     """
     try:
-        _kv_ensure()
-        with _get_conn() as conn:
-            cur = conn.cursor()
-            cur.execute(_q("SELECT v FROM user_kv WHERE user_id=? AND k=?"), (user_id, key))
-            row = cur.fetchone()
-            return json.loads(row[0]) if row and row[0] is not None else default
+        return kv_get_strict(key, default, user_id)
     except Exception as e:
         _log.warning("kv_get(%r, user=%r) failed: %s", key, user_id, e)
         return default
+
+
+def kv_get_strict(key: str, default: Any = None, user_id: str = "default") -> Any:
+    """kv_get that raises when the read fails, so `default` always means "nothing saved". Use it
+    before writing back a value that was read (a failed read must not look like an empty one)."""
+    _kv_ensure()
+    with _get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(_q("SELECT v FROM user_kv WHERE user_id=? AND k=?"), (user_id, key))
+        row = cur.fetchone()
+        return json.loads(row[0]) if row and row[0] is not None else default
 
 
 def lab_kv_get(key: str, default: Any = None, user_id: str = "default") -> Any:

@@ -80,6 +80,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 import trade_store as _store
+from trading import split_adjust as _split_adjust  # noqa: E402
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -436,7 +437,7 @@ def reconcile_paper_exits(account: str = None, history_fn=None) -> list:
                 product=product,
                 today=today,
             )
-            if not hit:
+            if not hit or _split_adjust.blocks_exit(_store, r.to_dict(), hit["exit_price"], today):
                 continue
             # A gap fills at the 09:15 open; any other daily-bar exit is stamped at the close.
             _t = "09:15:00" if hit["reason"].startswith("Gapped") else "15:30:00"
@@ -925,6 +926,9 @@ def _paper_trade_popover(
 
     with st.popover(label, width="stretch"):
         st.markdown(f"**{_tlbl}** — open paper trade")
+        from dashboard.shared.pin_gate import unlock_inline
+        if not unlock_inline("my_portfolio", "Paper trading", f"pop_{key}", collapsible=False):
+            return
 
         # Account selector inside the popover
         _acct_list    = paper_list_accounts()
@@ -1279,7 +1283,7 @@ def _auto_close_breached(account: str = None, path: str = "trades.db") -> list:
             elif sl and side * (cur - sl) <= 0:
                 hit, exit_px, why = "stop", cur, "Auto-closed: stop-loss hit"
 
-            if hit:
+            if hit and not _split_adjust.blocks_exit(_store, r.to_dict(), exit_px, _ist_now().date()):
                 paper_close_trade(trade_id, exit_px, why)
                 closed.append({
                     "ticker":  tk.replace(".NS", ""),
@@ -1395,22 +1399,34 @@ def load_manual_holdings(portfolio: str | None = None) -> list:
     "Papa"), or every portfolio together when `portfolio` is None.
 
     Row: {"ticker": "...", "quantity": float, "avg_buy_price": float, "date_bought": "YYYY-MM-DD"}
-    (the combined list also carries "portfolio").
+    (the combined list also carries "portfolio"). After a failed read holdings_read_failed() is
+    True and the rows are the last ones seen: show them if useful, never save them.
     """
     from utils import portfolios as _pf
     try:
-        pf = _pf.load()
+        pf = _pf.load(strict=True)
+        st.session_state["_manual_holdings_unread"] = False
         return _pf.all_rows(pf) if portfolio is None else pf.get(portfolio, [])
     except Exception as _e:
-        _log.debug("trade_utils.load_manual_holdings kv read: %s", _e)
+        st.session_state["_manual_holdings_unread"] = True
+        _log.warning("trade_utils.load_manual_holdings kv read: %s", _e)
     return st.session_state.get(f"_manual_holdings_{portfolio}", [])
 
 
-def save_manual_holdings(holdings: list, portfolio: str = "Angel One") -> None:
-    """Persist one portfolio's rows (called after every add / edit / delete on My Portfolio)."""
+def holdings_read_failed() -> bool:
+    """True when the last load_manual_holdings() could not read the database."""
+    return bool(st.session_state.get("_manual_holdings_unread"))
+
+
+def save_manual_holdings(holdings: list, portfolio: str = "Angel One") -> bool:
+    """Persist one portfolio's rows (called after every add / edit / delete on My Portfolio).
+    False when nothing was saved; the caller must tell the owner."""
     from utils import portfolios as _pf
-    st.session_state[f"_manual_holdings_{portfolio}"] = holdings
     try:
-        _pf.save(portfolio, holdings)
+        ok = _pf.save(portfolio, holdings)
     except Exception as _e:
-        _log.debug("trade_utils.save_manual_holdings kv write: %s", _e)
+        _log.warning("trade_utils.save_manual_holdings kv write: %s", _e)
+        return False
+    if ok:
+        st.session_state[f"_manual_holdings_{portfolio}"] = holdings
+    return ok

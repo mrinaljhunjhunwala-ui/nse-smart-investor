@@ -103,6 +103,7 @@ from dashboard.shared.trade_utils import (
     load_signal_monitor_state,     # FIX TU5
     save_signal_monitor_state,     # FIX TU5
     load_manual_holdings,          # FIX MH1
+    holdings_read_failed,
     save_manual_holdings,          # FIX MH1
 )
 from dashboard.shared.chart_helpers import _ROOT, render_top_bar, rdylgn_bg, tick_pulse_tracker
@@ -180,6 +181,18 @@ _pf_name = st.segmented_control("Portfolio", _PF_NAMES, default=_PF_NAMES[0], ke
 if _pf_name == _PF_BROKER:
     st.caption("Filled from your Angel One account once a day; it always matches what the broker holds.")
 _holdings = load_manual_holdings(_pf_name)
+if holdings_read_failed():
+    # Editing now would save over the real list with whatever is on screen.
+    st.error("Your saved holdings could not be read just now, so nothing can be changed. "
+             "Nothing is lost. Please refresh in a minute.")
+    st.stop()
+
+
+def _save_or_stop(rows: list) -> None:
+    if not save_manual_holdings(rows, _pf_name):
+        st.error("That change was not saved: the database did not answer. Please try again in a minute.")
+        st.stop()
+
 
 # FIX MH7 — the company-name lookup dropdown lives OUTSIDE the form (so
 # picking a name can update the ticker live), which meant clear_on_submit
@@ -283,7 +296,7 @@ with st.expander("➕ Add a holding", expanded=(len(_holdings) == 0)):
                 "avg_buy_price": float(_mh_price),
                 "date_bought":   _mh_date.isoformat(),
             })
-            save_manual_holdings(_holdings, _pf_name)
+            _save_or_stop(_holdings)
             clear_price_caches()
             # FIX MH7 — reset the lookup dropdown on the NEXT run, not now.
             st.session_state["_mh_clear_pending"] = True
@@ -319,39 +332,48 @@ if _holdings:
             unsafe_allow_html=True,
         )
 
+        # Widgets are keyed by stock, not by row number: a deleted row used to hand its quantity,
+        # price and date to the rows below it (audit 29 Dec 2026).
+        _row_n: dict = {}
         for _i, _h in enumerate(_holdings):
+            _tk = str(_h["ticker"])
+            _row_n[_tk] = _row_n.get(_tk, 0) + 1
+            _rk = f"{_pf_name}_{_tk}_{_row_n[_tk]}"
+            try:
+                _cur_date = _dt.date.fromisoformat(str(_h.get("date_bought"))[:10])
+            except ValueError:
+                _cur_date = None          # unknown stays blank: never saved as today
+            # Rows changed outside these boxes (broker sync, pasted list) win over what the boxes held.
+            _sig = (float(_h["quantity"]), float(_h["avg_buy_price"]), _cur_date)
+            _seen, _ver = st.session_state.get(f"mh_seen_{_rk}", (_sig, 0))
+            if _seen != _sig:
+                _ver += 1                 # new keys = fresh boxes showing the stored values
+            st.session_state[f"mh_seen_{_rk}"] = (_sig, _ver)
+            _keys = [f"mh_{_f}_{_rk}_{_ver}" for _f in ("qty", "price", "date")]
             _mc1, _mc2, _mc3, _mc4, _mc5 = st.columns([2, 1, 1, 1.3, 0.8])
-            _mc1.markdown(f"**{_h['ticker'].replace('.NS','')}**")
+            _mc1.markdown(f"**{_tk.replace('.NS','')}**")
             _new_qty = _mc2.number_input(
-                "Qty", min_value=0.0, step=1.0,
-                value=float(_h["quantity"]), key=f"mh_qty_{_pf_name}_{_i}",
+                "Qty", min_value=0.0, step=1.0, value=_sig[0], key=_keys[0],
                 label_visibility="collapsed",
             )
             _new_price = _mc3.number_input(
-                "Avg ₹", min_value=0.0, step=0.05,
-                value=float(_h["avg_buy_price"]), key=f"mh_price_{_pf_name}_{_i}",
+                "Avg ₹", min_value=0.0, step=0.05, value=_sig[1], key=_keys[1],
                 format="%.2f", label_visibility="collapsed",
             )
-            try:
-                _cur_date = _dt.date.fromisoformat(str(_h.get("date_bought"))[:10])
-            except Exception as _dtparse_e:
-                import logging; logging.getLogger("dashboard.my_portfolio").debug("date_bought parse failed for %s: %s — defaulting to today", _h.get("ticker"), _dtparse_e)
-                _cur_date = _dt.date.today()
             _new_date = _mc4.date_input(
-                "Date", value=_cur_date, key=f"mh_date_{_pf_name}_{_i}",
-                label_visibility="collapsed",
+                "Date", value=_cur_date, key=_keys[2], label_visibility="collapsed",
             )
-            if _mc5.button("🗑️", key=f"mh_del_{_pf_name}_{_i}", width="stretch"):
-                _holdings.pop(_i)
-                save_manual_holdings(_holdings, _pf_name)
+            if _mc5.button("🗑️", key=f"mh_del_{_rk}", width="stretch"):
+                _save_or_stop([r for _j, r in enumerate(_holdings) if _j != _i])
                 clear_price_caches()
                 st.rerun()
-            if (_new_qty != _h["quantity"] or _new_price != _h["avg_buy_price"]
-                    or _new_date.isoformat() != str(_h.get("date_bought"))[:10]):
+            if (_new_qty, _new_price, _new_date) != _sig:
                 _h["quantity"]      = float(_new_qty)
                 _h["avg_buy_price"] = float(_new_price)
-                _h["date_bought"]   = _new_date.isoformat()
-                save_manual_holdings(_holdings, _pf_name)
+                if _new_date != _cur_date:
+                    _h["date_bought"] = _new_date.isoformat() if _new_date else ""
+                _save_or_stop(_holdings)
+                st.session_state[f"mh_seen_{_rk}"] = ((float(_new_qty), float(_new_price), _new_date), _ver)
 
 with st.expander(f"📄 Paste or upload a list for {_pf_name}", expanded=False):
     st.caption("One stock per line: ticker, quantity, average price (e.g. ITC, 50, 412.5). "
@@ -365,7 +387,7 @@ with st.expander(f"📄 Paste or upload a list for {_pf_name}", expanded=False):
         if _new:
             _keep = {r["ticker"] for r in _new}
             _holdings = [h for h in _holdings if h["ticker"] not in _keep] + _new
-            save_manual_holdings(_holdings, _pf_name)
+            _save_or_stop(_holdings)
             clear_price_caches()
             st.success(f"Saved {len(_new)} stock(s) to {_pf_name}.")
         if _bad:

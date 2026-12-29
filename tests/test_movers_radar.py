@@ -285,6 +285,7 @@ def kvstore(monkeypatch):
     import trade_store as store
     kv = {}
     monkeypatch.setattr(store, "kv_get", lambda k, d=None, user_id="default": kv.get(k, d))
+    monkeypatch.setattr(store, "kv_get_strict", store.kv_get)
     monkeypatch.setattr(store, "kv_set", lambda k, v, user_id="default", compact=False: kv.__setitem__(k, v) or True)
     return kv
 

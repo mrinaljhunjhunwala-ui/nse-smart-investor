@@ -2,6 +2,7 @@
 queued orders vs manual trades, account rename, limit-fill stops, short trades."""
 from __future__ import annotations
 
+import time
 import datetime as dt
 import os
 import socket
@@ -41,7 +42,9 @@ def _page(monkeypatch, quotes):
     monkeypatch.setattr(tu, "_portfolio_live_prices", lambda syms: quotes)
     monkeypatch.setattr(tu, "_auto_close_breached", lambda *a, **k: [])
     monkeypatch.setattr(tu, "reconcile_paper_exits", lambda *a, **k: [])
-    at = AppTest.from_file(_PAGE, default_timeout=120).run()
+    at = AppTest.from_file(_PAGE, default_timeout=120)
+    at.session_state["_pin_unlocked_at_my_portfolio"] = time.time()
+    at.run()
     assert not at.exception
     return at
 

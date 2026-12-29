@@ -320,9 +320,15 @@ with tab_log:
     else:
         st.caption("No verdict has changed between logged sessions yet.")
     st.divider()
+    # The log quotes holding and portfolio alerts word for word, so it opens with the owner's PIN.
+    try:
+        from dashboard.shared.pin_gate import unlock_inline as _unlock_log
+        _log_open = _unlock_log("my_portfolio", "Alerts sent", "today_alerts")
+    except Exception:
+        _log_open = False
     log = None
     shown = None
-    for back in range(0, 4):
+    for back in range(0, 4) if _log_open else ():
         d = _TODAY - _dt.timedelta(days=back)
         got = _kv(f"alerts_sent:{d.isoformat()}")
         if isinstance(got, list) and got:
@@ -330,7 +336,9 @@ with tab_log:
             break
     st.markdown("**Alerts sent** · everything that went to Telegram"
                 + ("" if shown in (None, _TODAY) else f" · last on {shown:%a %d %b}"))
-    if not log:
+    if not _log_open:
+        st.caption("🔒 These name your own stocks, so they open with the PIN.")
+    elif not log:
         st.caption("No alerts logged yet. Each alert is recorded here from now on.")
     else:
         for a in reversed(log):
