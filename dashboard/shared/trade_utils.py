@@ -877,7 +877,8 @@ def _paper_trade_popover(
     ticker: str, entry: float, sl: float, tp: float,
     reason: str, key: str, label: str = "📌 Paper Trade", next_open: bool = False,
 ) -> None:
-    """Open-a-paper-trade popover that enters at the live market price by default.
+    """Open-a-paper-trade popover: buys at the live price, or waits until the stock reaches the
+    typed price (trading/limit_orders.py).
 
     next_open (Tomorrow's Watchlist): while the market is closed the trade can't fill at the
     last close, so it is placed as an order that fills at the next session's 09:15 open
@@ -955,27 +956,24 @@ def _paper_trade_popover(
 
         # FIX TU6: use retried live quote
         _live          = _live_quote_price(ticker)
-        _default_entry = _live if (_live and _live > 0) else _analysis_entry
+        _open_now      = _is_market_open()
 
-        if _live and _analysis_entry and abs(_live - _analysis_entry) / _analysis_entry > 0.002:
-            _drift = (_live / _analysis_entry - 1) * 100
-            st.caption(
-                f"🔴 **Live ₹{_live:,.2f}** vs analysis ₹{_analysis_entry:,.2f} "
-                f"({_drift:+.2f}%). Entry defaults to live; SL/TP re-anchored."
-            )
-        elif _live:
-            st.caption(f"🟢 Entering at **live ₹{_live:,.2f}** (matches analysis).")
+        if _open_now and _live:
+            st.caption(f"🟢 The stock is at **₹{_live:,.2f}** now.")
+        elif _open_now:
+            st.caption("⚠️ Live price unavailable. The order will wait for a real price.")
         else:
-            st.caption(
-                "⚠️ Live price unavailable after retries — using the analysis entry. "
-                "Verify before trusting the fill."
-            )
+            st.caption("🌙 The market is closed. The order waits for the next trading day.")
 
-        entry_use = st.number_input(
-            "Entry price (₹) — defaults to LIVE, editable for a limit",
-            min_value=0.01, value=round(float(_default_entry or 0.01), 2),
-            step=0.05, format="%.2f", key=f"{key}_entry",
+        # Empty on purpose: a pre-filled box reset itself as the live price moved.
+        _typed = st.number_input(
+            "Your price (₹): the most you'll pay. Leave empty to buy at the current price",
+            min_value=0.01, value=None, step=0.05, format="%.2f", key=f"{key}_entry",
         )
+        entry_use = float(_typed or _live or _analysis_entry or 0.01)
+        if _typed and (not _open_now or not _live or _typed < _live):
+            st.caption(f"⏳ Nothing is bought until the price is ₹{_typed:,.2f} or lower. "
+                       "If it never gets there that day, the order is dropped.")
         sl_use = round(entry_use - _sl_dist, 2) if _sl_dist is not None else (float(sl) if sl else 0.0)
         if sl_use > 0:   # show the stop paper_open_trade saves: never more than 8% below the entry
             sl_use = _store.cap_buy_stop(entry_use, sl_use)
@@ -1014,23 +1012,31 @@ def _paper_trade_popover(
             st.error(f"With entry ₹{entry_use:,.2f} the stop would be ₹{sl_use:,.2f}. "
                      "Raise the entry price; the stop sits ₹{:,.2f} below it.".format(_sl_dist))
         if st.button(
-            "✅ Confirm & Open", key=f"{key}_confirm",
+            "✅ Confirm", key=f"{key}_confirm",
             type="primary", width="stretch", disabled=_sl_bad,
         ):
-            _id = paper_open_trade(
-                ticker, float(entry_use), int(qty),
-                sl=sl_use, tp=tp_use, reason=reason,
-                account=_selected_acct,
-            )
-            st.toast(
-                f"📌 Opened #{_id}: {int(qty)} × {_tlbl} @ ₹{entry_use:,.2f} "
-                f"in '{_selected_acct}'",
-                icon="✅",
-            )
-            st.session_state[_msg_key] = (
-                f"Opened #{_id}: {int(qty)} × {_tlbl} @ ₹{entry_use:,.2f} "
-                f"in '{_selected_acct}'"
-            )
+            from trading import limit_orders as _lo
+
+            def _levels(price):
+                stop = round(price - _sl_dist, 2) if _sl_dist is not None else (float(sl) if sl else 0.0)
+                if stop > 0:
+                    stop = _store.cap_buy_stop(price, stop)
+                target = round(price + _tp_dist, 2) if _tp_dist is not None else (float(tp) if tp else 0.0)
+                return stop or None, target or None
+
+            try:
+                _res = _lo.submit(ticker, int(qty), _selected_acct, _typed, _levels,
+                                  reason=reason, ref=_analysis_entry)
+            except ValueError as e:
+                st.error(f"Order not placed: {e}")
+                return
+            if _res["status"] == "filled":
+                _said = f"Bought {int(qty)} × {_tlbl} @ ₹{_res['price']:,.2f} in '{_selected_acct}'"
+            else:
+                _said = (f"Waiting order: {int(qty)} × {_tlbl}, buys only at ₹{_res['price']:,.2f} or lower "
+                         f"on {_res['day']:%d %b}, in '{_selected_acct}'. Not bought yet; see Paper Trades.")
+            st.toast(f"📌 {_said}", icon="✅")
+            st.session_state[_msg_key] = _said
             # FIX TU-confirm: paper_open_trade() writes straight to trade_store
             # (uncached) — nothing here needs st.cache_data invalidated. The old
             # blanket st.cache_data.clear() also wiped Top Picks (5-min scan),

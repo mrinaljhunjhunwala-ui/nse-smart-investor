@@ -146,6 +146,9 @@ def test_the_pop_up_shows_the_stop_it_saves(store, monkeypatch):
     from streamlit.testing.v1 import AppTest
     from dashboard.shared import trade_utils as tu
     monkeypatch.setattr(tu, "_live_quote_price", lambda t: 100.0)
+    from trading import limit_orders as lo   # a buy happens at once only while the market is open
+    monkeypatch.setattr(lo, "market_open", lambda now: True)
+    monkeypatch.setattr(lo, "_live_quote", lambda t: {"price": 100.0})
     at = AppTest.from_function(_popover, default_timeout=30)
     at.session_state["_pin_unlocked_at_my_portfolio"] = time.time()
     at.run()
