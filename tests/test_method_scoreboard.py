@@ -74,10 +74,10 @@ def test_a_stock_bought_twice_counts_once_at_its_average():
 def test_main_and_lab_are_measured_the_same_way_from_labs_first_day():
     main = pd.DataFrame([_call("2026-11-02", "A.NS", 1.3, 0.0), _call("2026-12-01", "B.NS", 20.3, 1.0),
                          _call("2026-12-14", "C.NS", 3.3, 1.0), _call("2026-12-15", "D.NS", None, None)])
-    lab = pd.DataFrame([{"logged_date": "2026-12-14", "ticker": "X.NS", "source": "lab_top_picks",
-                         "verdict": "BUY", "ret_5d": 3.3}])
+    lab = pd.DataFrame([dict(_call("2026-12-14", "X.NS", 3.3, 1.0), source="lab_top_picks"),
+                        dict(_call("2026-12-10", "W.NS", 9.9, 1.0), source="lab_tomorrow_watchlist")])
     c = MS.call_ledgers(main, lab)
-    assert c["start"] == "2026-12-14" and "ew_ret_5d" not in lab.columns
+    assert c["start"] == "2026-12-14"
     m, lb = (MS.call_months(c[k]) for k in ("main", "lab"))
     assert m["2026-12"] == lb["2026-12"] == {"gap": pytest.approx(2.0), "days": 1}   # 1 Dec is left out
     assert m["2026-11"]["gap"] == pytest.approx(1.0)                                 # earlier months stay whole

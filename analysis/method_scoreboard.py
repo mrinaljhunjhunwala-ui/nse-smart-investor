@@ -23,6 +23,7 @@ from analysis.lab.books import CAPITAL
 
 MIN_DAYS = 5        # a month with fewer days of results is marked "few days"
 CALLS, ACCOUNT = "calls", "account"
+LAB_CALLS = "lab_top_picks"
 # key, name, plain words, kind, lab book key (accounts only)
 METHODS = (
     ("main", "Main score", "Main app's BUY calls, each held 1 week", CALLS, None),
@@ -32,13 +33,12 @@ METHODS = (
 
 
 def call_ledgers(main: Optional[pd.DataFrame], lab: Optional[pd.DataFrame]) -> Dict[str, Any]:
-    """{"main", "lab", "start"}: both apps' calls ready to compare. The lab stores no average-stock result, so
-    its calls get the main app's figure for the same day. "start" = Lab's first graded day (None before it)."""
+    """{"main", "lab", "start"}: both apps' calls ready to compare. lab = analysis.lab.ledger_read.lab_ledger
+    (it carries the main app's average-stock result for the same day). "start" = Lab's first graded day."""
     main = main if main is not None else pd.DataFrame()
-    lab = lab.copy() if lab is not None else pd.DataFrame()
-    if not lab.empty and {"logged_date", "ew_ret_5d"} <= set(main.columns):
-        ew = main.assign(d=main["logged_date"].astype(str).str[:10]).groupby("d")["ew_ret_5d"].first()
-        lab["ew_ret_5d"] = lab["logged_date"].astype(str).str[:10].map(ew)
+    lab = lab if lab is not None else pd.DataFrame()
+    if not lab.empty:
+        lab = lab[lab["source"] == LAB_CALLS]          # not the Lab's watchlist rows
     g = _graded_buys(lab)
     start = str(g["day"].min()) if len(g) else None
     if start and not main.empty:

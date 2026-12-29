@@ -168,7 +168,7 @@ def test_simple_scoreboard_shows_live_months_and_stock_names(offline, monkeypatc
                     (cur.lastrowid,))                        # 9.0 - 0.3 charges - 4.7 = 4 ahead
     monkeypatch.setattr(trade_store, "_SQLITE_PATH", main_path)
     assert len(trade_store.lab_trades(steady_book.strategy)) == 1
-    assert trade_store.lab_trades("nothing").empty and len(trade_store.lab_calls()) == 1
+    assert trade_store.lab_trades("nothing").empty
 
     at = AppTest.from_file(_PAGE, default_timeout=120).run()
     assert not at.exception, at.exception

@@ -376,6 +376,26 @@ def analyse_holdings(
     return out
 
 
+# ── Advice log (owner, 28 Dec 2026): record ADD / TRIM / SELL so it can be graded ──
+ADVICE_LOG_KEY = "portfolio_advice_log"
+ADVICE_LOG_MAX = 600
+ADVICE_HORIZONS = (5, 10, 20)
+
+
+def record_advice(log: Optional[dict], holdings: List[HoldingPosture], today: str) -> dict:
+    """{"last": {symbol: posture}, "entries": [...]} with one new entry each time a holding's advice
+    CHANGES to add, trim or sell. The same advice repeated on later days is not counted again."""
+    log = log if isinstance(log, dict) else {}
+    last = dict(log.get("last") or {})
+    entries = list(log.get("entries") or [])
+    for h in holdings:
+        if h.posture != last.get(h.symbol) and h.posture in ("ADD_WATCH", "TRIM_WATCH", "EXIT_WATCH"):
+            entries.append({"date": today, "symbol": h.symbol, "advice": posture_display(h.posture),
+                            "price": float(h.ltp)})
+        last[h.symbol] = h.posture
+    return {"last": last, "entries": entries[-ADVICE_LOG_MAX:]}
+
+
 def analyse_positions(
     positions_day: List[Dict],
     fetcher: Callable[[str], Optional[pd.DataFrame]],

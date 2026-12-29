@@ -109,3 +109,34 @@ def test_filings_tab_shows_news_tracking(monkeypatch):
     assert not at.exception, at.exception
     assert any("Gapped up next open" in d.value.columns for d in at.dataframe)
     assert any("CUPID" in d.value.get("Stock", pd.Series(dtype=str)).tolist() for d in at.dataframe)
+
+
+CUPID_SAST = ("Disclosure received from the Promoter and Chairman. Disclosure under Regulation 29(2) of SEBI "
+              "(Substantial Acquisition of Shares and Takeovers) Regulations for the acquisition of 9,20,000 "
+              "equity shares of face value of Re. 1/- each in Open Market.")
+
+
+def test_vague_filing_is_opened_and_kept_only_when_it_says_something():
+    when = dt.datetime(2026, 12, 22, 17, 15, tzinfo=IST)
+    filings = [{"symbol": "CUPID", "category": "General Updates", "headline": "a", "when": when, "url": "u/1.pdf"},
+               {"symbol": "DULL", "category": "Updates", "headline": "b", "when": when, "url": "u/2.pdf"}]
+    out = NE.open_vague(filings, set(), read=lambda u: CUPID_SAST if u == "u/1.pdf" else "Newspaper notice.")
+    assert [x["symbol"] for x in out] == ["CUPID"]
+    assert out[0]["facts"] == ["Promoter filing: acquisition of 9,20,000 equity shares"]
+    seen = {NE._key(filings[0], "filing")}
+    assert NE.open_vague(filings[:1], seen, read=lambda u: 1 / 0) == []
+
+
+def test_recent_high_scorers_stay_on_the_reading_list(tmp_path, monkeypatch):
+    import sqlite3
+
+    import trade_store as store
+    db = tmp_path / "s.db"
+    with sqlite3.connect(db) as c:
+        c.execute("CREATE TABLE daily_scores (logged_date TEXT, ticker TEXT, score REAL)")
+        c.executemany("INSERT INTO daily_scores VALUES (?, ?, ?)",
+                      [("2026-12-15", "CUPID.NS", 79), ("2026-12-24", "CUPID.NS", 50),
+                       ("2026-12-24", "LOW.NS", 40)])
+    monkeypatch.setattr(store, "_get_conn", lambda: sqlite3.connect(db))
+    monkeypatch.setattr(store, "_q", lambda q: q)
+    assert NE._symbols_recent("2026-12-24") == ["CUPID"]

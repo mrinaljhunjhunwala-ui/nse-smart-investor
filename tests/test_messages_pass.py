@@ -36,7 +36,9 @@ def test_buy_line_carries_the_plan():
     assert len(lines) == 2
     # Hold till fade since 17 Dec 2026: a 15% stop, no target, no risk/reward
     assert lines[0].endswith("₹84.06 · stop ₹71.45 (15% below)") and "target" not in lines[0]
-    assert "hold till score below 40" in lines[1] and "skip above ₹85.74" in lines[1]
+    # When to sell is the message's closing line since 28 Dec 2026, not repeated under every stock
+    assert "score 75.1/90 (Hospitality)" in lines[1] and "don't buy above ₹85.74" in lines[1]
+    assert any("sell if it falls below 40" in ln for ln in CA._format_verdict_alert("BUY", b, None, "", None))
     assert "reward" not in lines[1]
 
 
@@ -51,8 +53,8 @@ def test_digest_lines_carry_the_plan_but_no_stop_names_do_not():
              "lab_stage": 2}]
     text = "\n".join(CA._digest_lines(buys, "2026-11-17T03:13:00+00:00", 5))
     a, b = text.split("BBB")[0], text.split("BBB")[1]
-    assert "stop ₹85.00 (15% below)" in a and "hold till score below 40" in a and "target" not in a
-    assert "skip above" not in b and "no stop available" in b
+    assert "stop ₹85.00 (15% below)" in a and "don't buy above ₹102.00" in a and "target" not in a
+    assert "don't buy above" not in b and "no stop available" in b
     assert "Hold while the score stays strong" in text
 
 

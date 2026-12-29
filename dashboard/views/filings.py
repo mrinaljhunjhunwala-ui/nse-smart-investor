@@ -45,7 +45,7 @@ def _render_news_tracking() -> None:
     if not news:
         st.info("Nothing rated yet. The server reads each evening's results and news after the close.")
         return
-    st.caption("Each evening the server rates results and news for your stocks and the day's high scorers "
+    st.caption("Each evening the server rates results and news for your stocks, recent high scorers and sharp fallers "
                "🟢 good / ⚪ routine / 🔴 bad. Then it tracks the next morning's opening gap and the "
                "5 and 20 trading days after, against the average stock. A reading of the news, not advice; "
                "it does not change any score.")

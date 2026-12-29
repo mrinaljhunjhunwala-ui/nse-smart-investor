@@ -112,7 +112,8 @@ def test_regime_calibration_groups_bullish_verdicts_only():
 
 # ── pre-registered decision rule ─────────────────────────────────────────────
 
-_SMALL_RULE = dict(vl.DECISION_RULE, min_verdicts=6, min_days=3)
+# these fixtures store Nifty returns, so the mechanics are tested on the Nifty reading
+_SMALL_RULE = dict(vl.on_nifty(vl.DECISION_RULE), min_verdicts=6, min_days=3)
 
 
 def test_rule_is_insufficient_below_sample_floor():
@@ -134,8 +135,23 @@ def test_rule_met_and_not_met():
 def test_registered_rule_is_frozen():
     r = vl.DECISION_RULE
     assert (r["registered_on"], r["horizon_days"], r["min_verdicts"], r["min_days"],
-            r["threshold_pct"]) == ("2026-09-29", 20, 150, 30, 50.0)
+            r["threshold_pct"]) == ("2026-12-28", 20, 150, 30, 50.0)
+    assert r["benchmark"] == "avg_stock"      # owner, 28 Dec 2026
     assert tuple(r["verdicts"]) == ("BUY", "STRONG BUY")
+
+
+def test_rule_judges_against_the_average_stock_not_the_nifty():
+    days = [f"2026-09-{d:02d}" for d in (1, 2, 3, 4, 7, 8, 9, 10)]
+    # every pick beats a flat Nifty but lags the average stock (+5)
+    _seed([(d, f"{d}-{i}.NS", "BUY", 3.0, 0.0) for d in days for i in range(2)])
+    with sqlite3.connect(trade_store._SQLITE_PATH) as con:
+        con.executemany("INSERT INTO universe_ew_returns (logged_date, ew_ret_20d) VALUES (?, 5.0)",
+                        [(d,) for d in days])
+    rule = dict(vl.DECISION_RULE, min_verdicts=6, min_days=3)
+    res = vl.evaluate_decision_rule(rule)
+    assert res["status"] == "not_met" and res["mean_alpha"] == -2.0
+    assert vl.evaluate_decision_rule(vl.on_nifty(rule))["status"] == "met"
+    assert "the average stock" in vl.plain_summary(res)["headline"]
 
 
 def test_rule_floors_count_only_rows_with_a_nifty_return():
@@ -158,7 +174,7 @@ def test_regime_ignores_the_logged_days_own_close():
 def test_registered_rising_rule_is_frozen():
     r = vl.DECISION_RULE_RISING
     assert (r["registered_on"], r["regime"], r["horizon_days"], r["min_verdicts"], r["min_days"],
-            r["threshold_pct"]) == ("2026-10-02", "Rising", 20, 150, 30, 50.0)
+            r["threshold_pct"]) == ("2026-12-28", "Rising", 20, 150, 30, 50.0)
     assert tuple(r["verdicts"]) == ("BUY", "STRONG BUY")
     assert "regime" not in vl.DECISION_RULE           # the original rule stays pooled
 
@@ -169,7 +185,7 @@ def test_rising_rule_counts_only_rising_days():
     falling = [str(n.index[k].date()) for k in (25, 26, 27, 28)]
     rising = [str(n.index[k].date()) for k in (55, 56, 57, 58, 59)]
     _seed([(d, f"{d}-{i}.NS", "BUY", 3.0, 0.0) for d in falling + rising for i in range(2)])
-    rule = dict(vl.DECISION_RULE_RISING, min_verdicts=6, min_days=3, threshold_pct=10.0)
+    rule = dict(vl.on_nifty(vl.DECISION_RULE_RISING), min_verdicts=6, min_days=3, threshold_pct=10.0)
     res = vl.evaluate_decision_rule(rule, nifty_df=n)
     assert res["n_days"] == 5 and res["n"] == 10 and res["status"] == "met"
     assert vl.evaluate_decision_rule(rule, nifty_df=None)["status"] == "insufficient"

@@ -256,9 +256,9 @@ def _registered_lines(vl: Any, df: pd.DataFrame, nifty: Optional[pd.DataFrame]) 
         try:
             r = vl.evaluate_decision_rule(rule, nifty_df=nifty)
             out.append(f"  {name}: {r['status']} · {r['n_alpha']} verdicts (need {rule['min_verdicts']}) over "
-                       f"{r['alpha_days']} days (need {rule['min_days']}) · days ahead of the Nifty "
+                       f"{r['alpha_days']} days (need {rule['min_days']}) · days ahead of the average stock "
                        f"{_f(r['day_win_vs_nifty'], '%', False)} · 95% low "
-                       f"{_f(r['wilson_lower_days_vs_nifty'], '%', False)} · average vs Nifty "
+                       f"{_f(r['wilson_lower_days_vs_nifty'], '%', False)} · average vs the average stock "
                        f"{_f(r['mean_alpha'], ' pts')}")
         except Exception as e:                                  # noqa: BLE001
             out.append(f"  {name}: could not be evaluated ({type(e).__name__}: {e})")
@@ -267,7 +267,7 @@ def _registered_lines(vl: Any, df: pd.DataFrame, nifty: Optional[pd.DataFrame]) 
         w = vl.evaluate_watchlist_rule(rows)
         out.append(f"  WATCHLIST_RULE: {w['status']} · {w['picks']} picks over {w['days']} days · hit "
                    f"{_f(w.get('hit_pct'), '%', False)} · 95% low {_f(w.get('hit_lower_pct'), '%', False)} · "
-                   f"net vs Nifty {_f(w.get('avg_vs_nifty_net'), ' pts')}")
+                   f"net vs average stock {_f(w.get('avg_vs_nifty_net'), ' pts')}")
         by = vl.results_by_list(rows)
         if by is not None and not by.empty:
             out += ["", "=== Results by list (direction-aware, after a 0.25% round trip) ==="]

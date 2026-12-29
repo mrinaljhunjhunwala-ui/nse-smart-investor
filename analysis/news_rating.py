@@ -114,3 +114,28 @@ def head_start(rows: List[Dict[str, Any]]) -> pd.DataFrame:
             row[f"{h} days vs average stock %"] = round(float(e.mean()), 2) if len(e) else None
         out.append(row)
     return pd.DataFrame(out, columns=cols)
+
+
+MIN_MARKS = 30          # below this many marks with a result, a rating reads "too early"
+
+
+def mark_grades(rows: List[Dict[str, Any]]) -> pd.DataFrame:
+    """For Verdict Calibration: one line per rating with the 5 / 20-session move against the average
+    stock, shown only once MIN_MARKS marks have that result."""
+    cols = ["Mark", "Marks", *(f"{h} days later vs average stock" for h in HORIZONS)]
+    df = pd.DataFrame(rows or [])
+    if df.empty or "rating" not in df.columns:
+        return pd.DataFrame(columns=cols)
+    for c in (*(f"ret_{h}d" for h in HORIZONS), *(f"ew_{h}d" for h in HORIZONS)):
+        df[c] = pd.to_numeric(df[c], errors="coerce") if c in df.columns else float("nan")
+    out = []
+    for r in ("good", "routine", "bad"):
+        g = df[df["rating"] == r]
+        row = {"Mark": f"{EMOJI[r]} {r}", "Marks": int(len(g))}
+        for h in HORIZONS:
+            e = (g[f"ret_{h}d"] - g[f"ew_{h}d"]).dropna()
+            row[f"{h} days later vs average stock"] = (
+                f"{e.mean():+.1f} points ({len(e)} marks)" if len(e) >= MIN_MARKS
+                else f"Too early ({len(e)} of {MIN_MARKS})")
+        out.append(row)
+    return pd.DataFrame(out, columns=cols)

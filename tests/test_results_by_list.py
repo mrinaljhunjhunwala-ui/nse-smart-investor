@@ -106,12 +106,12 @@ def test_next_open_entry_falls_back_to_close_and_empty_input():
 
 def test_watchlist_rule_is_frozen():
     assert vl.WATCHLIST_RULE == {
-        "registered_on": "2026-11-09", "source": "tomorrow_watchlist",
+        "registered_on": "2026-12-28", "benchmark": "avg_stock", "source": "tomorrow_watchlist",
         "buckets": ("breakout", "reversal_bull", "breakdown", "reversal_bear"),
         "logged_from": "2026-11-04", "horizon_days": 5, "min_verdicts": 100, "min_days": 30,
         "cost_pct": 0.25, "threshold_pct": 50.0, "entry": "close",
     }
-    assert vl.DECISION_RULE["registered_on"] == "2026-09-29"       # untouched
+    assert vl.DECISION_RULE["registered_on"] == "2026-12-28"
     assert vl.DECISION_RULE["horizon_days"] == 20 and vl.DECISION_RULE["min_verdicts"] == 150
 
 
@@ -121,7 +121,7 @@ def _tw_rows(n_days, per_day, up_ret, dn_ret, start="2026-11-04"):
         for i in range(per_day):
             rows.append(_row("tomorrow_watchlist", d, f"U{i}.NS", up_ret, 0.0, "breakout"))
             rows.append(_row("tomorrow_watchlist", d, f"D{i}.NS", dn_ret, 0.0, "breakdown"))
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows).assign(ew_ret_5d=0.0)       # a flat average stock
 
 
 def test_watchlist_rule_states():

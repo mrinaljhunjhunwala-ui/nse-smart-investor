@@ -16,6 +16,32 @@ _BONUS = re.compile(r"bonus\s+(?:issue|shares?)[^.]{0,60}?"
                     r"(\d+\s*:\s*\d+|\d+\s*\(?[a-z ]*\)?\s*for\s*every\s*\d+)", re.I)
 
 
+# Headings that say nothing about the content; the PDF has to be opened to know what was filed.
+VAGUE_CATEGORIES = ("general updates", "updates", "general")
+_KEY_LINES = (
+    re.compile(r"(?:acquisition|disposal|sale|purchase) of [0-9][0-9,]* (?:equity )?shares", re.I),
+    re.compile(r"(?:received|bagged|secured|awarded)\b[^.]{0,60}?\b(?:orders?|contracts?|letter of intent|"
+               r"letter of award)\b[^.]{0,80}", re.I),
+    re.compile(r"(?:show[- ]cause notice|search and seizure|penalty of|resignation of|default(?:ed)? (?:in|on))"
+               r"[^.]{0,100}", re.I),
+)
+
+
+def is_vague(category: str) -> bool:
+    return str(category or "").strip().lower() in VAGUE_CATEGORIES
+
+
+def key_line(text: str) -> str:
+    """The one line in a vaguely titled filing that matters to a shareholder (shares bought or sold, an
+    order won, a notice, penalty, resignation or default); '' when there is none."""
+    t = re.sub(r"\s+", " ", text or "")
+    for i, rx in enumerate(_KEY_LINES):
+        if m := rx.search(t):
+            line = m.group(0).strip()
+            return ("Promoter filing: " + line) if i == 0 and "promoter" in t.lower() else line
+    return ""
+
+
 def extract_facts(text: str) -> List[str]:
     t = re.sub(r"\s+", " ", text or "")
     out: List[str] = []
