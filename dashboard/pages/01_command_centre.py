@@ -1035,7 +1035,8 @@ try:
         st.markdown(_dh_render(_dh_checks), unsafe_allow_html=True)
         try:
             from dashboard.shared.cache import get_price_store_status, price_source_caption
-            st.caption(price_source_caption(get_price_store_status()))
+            from data.upstox_fetcher import is_configured as _upstox_on
+            st.caption(price_source_caption(get_price_store_status(), upstox=_upstox_on()))
         except Exception as _ps_e:
             import logging
             logging.getLogger("dashboard.command_centre").debug("price-store caption skipped: %s", _ps_e)
