@@ -13,12 +13,10 @@ if _ROOT not in sys.path:
 
 from dashboard.shared.design import apply_design  # noqa: E402
 from dashboard.shared.nav import _PAGE_VIEWS, render_sidebar  # noqa: E402
-from dashboard.shared.chart_helpers import render_top_bar  # noqa: E402
 from dashboard.views import view_switch  # noqa: E402
 
 apply_design()
 render_sidebar(current="Find Ideas")
-render_top_bar()
 
 _KEY, _VIEWS = _PAGE_VIEWS["Find Ideas"]
 _view = view_switch(_KEY, _VIEWS)

@@ -52,7 +52,6 @@ from analysis import verdict_ledger as _vl        # noqa: E402
 import trade_store as _store                       # noqa: E402
 from dashboard.shared.design import apply_design   # noqa: E402
 from dashboard.shared.nav import render_sidebar    # noqa: E402
-from dashboard.shared.chart_helpers import render_top_bar  # noqa: E402
 from dashboard.shared.tokens import COLORS as _TK  # noqa: E402
 from dashboard.shared.ui_components import section_header  # noqa: E402
 from analysis.action_labels import (                       # noqa: E402
@@ -67,7 +66,6 @@ from analysis.action_labels import (                       # noqa: E402
 # calibration page picks up the same chrome as every other page.
 apply_design()
 render_sidebar(current="Verdict Calibration")
-render_top_bar()
 
 st.markdown('<h1 class="page-title-serif">Verdict <em>Calibration &amp; Shadow Trades</em></h1>', unsafe_allow_html=True)
 

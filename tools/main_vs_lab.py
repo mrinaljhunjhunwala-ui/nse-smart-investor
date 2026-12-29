@@ -312,9 +312,29 @@ def collect() -> dict:
             "books": books, "equity": [(names.get(k, k), *rest) for k, *rest in book_equity(daily)]}
 
 
+def summary(d: dict, today: str = "") -> dict:
+    """The few numbers Command Centre's small box shows: BUY calls after 5 days against the average
+    stock, after charges."""
+    from analysis.tw_scorecard import CHARGES
+    apps = {}
+    for app in ("Main", "Lab"):
+        s = d["buy"][app][5]
+        apps[app] = {"vs_avg": None if s["vs_avg"] is None else round(s["vs_avg"] - CHARGES, 2),
+                     "n": s["n_ew"], "sessions": s["sessions"]}
+    early = any(a["n"] < MIN_PICKS or a["sessions"] < MIN_SESSIONS for a in apps.values())
+    return {"date": today or _dt.date.today().isoformat(), "start": d.get("start"), "apps": apps,
+            "too_early": early}
+
+
 def main(argv: Optional[list] = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    d = collect()
     print(f"<!-- tools/main_vs_lab.py, {_dt.datetime.now():%Y-%m-%d %H:%M} -->")
-    print(render(collect()))
+    print(render(d))
+    if len(argv) == 2 and argv[0] == "--json":
+        import json
+        with open(argv[1], "w", encoding="utf-8") as f:
+            json.dump(summary(d), f)
     return 0
 
 

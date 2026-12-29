@@ -43,7 +43,6 @@ if _ROOT not in sys.path:
 import streamlit as st
 from dashboard.shared.design import apply_design
 from dashboard.shared.nav import render_sidebar
-from dashboard.shared.chart_helpers import render_top_bar
 from dashboard.shared.tokens import COLORS as _TK  # noqa: E402
 from dashboard.shared.disclosures import (
     render_survivorship_notice,
@@ -62,13 +61,12 @@ import sys
 
 from dashboard.shared.design import apply_design
 from dashboard.shared.cache import load_close_series
-from dashboard.shared.chart_helpers import _ROOT, render_top_bar
+from dashboard.shared.chart_helpers import _ROOT
 from dashboard.shared.table_styles import arrow_fmt, pnl_styler
 from backtest.display import integer_columns, signed_columns  # noqa: E402
 
 apply_design()
 render_sidebar(current="Backtest")
-render_top_bar()
 
 # ─────────────────────────────────────────────────────────────────────────────
 st.markdown('<h1 class="page-title-serif">Backtest <em>Results</em></h1>', unsafe_allow_html=True)

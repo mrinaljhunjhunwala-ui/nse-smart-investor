@@ -60,14 +60,12 @@ import pandas as pd
 
 from dashboard.shared.design import apply_design
 from dashboard.shared.nav import render_sidebar
-from dashboard.shared.chart_helpers import render_top_bar
 from dashboard.shared.flags_ui import get_cached_flags, render_flag_strip
 from dashboard.shared.trade_utils import _live_quote_price
 from analysis.qualitative_flags import QualitativeFlag, summarize_flags
 
 apply_design()
 render_sidebar(current="Long-Term Quality")
-render_top_bar()
 
 st.markdown('<h1 class="page-title-serif">Long-Term <em>Quality</em></h1><p class="page-subtitle">Long-term holds.</p>', unsafe_allow_html=True)
 

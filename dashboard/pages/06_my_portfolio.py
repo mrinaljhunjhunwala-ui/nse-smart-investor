@@ -88,7 +88,6 @@ if _ROOT not in sys.path:
 
 from dashboard.shared.design import apply_design
 from dashboard.shared.nav import render_sidebar
-from dashboard.shared.chart_helpers import render_top_bar
 from dashboard.shared.tokens import COLORS as _TK  # noqa: E402
 import html as _html
 from dashboard.shared.ui_components import (
@@ -106,18 +105,18 @@ from dashboard.shared.trade_utils import (
     holdings_read_failed,
     save_manual_holdings,          # FIX MH1
 )
-from dashboard.shared.chart_helpers import _ROOT, render_top_bar, rdylgn_bg, tick_pulse_tracker
+from dashboard.shared.chart_helpers import _ROOT, rdylgn_bg, tick_pulse_tracker
 from dashboard.shared.squareoff_monitor import render_squareoff_monitor
 from dashboard.shared.cache import STOCK_SEARCH_MAP  # FIX MH6
 from analysis.portfolio_concentration import analyze_concentration, concentration_grade
 from utils.portfolios import BROKER as _PF_BROKER, NAMES as _PF_NAMES  # noqa: E402
+from utils import portfolios as _pf_store  # noqa: E402
 from analysis.portfolio_fundamentals import (
     batch_fetch_fundamentals, compute_quality_score, quality_score_coverage,
 )
 
 apply_design()
 render_sidebar(current="My Portfolio")
-render_top_bar()
 
 st.markdown('<h1 class="page-title-serif">My <em>Portfolio</em></h1>', unsafe_allow_html=True)
 
@@ -189,9 +188,33 @@ if holdings_read_failed():
 
 
 def _save_or_stop(rows: list) -> None:
-    if not save_manual_holdings(rows, _pf_name):
+    before = load_manual_holdings(_pf_name)
+    if holdings_read_failed() or not save_manual_holdings(rows, _pf_name):
         st.error("That change was not saved: the database did not answer. Please try again in a minute.")
         st.stop()
+    if rows != before:
+        try:
+            _pf_store.remember(_pf_name, before,
+                               _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=5, minutes=30))).isoformat())
+        except Exception as _undo_e:   # the change is saved; only the undo step is missing
+            import logging; logging.getLogger("dashboard.my_portfolio").warning("undo step not kept: %s", _undo_e)
+
+
+# Undo for the last change made on this page (owner, 29 Dec 2026).
+_undo_step = _pf_store.last_undo(_pf_name)
+if _undo_step:
+    _undo_what = _pf_store.undo_preview(_holdings, _undo_step["rows"])
+    if _undo_what:
+        _u1, _u2 = st.columns([2, 5], vertical_alignment="center")
+        if _u1.button("↩️ Undo last change", key=f"pf_undo_{_pf_name}", width="stretch"):
+            if _pf_store.undo(_pf_name):
+                clear_price_caches()
+                st.rerun()
+            st.error("Undo did not work just now. Please try again in a minute.")
+        _u_day = _dt.date.fromisoformat(_undo_step["at"][:10])
+        _u2.caption(f"Changed {_u_day.day} {_u_day:%b} at {_undo_step['at'][11:16]}. Undo will {_undo_what}."
+                    + (" The daily Angel One update may change it again."
+                       if _pf_name == _PF_BROKER else ""))
 
 
 # FIX MH7 — the company-name lookup dropdown lives OUTSIDE the form (so

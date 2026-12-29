@@ -63,7 +63,7 @@ def pick_pointers(pick: dict, hold: bool = False) -> list[tuple[str, str]]:
     return pts
 
 
-def render_pick_analysis(pick: dict, key_prefix: str, hold: bool = False):
+def render_pick_analysis(pick: dict, key_prefix: str, hold: bool = False, compact: list | None = None):
     """Render reason pointers (always visible) + an always-visible "Open full
     analysis" button + a collapsed Deep Dive expander (narrative + score
     bars) for one pick.
@@ -76,6 +76,16 @@ def render_pick_analysis(pick: dict, key_prefix: str, hold: bool = False):
     """
     tkr = pick["ticker"].replace(".NS", "")
 
+    if compact is not None:
+        with st.expander(f"Why {tkr}?", expanded=False):
+            for line in compact:
+                st.markdown(f'<div style="font-size:12px;margin:2px 0">{line}</div>', unsafe_allow_html=True)
+            _render_pick_detail(pick, key_prefix, hold, tkr, nested=True)
+        return
+    _render_pick_detail(pick, key_prefix, hold, tkr)
+
+
+def _render_pick_detail(pick: dict, key_prefix: str, hold: bool, tkr: str, nested: bool = False):
     pts_html = "".join(
         f'<div style="font-size:12px;color:#cfd6e6;margin:1px 0">{e}&nbsp;{txt}</div>'
         for e, txt in pick_pointers(pick, hold))
@@ -114,7 +124,8 @@ def render_pick_analysis(pick: dict, key_prefix: str, hold: bool = False):
         st.session_state["_goto_page"] = "🔍 Analyze Stock"
         st.rerun()
 
-    with st.expander(f"🔍 Deep Dive — why {tkr}?", expanded=False):
+    # an expander can't sit inside another one, so the compact card uses a plain block
+    with (st.container() if nested else st.expander(f"🔍 Deep Dive — why {tkr}?", expanded=False)):
         narr = pick.get("narrative") or "No detailed narrative available for this pick."
         st.markdown(
             f'<div style="display:flex;gap:8px;background:#0c1830;border:1px solid #1d2c48;'

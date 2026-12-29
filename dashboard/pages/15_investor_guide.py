@@ -16,13 +16,11 @@ if _ROOT not in sys.path:
 import streamlit as st
 from dashboard.shared.design import apply_design
 from dashboard.shared.nav import render_sidebar
-from dashboard.shared.chart_helpers import render_top_bar
 from dashboard.shared.trade_utils import _display_label, _action_emoji  # Phase 2 UI honesty
 from dashboard.shared.ui_components import signal_table
 
 apply_design()
 render_sidebar(current="Investor Guide")
-render_top_bar()
 
 _CHAPTERS = [
     "Scores & signals", "Indicators", "Stop-loss & risk", "News signals",

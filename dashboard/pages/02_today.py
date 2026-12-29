@@ -28,11 +28,9 @@ import streamlit as st  # noqa: E402
 
 from dashboard.shared.design import apply_design  # noqa: E402
 from dashboard.shared.nav import render_sidebar  # noqa: E402
-from dashboard.shared.chart_helpers import render_top_bar  # noqa: E402
 
 apply_design()
 render_sidebar(current="Today")
-render_top_bar()
 
 _IST = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
 _TODAY = _dt.datetime.now(_IST).date()

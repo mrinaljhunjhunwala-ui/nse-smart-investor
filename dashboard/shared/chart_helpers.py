@@ -737,14 +737,18 @@ def _index_constituent_rows(index_label: str):
 
 
 def render_top_bar():
-    """Live indices/ticker bar + index explorer. Call at top of each page."""
+    """Live indices/ticker bar + index explorer. Markets only (owner, Dec 2026)."""
     try:
         _live_top_bar()
     except Exception as e:
         _log.debug("render_top_bar: live top bar failed (cosmetic, page continues): %s", e)
     with st.expander("📑 Open an index — see its stocks & day changes", expanded=False):
-        _ix_pick = st.selectbox("Index", list(_INDEX_CONSTITUENTS.keys()),
-                                key="ix_explorer_sel", label_visibility="collapsed")
+        # Nothing is fetched until an index is chosen: a closed expander still runs its code.
+        _ix_pick = st.selectbox("Index", list(_INDEX_CONSTITUENTS.keys()), index=None,
+                                placeholder="Choose an index", key="ix_explorer_sel",
+                                label_visibility="collapsed")
+        if not _ix_pick:
+            return
         with st.spinner(f"Loading {_ix_pick} stocks…"):
             _ix_rows = _index_constituent_rows(_ix_pick)
         if _ix_rows:
