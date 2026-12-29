@@ -85,12 +85,24 @@ def _call_windows(df: pd.DataFrame, cost: float = ROUND_TRIP_PCT) -> Dict[str, D
     return out
 
 
+def without_watch_picks(ledger: pd.DataFrame) -> pd.DataFrame:
+    """The ledger without the Top Picks shown as "watch" since 17 Dec 2026 (score under 75 or no uptrend).
+    Until 29 Dec they were recorded as BUY calls; the owner asked that they stop counting as buys."""
+    if not {"composite_score", "lab_stage", "source"} <= set(ledger.columns):
+        return ledger
+    weak = ((pd.to_numeric(ledger["composite_score"], errors="coerce") < 75)
+            | (pd.to_numeric(ledger["lab_stage"], errors="coerce") != 2))
+    return ledger[~(weak & (ledger["source"] == "shadow_auto")
+                    & (ledger["logged_date"].astype(str) >= HIGH_BAR_FROM))]
+
+
 def _buys(ledger: pd.DataFrame) -> pd.DataFrame:
     if ledger is None or ledger.empty or not {"verdict", "source", "logged_date"} <= set(ledger.columns):
         return pd.DataFrame()
     d = ledger[(ledger["verdict"].astype(str).str.strip().str.upper().isin(["BUY", "STRONG BUY"]))
                & (ledger["source"] != "tomorrow_watchlist")]
-    return d.sort_values("logged_date", kind="stable").drop_duplicates(["logged_date", "ticker"])
+    return (without_watch_picks(d).sort_values("logged_date", kind="stable")
+            .drop_duplicates(["logged_date", "ticker"]))
 
 
 def main_buy_rows(ledger: pd.DataFrame) -> List[Dict[str, Any]]:
@@ -206,8 +218,9 @@ def _trade_pct(entry: float, out: float, action: str, cost: float) -> float:
 
 
 def paper_rows(trades: pd.DataFrame, levels: Dict[str, float], today: _dt.date,
-               cost: float = ROUND_TRIP_PCT, evening_before: bool = False) -> List[Dict[str, Any]]:
-    """Closed paper trades, booked result. The note gives the same 'since start' at real fills."""
+               cost: float = ROUND_TRIP_PCT) -> List[Dict[str, Any]]:
+    """Closed paper trades, booked result, against the average stock from the evening before the purchase
+    (as the Lab does; owner, 29 Dec 2026). The note gives the same 'since start' at real fills."""
     if trades is None or trades.empty or "status" not in trades.columns:
         return [_row("Paper trades · My Account", {})]
     c = trades[trades["status"].astype(str).str.upper() == "CLOSED"]
@@ -217,7 +230,7 @@ def paper_rows(trades: pd.DataFrame, levels: Dict[str, float], today: _dt.date,
         d0, d1 = str(t.get("timestamp") or "")[:10], str(t.get("exit_time") or "")[:10]
         if not e or not x or not d1:
             continue
-        mkt = avg_change(levels, d0, d1, evening_before)
+        mkt = avg_change(levels, d0, d1, evening_before=True)
         pair = (_trade_pct(e, x, t.get("action", "BUY"), cost), mkt)
         age = (today - _dt.date.fromisoformat(d1)).days
         booked["all"].append(pair)
@@ -234,35 +247,6 @@ def paper_rows(trades: pd.DataFrame, levels: Dict[str, float], today: _dt.date,
             note = (f"Some stop-outs were booked at -8% on 21 Dec. At the real fills, since start "
                     f"averages {s['avg_pct']:+.2f}% vs the average stock {s['avg_stock_pct']:+.2f}%.")
     return [_row("Paper trades · My Account", {k: stats(v) for k, v in booked.items()}, note)]
-
-
-# ── Two proposed record-keeping fixes, before and after (check-up of 29 Dec 2026) ─────
-def without_watch_picks(ledger: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
-    """The ledger without the Top Picks shown as "watch" since 17 Dec 2026 (score under 75 or no uptrend),
-    which were still recorded as BUY calls."""
-    if ledger is None or ledger.empty or not {"composite_score", "lab_stage", "source"} <= set(ledger.columns):
-        return ledger
-    weak = ((pd.to_numeric(ledger["composite_score"], errors="coerce") < 75)
-            | (pd.to_numeric(ledger["lab_stage"], errors="coerce") != 2))
-    return ledger[~(weak & (ledger["source"] == "shadow_auto")
-                    & (ledger["logged_date"].astype(str) >= HIGH_BAR_FROM))]
-
-
-def before_after(ledger: Optional[pd.DataFrame], trades: Optional[pd.DataFrame], levels: Dict[str, float],
-                 today: _dt.date) -> List[Dict[str, str]]:
-    """What the two fixes would change, in points (₹ for every ₹100) against the average stock. Changes nothing."""
-    def words(s, one, many):
-        return "no results" if s["diff"] is None else f"{s['diff']:+.2f} ({s['n']} {one if s['n'] == 1 else many})"
-
-    def december(d):
-        d = _buys(d)
-        return _call_windows(d[d["logged_date"].astype(str).str[:7] == "2026-12"] if len(d) else d)["w1"]
-    paper = [paper_rows(trades, levels, today, evening_before=e)[0]["all"] for e in (False, True)]
-    return [{"Figure": "Main's BUY calls, December, 1 week, against the average stock",
-             "Now": words(december(ledger), "call", "calls"),
-             "After": words(december(without_watch_picks(ledger)), "call", "calls")},
-            {"Figure": "My Account paper trades, since start, against the average stock",
-             "Now": words(paper[0], "trade", "trades"), "After": words(paper[1], "trade", "trades")}]
 
 
 # ── Graded kv ledgers (re-buy signals, holding-guard flags) ───────────────────

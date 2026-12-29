@@ -1313,7 +1313,10 @@ def dedupe_picks(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or df.empty or not {"logged_date", "ticker"} <= set(df.columns):
         return df
     order = "logged_at" if "logged_at" in df.columns else "logged_date"
-    return df.sort_values(order, kind="stable").drop_duplicates(["logged_date", "ticker"], keep="first")
+    d = df.sort_values(order, kind="stable")
+    if "source" in d.columns:   # a "watch, not a buy" card gives way to any call logged later that day
+        d = d.loc[(d["source"] == "shadow_watch").sort_values(kind="stable").index] if d.index.is_unique else d
+    return d.drop_duplicates(["logged_date", "ticker"], keep="first").sort_values(order, kind="stable")
 
 
 def _ew_ok(n_ew: int, n: int) -> bool:
@@ -2065,6 +2068,7 @@ TW_BUCKETS: Dict[str, Tuple[str, int]] = {
 # each row's verdict (_VERDICT_DIRECTION); HOLD and unknown verdicts drop out.
 _LISTS: Tuple[Tuple[str, str, Optional[int]], ...] = (
     ("shadow_auto", "Top Picks", 1),
+    ("shadow_watch", "Top Picks", 1),       # shown as "watch": gets the "Watch (not a buy)" suffix
     ("momentum_leaders", "Momentum Leaders", 1),
     *((f"tomorrow_watchlist:{b}", f"Tomorrow's Watchlist · {lab}", d) for b, (lab, d) in TW_BUCKETS.items()),
     ("tomorrow_watchlist:", "Tomorrow's Watchlist · bucket not recorded", None),
