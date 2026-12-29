@@ -565,6 +565,8 @@ def run(today: Optional[_dt.date] = None, history_fn: Optional[Callable] = None,
             out[name] = f"failed: {type(e).__name__}"
         _log.info("lab_daily %s: %s", name, out[name])
 
+    from trading import limit_orders
+    step("waiting_orders", limit_orders.process)   # hand orders waiting for their price
     falling = market_falling(history_fn)
     out["market_falling"] = falling
     n500, signal = nifty500(), month_start(today)

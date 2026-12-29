@@ -12,6 +12,7 @@ from lab_app import ui  # noqa: E402
 
 c.boot("Paper", "Trades", f"{c.today()} · the lab's paper accounts, after charges, before tax")
 import trade_store as store  # noqa: E402
+from trading import limit_orders as lim  # noqa: E402
 
 ACCOUNT = "Lab"
 MAIN_CHOICE = "Main account (main rule, old quick-trades, your picks)"
@@ -37,6 +38,7 @@ HOW = ("**Since 14 Dec 2026 this account trades the rule that won the 13 Dec fac
        "pass. Trades bought before then keep their old quick-trade exits until they close. The Experiments "
        "page compares both rules side by side.\n\n" + ui.AUTO_NOTE + " Trades marked Auto were placed by "
        "the daily job.")
+lim.process()   # fill waiting orders before the trades are read
 try:
     df = store.load_by_account(book.account if book else ACCOUNT)
     if book is not None and not df.empty:
@@ -99,6 +101,16 @@ def _queued() -> list:
     return out
 
 
+for o in lim.pending(ACCOUNT):
+    left, right = st.columns([5, 1])
+    left.caption(f"⏳ Waiting: {ui.name(o['ticker'])} ×{o['qty']}, buys only at ₹{o['limit']:,.2f} or lower "
+                 f"on {o['day']}. Not bought yet.")
+    if right.button("Cancel", key=f"lim_{o['id']}"):
+        lim.cancel(o["id"])
+        st.rerun()
+for o in lim.lapsed(ACCOUNT)[-3:]:
+    st.caption(f"✖️ Not bought: {ui.name(o['ticker'])} on {o['day']}, {o['why']}.")
+
 queued = _queued()
 if queued:
     ui.section("Buying at the next open", f"{len(queued)} orders")
@@ -109,16 +121,22 @@ with st.expander("Add a trade by hand"):
     with st.form("lab_open"):
         a, b, d = st.columns(3)
         ticker = a.text_input("Stock (e.g. TCS.NS)")
-        price = b.number_input("Entry price ₹", min_value=0.0, step=0.05)
+        price = b.number_input("Your price ₹ (0 = current price)", min_value=0.0, step=0.05)
         qty = d.number_input("Quantity", min_value=0, step=1)
         e, f = st.columns(2)
         sl = e.number_input("Stop loss ₹", min_value=0.0, step=0.05)
         tp = f.number_input("Target ₹ (optional)", min_value=0.0, step=0.05)
+        st.caption("Nothing is bought until the stock is at your price or lower.")
         if st.form_submit_button("Open paper trade"):
             try:
-                store.open_trade(ticker.strip().upper(), price, int(qty), sl, tp,
-                                 reason="lab", account=ACCOUNT, strategy="Lab score")
-                st.success("Paper trade opened.")
+                t = ticker.strip().upper()
+                res = lim.submit(t, int(qty), ACCOUNT, price or None, lambda p: (sl or None, tp or None),
+                                 reason="lab", strategy="Lab score")
+                if res["status"] == "filled":
+                    st.success(f"Bought at ₹{res['price']:,.2f}.")
+                else:
+                    st.success(f"Waiting order: buys only at ₹{res['price']:,.2f} or lower on "
+                               f"{res['day']:%d %b}. Not bought yet.")
             except Exception as ex:
                 st.error(f"Could not open trade: {ex}")
     try:

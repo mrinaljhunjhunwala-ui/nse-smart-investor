@@ -73,7 +73,6 @@ from dashboard.shared.trade_utils import (
     paper_delete_account,
     paper_edit_trade,
     paper_list_accounts,
-    paper_open_trade,
     paper_rename_account,
     reconcile_paper_exits,
     set_paper_account_type,
@@ -547,10 +546,13 @@ with st.expander("➕ Open a New Paper Trade", expanded=True):
         "Quantity (shares)", 1, 1_000_000, _def_qty,
         key=f"pt_qty_{_tk_key}",
     )
-    _form_price = _pb.number_input(
-        "Entry Price (₹) — live", 0.01, 1e7, float(_def_price),
+    _form_limit = _pb.number_input(
+        "Your price (₹) — optional", 0.01, 1e7, None,
         key=f"pt_price_{_tk_key}", format="%.2f",
+        help="The most you'll pay: nothing is bought until the stock is at this price or lower. "
+             "Empty = buy at the current price.",
     )
+    _form_price = float(_form_limit or _def_price)
     _form_sl    = _pc.number_input(
         f"Stop-Loss (₹) — at most {MAX_BUY_STOP_PCT:.0f}% below entry", 0.01, 1e7, float(_def_sl),
         key=f"pt_sl_{_tk_key}", format="%.2f",
@@ -588,6 +590,9 @@ with st.expander("➕ Open a New Paper Trade", expanded=True):
         placeholder="e.g. RSI oversold bounce at SMA50 support — score 72",
     )
 
+    if st.session_state.get("pt_flash"):
+        st.success(st.session_state.pop("pt_flash"), icon="✅")
+
     if st.button("🟢 Open Paper Trade", type="primary", key="pt_submit"):
         if not _form_ticker:
             st.error("Please select a stock first.")
@@ -596,17 +601,22 @@ with st.expander("➕ Open a New Paper Trade", expanded=True):
         elif _form_tp and _form_tp <= _form_price:
             st.error("Target must be ABOVE entry price (or 0 for no target).")
         else:
-            _new_id = paper_open_trade(
-                _form_ticker, _form_price, int(_form_qty),
-                sl=_save_sl, tp=_form_tp or None, reason=_form_reason,
-                account=st.session_state.get("pt_account", "My Account"),
-            )
-            st.success(
-                f"✅ Paper trade #{_new_id} opened in "
-                f"**{st.session_state.get('pt_account','My Account')}**: "
-                f"**{int(_form_qty)} × {_form_ticker.replace('.NS','')}** @ ₹{_form_price:,.2f}  "
-                f"| SL ₹{_save_sl:,.2f}" + (f" | Target ₹{_form_tp:,.2f}" if _form_tp else " | no target")
-            )
+            from trading import limit_orders as _lo
+            _acct = st.session_state.get("pt_account", "My Account")
+            _nm = _form_ticker.replace(".NS", "")
+            try:
+                _res = _lo.submit(
+                    _form_ticker, int(_form_qty), _acct, _form_limit,
+                    lambda p: (cap_buy_stop(p, _form_sl), _form_tp or None),
+                    reason=_form_reason, ref=_sugg["price"])
+            except ValueError as e:
+                st.error(f"Order not placed: {e}")
+                st.stop()
+            st.session_state["pt_flash"] = (
+                f"Bought {int(_form_qty)} × {_nm} @ ₹{_res['price']:,.2f} in **{_acct}**."
+                if _res["status"] == "filled" else
+                f"Waiting order: {int(_form_qty)} × {_nm} buys only at ₹{_res['price']:,.2f} or lower on "
+                f"{_res['day']:%d %b}. Not bought yet.")
             # FIX MKT7: was a blanket st.cache_data.clear() (x7 sites in this
             # file) — wiped every other page's cached data too (Top Picks,
             # watchlist scans, etc.). trade_store.py has no @st.cache_data of
@@ -696,7 +706,23 @@ if time.time() - float(st.session_state.get(_rc_key, 0) or 0) > 600:
 
 trades = load_trades_by_account(_pt_acct_now)
 
+from trading import limit_orders as _lim  # noqa: E402
 from trading.watchlist_at_open import fill_day_of as _fill_day_of, pending_orders as _pending_orders  # noqa: E402
+
+if time.time() - float(st.session_state.get("pt_limits_at", 0) or 0) > 60:
+    st.session_state["pt_limits_at"] = time.time()
+    if _lim.process()["filled"]:
+        load_trades_by_account.clear()
+for _o in _lim.pending(_pt_acct_now):
+    _oc1, _oc2 = st.columns([5, 1])
+    _oc1.caption(f"⏳ Waiting: {html.escape(str(_o['ticker']).replace('.NS', ''))} ×{_o['qty']}, buys only at "
+                 f"₹{_o['limit']:,.2f} or lower on {_o['day']}. Not bought yet.")
+    if _oc2.button("Cancel", key=f"pt_cancel_{_o['id']}"):
+        _lim.cancel(_o["id"])
+        st.rerun()
+for _o in _lim.lapsed(_pt_acct_now)[-3:]:
+    st.caption(f"✖️ Not bought: {html.escape(str(_o['ticker']).replace('.NS', ''))} on {_o['day']}, "
+               f"{_o['why']}.")
 _waiting = _pending_orders(_pt_acct_now)
 if _waiting:
     st.caption("🌅 Waiting for the open: " + " · ".join(

@@ -202,7 +202,10 @@ def _fill_open_orders() -> None:
     """Fill paper orders the owner placed from the watchlist after the close at their next
     session's open (trading/watchlist_at_open.py). Best-effort; sends nothing."""
     try:
-        from trading import watchlist_at_open as wao
+        from trading import limit_orders, watchlist_at_open as wao
+        w = limit_orders.process()   # hand-placed orders waiting for their price
+        _log.info("waiting orders: filled %d, lapsed %d, still waiting %d",
+                  w["filled"], w["lapsed"], w["pending"])
         c = wao.process_orders()
         _log.info("paper orders at the open: filled %d (%d exited at the open), lapsed %d, "
                   "still waiting %d", c["filled"], c["gapped"], c["lapsed"], c["pending"])
