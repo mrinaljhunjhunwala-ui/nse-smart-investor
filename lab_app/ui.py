@@ -167,7 +167,8 @@ def sell_rule(book) -> str:
         armed = f" (once it has been {book.trail_after_pct:.0%} up)" if book.trail_after_pct else ""
         when.append(f"it falls {book.trail_pct:.0%} from its best close{armed}")
     if book.fade_below is not None:
-        word = {"total": "score", "score3": "steady-rise score"}.get(book.score_key, "combined score")
+        word = {"total": "score", "score3": "steady-rise score", "climb": "long-climb score"}.get(
+            book.score_key, "combined score")
         when.append(f"the {word} falls below {book.fade_below:.0f}")
     if book.exit_stage4:
         when.append("the trend turns down")

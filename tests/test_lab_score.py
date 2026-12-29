@@ -165,3 +165,15 @@ def test_steady_rise_score_matches_the_faceoff_definition():
     assert steady_rise_scores({"A": 0.9, "B": 0.1, "C": None, "D": -0.5}) == pytest.approx(
         {"A": 100.0, "B": 200 / 3, "D": 100 / 3})
     assert steady_rise_scores({}) == {}
+
+
+def test_long_climb_score_matches_the_picking_test_definition():
+    """(6-month + 12-month log rise, both ending 21 sessions ago) / one year's daily swing; ranked as a percentile."""
+    from analysis.lab.score100 import climb_per_swing, percentile_scores
+    c = pd.Series(100 * np.exp(np.cumsum(np.random.default_rng(3).normal(0.001, 0.02, 400))))
+    lr = np.log(c).diff()                                    # the test's own formula
+    want = (np.log(c.shift(21) / c.shift(147)) + np.log(c.shift(21) / c.shift(252))) / lr.rolling(252).std()
+    assert climb_per_swing(c) == pytest.approx(want.iloc[-1])
+    assert climb_per_swing(c.iloc[:300]) == pytest.approx(want.iloc[299])        # no look-ahead
+    assert climb_per_swing(c.iloc[:252]) is None and climb_per_swing(pd.Series([100.0] * 300)) is None
+    assert percentile_scores({"A": 3.0, "B": 1.0, "C": None}) == {"A": 100.0, "B": 50.0}
