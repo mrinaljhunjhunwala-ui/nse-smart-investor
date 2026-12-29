@@ -383,6 +383,12 @@ def _render_app_scorecard() -> None:
         for _k, _lab in _as.WINDOWS:
             st.markdown(f"**{_lab}**")
             st.dataframe(_as.detail(rows, _k), hide_index=True, use_container_width=True)
+    with st.expander("Two record fixes waiting for your OK: before and after"):
+        for _r in _as.before_after(_ledger_all, paper, levels, _dt.date.today()):
+            st.markdown(f"**{_r['Figure']}:** now {_r['Now']}, after {_r['After']}")
+        st.caption("Rupees ahead (+) or behind (-) for every ₹100, after charges. Nothing is changed yet. First: Top "
+                   "Picks marked 'watch' since 17 Dec would no longer count as BUY calls. Second: the average stock "
+                   "would be counted from the evening before a trade was bought, as the Lab does.")
 
 
 try:
