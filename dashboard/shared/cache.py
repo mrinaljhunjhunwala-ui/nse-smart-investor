@@ -2319,8 +2319,11 @@ def get_price_store_status() -> dict:
         return {}
 
 
-def price_source_caption(status: dict | None) -> str:
-    """One-line price-source note for Command Centre, from get_price_store_status()."""
+def price_source_caption(status: dict | None, upstox: bool = False) -> str:
+    """One-line price-source note for Command Centre, from get_price_store_status().
+    ``upstox``: an Upstox token is configured, so it is asked first (Yahoo is the backup)."""
+    if upstox:
+        return "Prices: Upstox live feed · Yahoo as backup"
     status = status or {}
     if status.get("rows") and status.get("latest_date"):
         return (f"Prices: store (as of {status['latest_date']}, {int(status.get('symbols') or 0)} names)"

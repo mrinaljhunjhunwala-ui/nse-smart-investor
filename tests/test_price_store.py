@@ -426,6 +426,7 @@ def test_trim_discontinuity_keeps_post_split_basis():
 def test_caption_text():
     from dashboard.shared.cache import price_source_caption
     assert price_source_caption({}) == "Prices: Yahoo (store empty)"
+    assert price_source_caption({}, upstox=True) == "Prices: Upstox live feed · Yahoo as backup"
     assert price_source_caption({"rows": 10, "symbols": 2, "latest_date": "2026-11-09"}) == \
         "Prices: store (as of 2026-11-09, 2 names) · Yahoo fallback"
 
