@@ -109,7 +109,31 @@ def boot(title: str, em: str = "", sub: str = "") -> None:
     trade.show_message()
 
 
+# On a phone the menu lies over the page and st.page_link does not close it, so a tapped page looked
+# like it never opened (owner, 29 Dec 2026). Close it after a menu tap on narrow screens.
+_CLOSE_MENU_ON_PHONE = """<script>
+(function() {
+    const doc = (window.parent && window.parent.document) || document;
+    if (doc.__lab_menu_bound) return;
+    doc.__lab_menu_bound = true;
+    doc.addEventListener('click', function(e) {
+        if (doc.documentElement.clientWidth > 768) return;
+        if (!e.target.closest('[data-testid="stSidebar"] a, [data-testid="stSidebar"] [class*="st-key-_jump_"] button'))
+            return;
+        setTimeout(function() {
+            const b = doc.querySelector('[data-testid="stSidebarCollapseButton"] button');
+            if (b) b.click();
+        }, 300);
+    }, true);
+})();
+</script>"""
+
+
 def _sidebar() -> None:
+    try:
+        st.html(_CLOSE_MENU_ON_PHONE, unsafe_allow_javascript=True)
+    except Exception:   # a convenience only: the page must still draw
+        pass
     st.sidebar.title("NSE Lab")
     st.sidebar.markdown("*Experimental 100-point score: paper money only*")
     _jump()

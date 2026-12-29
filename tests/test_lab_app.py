@@ -493,3 +493,13 @@ def test_paper_trades_and_calibration_show_the_clear_tables(tmp_path, monkeypatc
     assert not at.exception, [e.value for e in at.exception]
     page = " ".join(m.value for m in at.markdown)
     assert "Times picked" in page and "<b>AAA</b>" in page
+
+
+def test_phone_menu_does_not_cover_the_page():
+    """A tapped menu link must not leave the menu over the page on a phone (29 Dec 2026)."""
+    import pathlib
+
+    from lab_app import common
+    app = pathlib.Path(common.__file__).with_name("app.py").read_text(encoding="utf-8")
+    assert 'initial_sidebar_state="auto"' in app
+    assert "stSidebarCollapseButton" in common._CLOSE_MENU_ON_PHONE
