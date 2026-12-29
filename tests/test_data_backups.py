@@ -104,3 +104,18 @@ def test_all_filing_sources_down_is_said_not_silent(monkeypatch):
     assert fa.check_filings(state, "2026-12-29", now=NOW) == 0
     assert len(sent) == 1 and "Couldn't check filings" in sent[0]
     na._breaker.clear()
+
+
+def test_large_batches_ask_by_first_letter(monkeypatch):
+    monkeypatch.delenv("NSE_MCP_DISABLED")
+    nse_mcp.reset()
+    letters, singles = [], []
+
+    def letter(c, now=None):
+        letters.append(c)
+        return {f"{c}{i}": {"price": 1.0} for i in range(20)}
+    monkeypatch.setattr(nse_mcp, "_letter", letter)
+    monkeypatch.setattr(nse_mcp, "get_quote", lambda s: singles.append(s) or {"price": 2.0})
+    syms = [f"A{i}.NS" for i in range(20)] + [f"B{i}.NS" for i in range(20)] + ["CSME.NS"]
+    out = nse_mcp.get_batch_quotes(syms)
+    assert sorted(letters) == ["A", "B", "C"] and singles == ["CSME.NS"] and len(out) == 41

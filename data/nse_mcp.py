@@ -26,6 +26,7 @@ SOURCE = "nse"
 _IST = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
 _TIMEOUT = 8
 _WORKERS = 8
+_ONE_BY_ONE = 25       # above this, ask by first letter instead
 _FAIL_THRESHOLD = 3
 _COOLDOWN_S = 300.0
 
@@ -141,14 +142,52 @@ def get_quote(symbol: str) -> Optional[dict]:
         return None
 
 
+def _letter(prefix: str, now: Optional[_dt.datetime] = None) -> Dict[str, dict]:
+    """{NSE symbol: quote} for every listed stock starting with prefix (one call, up to 500)."""
+    if _down():
+        return {}
+    try:
+        r = _post({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
+            "name": "cm_get_equity_stocks", "arguments": {"limit": 500, "symbolFilter": prefix}}}, _session())
+        stocks = json.loads(_payload(r.text)["result"]["content"][0]["text"])["stocks"]
+    except Exception as e:                                      # noqa: BLE001
+        _log.debug("nse_mcp: list %s failed: %s", prefix, e)
+        _record(False)
+        return {}
+    _record(True)
+    out: Dict[str, dict] = {}
+    for st in stocks:
+        q = parse_quote({"stock": st}, now)
+        if q and (st.get("series") == "EQ" or st.get("symbol") not in out):
+            out[st.get("symbol")] = q
+    return out
+
+
+def _by_letter(symbols: List[str], pool: ThreadPoolExecutor, deadline: float) -> Dict[str, dict]:
+    """Large batches: one list call per first letter instead of one call per stock."""
+    want = {s: str(s).strip().upper().removesuffix(".NS") for s in symbols}
+    want = {s: n for s, n in want.items() if n and not n.startswith("^") and not n.endswith(".BO")}
+    futs = [pool.submit(_letter, c) for c in sorted({n[0] for n in want.values()})]
+    done, _ = wait(futs, timeout=max(0.0, deadline - time.monotonic()))
+    found: Dict[str, dict] = {}
+    for f in done:
+        found.update(f.result())
+    return {s: found[n] for s, n in want.items() if n in found}
+
+
 def get_batch_quotes(symbols: List[str], max_wait_s: float = 60.0) -> Dict[str, dict]:
     """{symbol: quote} for those NSE answered within max_wait_s."""
     if not symbols or not enabled() or _down():
         return {}
+    deadline = time.monotonic() + max_wait_s
     pool = ThreadPoolExecutor(max_workers=_WORKERS)
     try:
-        futs = {pool.submit(get_quote, s): s for s in symbols}
-        done, _ = wait(list(futs), timeout=max_wait_s)
-        return {futs[f]: f.result() for f in done if f.result()}
+        out = _by_letter(symbols, pool, deadline) if len(symbols) > _ONE_BY_ONE else {}
+        rest = [s for s in symbols if s not in out]
+        if len(rest) <= _ONE_BY_ONE:      # few left (SME and other boards): ask for each
+            futs = {pool.submit(get_quote, s): s for s in rest}
+            done, _ = wait(list(futs), timeout=max(0.0, deadline - time.monotonic()))
+            out.update({futs[f]: f.result() for f in done if f.result()})
+        return out
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
