@@ -59,6 +59,21 @@ def held_or_queued(ticker: str) -> str | None:
     return None
 
 
+def not_placed_note(ticker: str, why: str) -> str:
+    """Plain words for a stock that can't be bought again: what is already there, and that nothing new was saved."""
+    import trade_store as store
+    name, have = ui.name(ticker), ""
+    try:
+        df = store.fetch_open(_book().account)
+        t = df[df["ticker"] == ticker].iloc[0]
+        day = _dt.date.fromisoformat(str(t["timestamp"])[:10])
+        have = f" ({int(t['quantity'])} shares bought {day.day} {day:%b} at ₹{float(t['price']):,.2f})"
+    except Exception:
+        pass
+    return (f"Not placed: {name} is {why}{have}. The Lab keeps one holding per stock, so nothing new was "
+            "bought or ordered. You can see it in Paper Trades.")
+
+
 def _books_in(account: str):
     from analysis.lab import books as B
     return [b for b in B.BOOKS if b.account == account]
@@ -108,6 +123,10 @@ def _dialog(row: dict) -> None:
     trend = "in an uptrend" if s.get("stage") == 2 else f"stage {s.get('stage')}"
     tags = [str(s.get("action") or ""), trend, f"score {float(s.get('total') or 0):.0f}"]
     st.markdown(stock_head(ui.name(t), "Lab main account · your pick", tags, price), unsafe_allow_html=True)
+    warn = held_or_queued(t)
+    if warn:   # said first, with no form: a greyed button under it looked broken (DIVISLAB, 30 Dec 2026)
+        st.warning(not_placed_note(t, warn))
+        return
     if now_open and live:
         st.caption(f"Market open: buys now at the live price ₹{live:,.2f}.")
     elif now_open:
@@ -129,12 +148,9 @@ def _dialog(row: dict) -> None:
                          ("Checked", "every evening by the lab, automatically"),
                          ("At the latest", "120 sessions, about 6 months")],
                         note=ui.esc(hold) if hold else ""), unsafe_allow_html=True)
-    warn = held_or_queued(t)
-    if warn:
-        st.warning(f"Not placed: {ui.name(t)} is {warn}.")
     if float(s.get("total") or 0) < 40 or s.get("stage") == 4:
         st.warning("The lab would sell this at its next evening check (score under 40 or a downtrend).")
-    if st.button("Confirm paper trade", type="primary", disabled=bool(warn), use_container_width=True):
+    if st.button("Confirm paper trade", type="primary", use_container_width=True):
         try:
             st.session_state[MSG_KEY] = place(row, qty, price, now_open)
         except Exception as e:

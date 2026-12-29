@@ -21,7 +21,7 @@ over the same dates (from the day both apps have results):
 Read-only: SELECTs only (the ledger's CREATE IF NOT EXISTS is a no-op on existing tables).
 No network. Prints Markdown; never raises on missing data (that part says "no data").
 
-Usage:  py tools/main_vs_lab.py            (DATABASE_URL as the app; else local SQLite)
+Usage:  py tools/main_vs_lab.py [--short-file PATH]   (DATABASE_URL as the app; else local SQLite)
 """
 from __future__ import annotations
 
@@ -222,6 +222,23 @@ def render(d: dict) -> str:
     return "\n".join(L)
 
 
+def _vs_avg_line(app: str, v, n: int) -> str:
+    if v is None:
+        return f"• {app}: no results yet"
+    how = "level" if round(v, 1) == 0 else f"{abs(v):.1f}% {'ahead' if v > 0 else 'behind'}"
+    return f"• {app}: {how} ({n} picks)"
+
+
+def short(d: dict) -> str:
+    """The same comparison as a short, spaced Telegram message (owner, 28-29 Dec 2026)."""
+    head = ahead_line(d["buy"]["Main"], d["buy"]["Lab"]).split(" — ")[0].replace("**", "")
+    buys = [_vs_avg_line(a, d["buy"][a][5]["vs_avg"], d["buy"][a][5]["n_ew"]) for a in ("Main", "Lab")]
+    tw = [_vs_avg_line(a, d["tw"][a]["net_vs_avg"], d["tw"][a]["buy_n"]) for a in ("Main", "Lab")]
+    return "\n".join(["⚖️ *Main vs Lab*", "Against the average stock, one week after each pick.", "",
+                      head, "", "*Buy calls* (before charges)", *buys, "",
+                      "*Tomorrow's Watchlist* (after charges)", *tw])
+
+
 # ── loading (main storage first, then the lab schema) ────────────────────────
 
 def _ledger(source: Optional[str] = None) -> pd.DataFrame:
@@ -327,14 +344,18 @@ def summary(d: dict, today: str = "") -> dict:
 
 
 def main(argv: Optional[list] = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
+    args = sys.argv[1:] if argv is None else argv
     d = collect()
+    opts = dict(zip(args[::2], args[1::2]))   # --json PATH, --short-file PATH
+    if "--short-file" in opts:
+        with open(opts["--short-file"], "w", encoding="utf-8") as f:
+            f.write(short(d))
+    if "--json" in opts:
+        import json
+        with open(opts["--json"], "w", encoding="utf-8") as f:
+            json.dump(summary(d), f)
     print(f"<!-- tools/main_vs_lab.py, {_dt.datetime.now():%Y-%m-%d %H:%M} -->")
     print(render(d))
-    if len(argv) == 2 and argv[0] == "--json":
-        import json
-        with open(argv[1], "w", encoding="utf-8") as f:
-            json.dump(summary(d), f)
     return 0
 
 
