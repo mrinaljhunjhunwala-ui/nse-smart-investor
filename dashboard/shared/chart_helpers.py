@@ -737,17 +737,21 @@ def _index_constituent_rows(index_label: str):
 
 
 def render_top_bar():
-    """Live indices/ticker bar + index explorer. Markets only (owner, Dec 2026)."""
+    """Live indices/ticker bar + index explorer. Call at top of each page."""
     try:
         _live_top_bar()
     except Exception as e:
         _log.debug("render_top_bar: live top bar failed (cosmetic, page continues): %s", e)
-    with st.expander("📑 Open an index — see its stocks & day changes", expanded=False):
-        # Nothing is fetched until an index is chosen: a closed expander still runs its code.
-        _ix_pick = st.selectbox("Index", list(_INDEX_CONSTITUENTS.keys()), index=None,
-                                placeholder="Choose an index", key="ix_explorer_sel",
-                                label_visibility="collapsed")
-        if not _ix_pick:
+    # A closed expander still runs its code, so the ~50 live quotes are fetched only once it is opened.
+    _ix_label = "📑 Open an index — see its stocks & day changes"
+    try:
+        _ix_box = st.expander(_ix_label, expanded=False, key="ix_explorer_box", on_change="rerun")
+    except TypeError:   # an older Streamlit without lazy expanders: load as before
+        _ix_box = st.expander(_ix_label, expanded=False)
+    with _ix_box:
+        _ix_pick = st.selectbox("Index", list(_INDEX_CONSTITUENTS.keys()),
+                                key="ix_explorer_sel", label_visibility="collapsed")
+        if getattr(_ix_box, "open", None) is False:
             return
         with st.spinner(f"Loading {_ix_pick} stocks…"):
             _ix_rows = _index_constituent_rows(_ix_pick)

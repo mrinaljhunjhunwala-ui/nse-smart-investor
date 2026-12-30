@@ -52,6 +52,7 @@ import threading
 import streamlit as st
 from dashboard.shared.design import apply_design
 from dashboard.shared.nav import render_sidebar
+from dashboard.shared.chart_helpers import render_top_bar
 from dashboard.shared.cache import (
     _tomorrow_watchlist, get_tomorrow_watchlist, get_display_name,
     get_tw_ledger, get_regime_snapshot, _picks_live_prices, is_bull_reversal,
@@ -73,6 +74,7 @@ from dashboard.shared.ui_components import (
 
 apply_design()
 render_sidebar(current="Tomorrow's Watchlist")
+render_top_bar()
 
 # ─────────────────────────────────────────────────────────────────────────────
 st.markdown('<h1 class="page-title-serif">Tomorrow\'s <em>Watchlist</em></h1>', unsafe_allow_html=True)

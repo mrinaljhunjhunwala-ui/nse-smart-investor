@@ -77,11 +77,13 @@ from dashboard.shared.trade_utils import (
     reconcile_paper_exits,
     set_paper_account_type,
 )
+from dashboard.shared.chart_helpers import render_top_bar
 from dashboard.shared.tokens import COLORS as _TK  # noqa: E402
 from dashboard.shared.ui_components import empty_state, fmt_inr  # F5 + Indian-comma P&L
 
 apply_design()
 render_sidebar(current="Paper Trades")
+render_top_bar()
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Page header

@@ -20,6 +20,7 @@ import pandas as pd
 import streamlit as st
 from dashboard.shared.design import apply_design
 from dashboard.shared.nav import render_sidebar
+from dashboard.shared.chart_helpers import render_top_bar
 from dashboard.shared.tokens import COLORS as _TK  # noqa: E402
 from dashboard.shared.ui_components import (
     activity_log,
@@ -33,6 +34,7 @@ from dashboard.shared.ui_components import (
 
 apply_design()
 render_sidebar(current="Angel One")
+render_top_bar()
 
 # ───────────────────────── page body (de-indented from app.py) ─────────────────────────
 from data.angel_fetcher import (  # noqa: E402

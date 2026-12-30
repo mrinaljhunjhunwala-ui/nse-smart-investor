@@ -27,10 +27,9 @@ MOVERS="$DIR/$DAY-movers.txt"
 timeout 5m "$PY" scripts/missed_movers.py > "$MOVERS" 2>&1 || echo "(missed-movers report failed)" >> "$MOVERS"
 # Main vs Lab against the average stock (free, no AI), so it no longer depends on the owner's laptop.
 MAINLAB="$DIR/$DAY-mainlab.txt"
-SUMMARY="$DIR/mainlab_summary.json"   # read by the small box on Command Centre
 SHORT="$DIR/$DAY-mainlab-short.txt"   # sent on Telegram as its own message
-rm -f "$SUMMARY" "$SHORT"
-timeout 10m "$PY" tools/main_vs_lab.py --json "$SUMMARY" --short-file "$SHORT" > "$MAINLAB" 2>&1 || echo "(Main vs Lab report failed)" >> "$MAINLAB"
+rm -f "$SHORT"
+timeout 10m "$PY" tools/main_vs_lab.py --short-file "$SHORT" > "$MAINLAB" 2>&1 || echo "(Main vs Lab report failed)" >> "$MAINLAB"
 
 {
   echo "# NSE Smart Investor — VM day report $DAY"
@@ -90,7 +89,7 @@ fi
 
 # Copy the written notes into the database, which is backed up off this VM every night.
 copied=0
-"$PY" scripts/save_report_copy.py "$REPORT" "$ANALYSIS" "$MEMORY" "$SUMMARY" || copied=1
+"$PY" scripts/save_report_copy.py "$REPORT" "$ANALYSIS" "$MEMORY" || copied=1
 
 # Telegram caps a message at 4096 characters: send in pieces.
 "$PY" - "$send" "$SHORT" <<'EOF'

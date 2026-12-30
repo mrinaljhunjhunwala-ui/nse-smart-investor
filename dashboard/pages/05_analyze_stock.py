@@ -102,10 +102,12 @@ from dashboard.shared.trade_utils import (
 )
 from dashboard.shared.chart_helpers import (
     build_price_chart,
+    render_top_bar,
 )
 
 apply_design()
 render_sidebar(current="Analyze Stock")
+render_top_bar()
 
 _log = logging.getLogger("dashboard.analyze_stock")
 

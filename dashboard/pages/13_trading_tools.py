@@ -22,10 +22,12 @@ import streamlit as st  # noqa: E402
 
 from dashboard.shared.design import apply_design  # noqa: E402
 from dashboard.shared.nav import _PAGE_VIEWS, render_sidebar, request_view  # noqa: E402
+from dashboard.shared.chart_helpers import render_top_bar  # noqa: E402
 from dashboard.views import view_switch  # noqa: E402
 
 apply_design()
 render_sidebar(current="Trading Tools")
+render_top_bar()
 
 _KEY, _VIEWS = _PAGE_VIEWS["Trading Tools"]
 _PS_KEYS = ("ps_entry", "ps_sl", "ps_tp")
