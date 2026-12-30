@@ -31,7 +31,7 @@ from dashboard.shared.trade_utils import (
 )
 
 apply_design()
-render_sidebar(current="Command Centre")
+# The sidebar is drawn at the END of this page: its live quotes used to hold the page back.
 render_top_bar()
 
 # ───────────────────────── page body ─────────────────────────
@@ -679,13 +679,18 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
     # once every 3rd rerun, same cost profile that strip had.
     _pk_tickers = tuple(sorted({b["ticker"] for b in _picks["buys"]} |
                                {s["ticker"] for s in _picks["sells"]}))
-    _pk_live = _picks_live_prices(_pk_tickers)
+    # First draw of a visit shows the saved scan at once; live prices join on the next 20 s tick.
+    _pk_first = not st.session_state.get("_cc_drawn")
+    st.session_state["_cc_drawn"] = True
+    _pk_live = {} if _pk_first else _picks_live_prices(_pk_tickers)
+    if _pk_first:
+        st.caption("Showing the saved scan first. Live prices follow in about 20 seconds.")
 
     # Sparklines for the hover previews: prefetch ALL pick tickers once,
     # bounded pool + hard timeout, instead of one serial fetch per card
     # inside this 20 s fragment. Anything not back in time gets no sparkline.
     _pk_spark: dict = {}
-    if _pk_tickers:
+    if _pk_tickers and not _pk_first:
         import concurrent.futures as _cc_fut
         _sp_pool = _cc_fut.ThreadPoolExecutor(max_workers=min(8, len(_pk_tickers)))
         try:
@@ -818,7 +823,8 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
                         f'({_b_lvl["drift_pct"]:+.1f}% drift from scored entry)</span>'
                     )
             else:
-                _b_live_span = '<span style="color:var(--faint)">(last close — live price unavailable)</span>'
+                _b_why_none = "live price in a few seconds" if _pk_first else "live price unavailable"
+                _b_live_span = f'<span style="color:var(--faint)">(last close — {_b_why_none})</span>'
 
             # Owner, 17 Dec 2026: the hold-till-fade rule that won the Dec 2026 face-off replaces
             # the ATR stop / target / R:R / countdown plan on this card (the score is unchanged).
@@ -829,7 +835,7 @@ def _render_top_picks_section(vix_regime: str, sector_tuple: tuple) -> None:
             _stamp_html = (
                 f'<div style="font-size:10px;color:var(--faint);margin-top:3px">'
                 f'📊 Scored at {_b_scored_at.strftime("%H:%M") if _b_scored_at else "unknown"}'
-                f' · 💹 Live price {"as of now" if _b_lp else "unavailable"}'
+                f' · 💹 Live price {"as of now" if _b_lp else "not loaded yet" if _pk_first else "unavailable"}'
                 f'</div>'
             )
 
@@ -1045,3 +1051,5 @@ try:
 except Exception as _dh_err:
     import logging
     logging.getLogger("dashboard.command_centre").debug("data_health strip render failed: %s", _dh_err)
+
+render_sidebar(current="Command Centre")

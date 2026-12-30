@@ -143,3 +143,55 @@ def parse_rows(text: str) -> tuple:
             continue
         rows.append({"ticker": f"{sym}.NS", "quantity": qty, "avg_buy_price": avg, "date_bought": ""})
     return rows, bad
+
+
+# ── Undo (My Portfolio) ──────────────────────────────────────────────────────
+UNDO_KEY = "portfolios_undo"   # {portfolio name: [{"at": iso time, "rows": [...]}, ...]}, newest last
+UNDO_STEPS = 10
+
+
+def _undo_all() -> dict:
+    d = _strict()(UNDO_KEY, None)
+    return dict(d) if isinstance(d, dict) else {}
+
+
+def remember(name: str, rows: List[dict], at: str) -> None:
+    """Keep `rows` (the list as it was before a change) so the change can be undone."""
+    d = _undo_all()
+    d[name] = (d.get(name) or [])[-(UNDO_STEPS - 1):] + [{"at": at, "rows": list(rows)}]
+    _store().kv_set(UNDO_KEY, d)
+
+
+def last_undo(name: str) -> Optional[dict]:
+    """The newest saved step, or None (also when it can't be read)."""
+    try:
+        steps = _undo_all().get(name) or []
+    except Exception:                                       # noqa: BLE001
+        return None
+    return steps[-1] if steps else None
+
+
+def undo(name: str) -> bool:
+    """Put the list back as it was before the last change. False when nothing was saved."""
+    d = _undo_all()
+    steps = list(d.get(name) or [])
+    if not steps or not save(name, steps[-1]["rows"]):
+        return False
+    d[name] = steps[:-1]
+    _store().kv_set(UNDO_KEY, d)
+    return True
+
+
+def undo_preview(now_rows: List[dict], old_rows: List[dict]) -> str:
+    """What undoing would do, in plain words."""
+    now = {base(r.get("ticker")): r for r in now_rows if isinstance(r, dict)}
+    old = {base(r.get("ticker")): r for r in old_rows if isinstance(r, dict)}
+    fields = ("quantity", "avg_buy_price", "date_bought")
+    parts = []
+    for label, syms in (("bring back", [s for s in old if s not in now]),
+                        ("remove", [s for s in now if s not in old]),
+                        ("put back the old numbers for",
+                         [s for s in old if s in now and any(old[s].get(f) != now[s].get(f) for f in fields)])):
+        if syms:
+            parts.append(f"{label} {', '.join(syms)}")
+    return "; ".join(parts)
