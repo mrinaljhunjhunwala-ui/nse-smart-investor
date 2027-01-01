@@ -599,7 +599,32 @@ def _read_ledger(*, ticker: Optional[str], source: Optional[str], limit: int) ->
     """)
     params.append(int(limit))
     with _store._get_conn() as conn:
-        return read_sql_df(sql, conn, params=tuple(params))
+        return _fix_known_splits(read_sql_df(sql, conn, params=tuple(params)))
+
+
+# Share splits / bonuses that a stored return straddled with the buying price still in old shares, so
+# the drop in price per share was counted as a loss. (ticker, ex-date, new shares per old share).
+# SBCL: 2:1 bonus, record date 24 Dec 2026 (company notice of 18 Dec).
+KNOWN_SPLITS = (("SBCL.NS", _dt.date(2026, 12, 24), 3.0),)
+
+
+def _fix_known_splits(df: pd.DataFrame) -> pd.DataFrame:
+    """Correct those returns as they are read. The stored rows are left as they are."""
+    for ticker, ex, factor in KNOWN_SPLITS:
+        if df.empty or "ticker" not in df.columns:
+            break
+        for i in df.index[(df["ticker"] == ticker) & (df["logged_date"].astype(str) < ex.isoformat())]:
+            logged = _dt.date.fromisoformat(str(df.at[i, "logged_date"])[:10])
+            entry = pd.to_numeric(df.at[i, "entry_price"], errors="coerce")
+            for h in HORIZONS_DAYS:
+                price = pd.to_numeric(df.at[i, f"price_{h}d"], errors="coerce")
+                ret = pd.to_numeric(df.at[i, f"ret_{h}d"], errors="coerce")
+                if pd.isna(price) or pd.isna(ret) or not entry > 0 or horizon_target_date(logged, h) < ex:
+                    continue
+                start = price / (1 + ret / 100)       # the buying close the return was measured from
+                if start > entry / factor ** 0.5:     # still in old shares (a new-share close is ~1/factor)
+                    df.at[i, f"ret_{h}d"] = round((price * factor / start - 1) * 100, 4)
+    return df
 
 
 def ledger_stamp() -> str:
