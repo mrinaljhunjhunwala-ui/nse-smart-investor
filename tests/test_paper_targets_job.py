@@ -92,8 +92,8 @@ def test_stop_closes_and_warning_fires_once(monkeypatch):
     assert ca.check_paper_targets({}, "2026-11-17") == 0       # same warning not sent twice
 
 
-def test_new_buy_stop_capped_at_8pct():
+def test_new_buy_stop_capped_at_10pct():
     import trade_store
-    assert trade_store.cap_buy_stop(1000, 850) == 920.0
+    assert trade_store.cap_buy_stop(1000, 850) == 900.0
     assert trade_store.cap_buy_stop(1000, 950) == 950
     assert trade_store.cap_buy_stop(1000, None) is None

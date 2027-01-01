@@ -532,7 +532,7 @@ with st.expander("➕ Open a New Paper Trade", expanded=True):
     _tk_key    = _form_ticker or "none"
     _def_price = _sugg["price"] or 100.0
     # Hand trades: no target, and the stop shown is the one that is saved. trade_store.cap_buy_stop raises a
-    # wider stop to 8% below the entry (owner, 21 Dec 2026), so the form never shows 15% and saves 8%.
+    # wider stop to MAX_BUY_STOP_PCT below the entry (owner, 1 Jan 2027), so the form never shows more than it saves.
     from trade_store import MAX_BUY_STOP_PCT, cap_buy_stop
     import trading.watchlist_at_open as _wao_f
     if not hasattr(_wao_f, "hold_stop"):     # an in-place redeploy can keep the old module
