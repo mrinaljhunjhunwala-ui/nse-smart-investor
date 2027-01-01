@@ -154,9 +154,9 @@ def test_the_pop_up_shows_the_stop_it_saves(store, monkeypatch):
     at.run()
     assert not at.exception, at.exception
     text = " ".join(c.value for c in at.caption)
-    assert "SL ₹92.00" in text and "₹85.00" not in text
+    assert "SL ₹90.00" in text and "₹85.00" not in text
     at.button(key="t_confirm").click().run()
-    assert float(trade_store.fetch_open().iloc[0]["sl"]) == 92.0
+    assert float(trade_store.fetch_open().iloc[0]["sl"]) == 90.0
 
 
 def _popover():

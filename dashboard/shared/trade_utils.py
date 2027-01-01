@@ -975,7 +975,7 @@ def _paper_trade_popover(
             st.caption(f"⏳ Nothing is bought until the price is ₹{_typed:,.2f} or lower. "
                        "If it never gets there that day, the order is dropped.")
         sl_use = round(entry_use - _sl_dist, 2) if _sl_dist is not None else (float(sl) if sl else 0.0)
-        if sl_use > 0:   # show the stop paper_open_trade saves: never more than 8% below the entry
+        if sl_use > 0:   # show the stop paper_open_trade saves: never more than MAX_BUY_STOP_PCT below the entry
             sl_use = _store.cap_buy_stop(entry_use, sl_use)
         tp_use = round(entry_use + _tp_dist, 2) if _tp_dist is not None else (float(tp) if tp else 0.0)
 

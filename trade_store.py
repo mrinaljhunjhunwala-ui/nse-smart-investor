@@ -382,7 +382,7 @@ def delete_account(name: str) -> None:
 # Trades
 # ─────────────────────────────────────────────────────────────────────────────
 
-MAX_BUY_STOP_PCT = 8.0   # owner, 21 Dec 2026: a paper BUY never risks more than 8% to its stop
+MAX_BUY_STOP_PCT = 10.0  # owner, 1 Jan 2027 (was 8% from 21 Dec): a hand paper BUY never risks more than this
 
 
 def cap_buy_stop(price, sl):
